@@ -27,8 +27,7 @@ internal sealed class SnipMenuRenderer : ToolStripProfessionalRenderer
         g.SmoothingMode = SmoothingMode.AntiAlias;
         using (var background = new SolidBrush(Back)) g.FillRectangle(background, new Rectangle(Point.Empty, e.Item.Size));
         if (e.Item.Selected && e.Item.Enabled)
-            FluentDrawing.Surface(g, new RectangleF(2, 1, e.Item.Width - 4, e.Item.Height - 2),
-                5 * (e.ToolStrip?.DeviceDpi ?? 96) / 96f, Hover);
+            DrawHighlight(g, new Rectangle(Point.Empty, e.Item.Size), (e.ToolStrip?.DeviceDpi ?? 96) / 96f);
         if (e.Item is ToolStripMenuItem { Checked: false, Tag: Image image })
         {
             var size = 16 * (e.ToolStrip?.DeviceDpi ?? 96) / 96f;
@@ -60,7 +59,10 @@ internal sealed class SnipMenuRenderer : ToolStripProfessionalRenderer
             Math.Max(4, box.Width / 3));
     }
 
-    private static void DrawTick(Graphics g, int x, int y, int arm)
+    internal static void DrawHighlight(Graphics graphics, Rectangle row, float scale) =>
+        FluentDrawing.Surface(graphics, Rectangle.Inflate(row, -2, -1), 5 * scale, Hover);
+
+    internal static void DrawTick(Graphics g, int x, int y, int arm)
     {
         g.SmoothingMode = SmoothingMode.AntiAlias;
 

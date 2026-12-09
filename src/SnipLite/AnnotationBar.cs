@@ -255,7 +255,7 @@ internal sealed class AnnotationBar
                 ox += Px(w) + gap;
             }
 
-            if (!ShowsTextStyle) Option("width");
+            if (!ShowsTextStyle) Option("width", 48);
             if (Tool is ToolKind.Marker or ToolKind.Mosaic or ToolKind.Eraser)
             {
                 Option("modebrush");
@@ -469,23 +469,20 @@ internal sealed class AnnotationBar
             }
             if (id is "fontfamily" or "fontsize" or "arrowstyle")
             {
-                var label = id switch
-                {
-                    "fontfamily" => FontFamily,
-                    "fontsize" => FontSize.ToString("0.#"),
-                    _ => ArrowStyle switch { ArrowStyle.Line => "―", ArrowStyle.Double => "↔", ArrowStyle.Open => "➝", ArrowStyle.Outline => "⇨", _ => "➜" }
-                };
-                FluentDrawing.Surface(g, RectangleF.Inflate(rect, -.5f, -.5f), Px(4), fill: null, border: Divider);
-                using var font = new Font("Microsoft YaHei UI", 12 * Scale, GraphicsUnit.Pixel);
-                var textRect = Rectangle.Inflate(rect, -Px(6), 0);
-                textRect.Width -= Px(12);
+                var theme = AppTheme.Current;
+                var textRect = FluentChooser.DrawField(g, rect, Scale, theme.Field, theme.Border);
                 if (id == "arrowstyle")
                 {
                     var arrow = new ArrowShape { Start = new Point(textRect.Left + Px(2), textRect.Top + textRect.Height / 2), End = new Point(textRect.Right - Px(2), textRect.Top + textRect.Height / 2), Width = 1.6f * Scale, Color = IconColor, Style = ArrowStyle };
                     using var dummy = new Bitmap(1, 1); arrow.Render(g, dummy);
                 }
-                else TextRenderer.DrawText(g, label, font, textRect, IconColor, TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
-                FluentIcons.Draw(g, "chevron", new Rectangle(rect.Right - Px(17), rect.Top + (rect.Height - Px(14)) / 2, Px(14), Px(14)), IconColor);
+                else
+                {
+                    using var font = new Font("Microsoft YaHei UI", 12 * Scale, GraphicsUnit.Pixel);
+                    var label = id == "fontfamily" ? FontFamily : FontSize.ToString("0.#");
+                    TextRenderer.DrawText(g, label, font, textRect, theme.Text,
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                }
                 continue;
             }
             if (id is "opacity" or "strength") { DrawSlider(g, rect, id); continue; }
@@ -647,10 +644,13 @@ internal sealed class AnnotationBar
         g.DrawRectangle(border, box);
     }
 
-    private void DrawWidth(Graphics g, Rectangle rect)    {
+    private void DrawWidth(Graphics g, Rectangle rect)
+    {
+        var theme = AppTheme.Current;
+        var content = FluentChooser.DrawField(g, rect, Scale, theme.Field, theme.Border);
         var width = Tool == ToolKind.Marker ? MarkerWidth : Tool is ToolKind.Eraser or ToolKind.Mosaic ? BrushWidth : StrokeWidth;
         var diameter = (int)Math.Clamp(width * 2.4f * Scale, 5f, 16f * Scale);
-        var box = new Rectangle(rect.X + (rect.Width - diameter) / 2, rect.Y + (rect.Height - diameter) / 2, diameter, diameter);
+        var box = new Rectangle(content.X + (content.Width - diameter) / 2, content.Y + (content.Height - diameter) / 2, diameter, diameter);
 
         using (var brush = new SolidBrush(Color))
             g.FillEllipse(brush, box);

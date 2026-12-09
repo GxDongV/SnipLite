@@ -272,17 +272,6 @@ internal sealed partial class CaptureForm : Form
             else if (_recordingLive)
                 lock (_liveGate) _liveHasAnnotations = false;
             DrawTextPreview(g);
-            if (_activeText is not null && !_ocrMode)
-            {
-                var bounds = _ime is not null && _textFont is not null
-                    ? TextEditLayout.Bounds(g, _textFont, _textText, _textAnchor) : _activeText.Bounds(g);
-                bounds.Inflate(3 * Ui, 3 * Ui);
-                using var outline = new Pen(_bar.Accent, Ui) { DashStyle = DashStyle.Dash };
-                g.DrawRectangle(outline, bounds.X, bounds.Y, bounds.Width, bounds.Height);
-                var handle = TextResizeHandle(g, _activeText);
-                using var handleFill = new SolidBrush(Color.White); g.FillRectangle(handleFill, handle);
-                using var handleEdge = new Pen(_bar.Accent, Ui); g.DrawRectangle(handleEdge, handle);
-            }
             DrawOcrSelection(g);
 
             g.Restore(state);
@@ -586,14 +575,9 @@ internal sealed partial class CaptureForm : Form
             if (ToolbarContains(p)) return;
 
             ClearQrResult();
-            var onTextResize = false;
-            if (_ime is not null && _activeText is not null)
-            {
-                using var graphics = CreateGraphics();
-                onTextResize = Rectangle.Inflate(TextResizeHandle(graphics, _activeText), AnchorHit / 2, AnchorHit / 2).Contains(p);
-            }
             var cloneAnnotation = (ModifierKeys & Keys.Control) != 0;
-            if (_ime is not null && _textPreviewBounds.Contains(p) && !onTextResize && !cloneAnnotation)
+            if (_bar.Tool == ToolKind.Text && !cloneAnnotation && BeginTextAnnotationDrag(p)) return;
+            if (_ime is not null && _textPreviewBounds.Contains(p) && !cloneAnnotation)
             {
                 var extend = (ModifierKeys & Keys.Shift) != 0;
                 var previousAnchor = _ime.SelectionStart;
@@ -604,21 +588,6 @@ internal sealed partial class CaptureForm : Form
             }
             CommitText();
             if (BeginAnnotationDrag(p, cloneAnnotation)) return;
-            if (_activeText is not null)
-            {
-                using var graphics = CreateGraphics();
-                if (Rectangle.Inflate(TextResizeHandle(graphics, _activeText), AnchorHit / 2, AnchorHit / 2).Contains(p))
-                {
-                    _resizingText = true; _resizeFontStart = _activeText.FontSize;
-                    _resizeTextBounds = _activeText.Bounds(graphics); _beforeTextDrag = Snapshot();
-                    Capture = true; return;
-                }
-                if (TextMoveFrame(graphics, _activeText).Contains(p) && !_activeText.Bounds(graphics).Contains(p))
-                {
-                    _movingText = true; _textDragOrigin = _activeText.At; _textDragCursor = p;
-                    _beforeTextDrag = Snapshot(); Capture = true; return;
-                }
-            }
             var text = HitText(p);
             if (text is not null && (_bar.Tool == ToolKind.Text || ReferenceEquals(text, _activeText)))
             {
@@ -721,17 +690,9 @@ internal sealed partial class CaptureForm : Form
         if (_selectingEditorText && _ime is not null)
         {
             using var graphics = CreateGraphics();
-            var index = TextEditLayout.HitTest(graphics, _textFont!, _textText, _textAnchor, _cursor);
+            var index = TextEditLayout.HitTest(graphics, _textFont!, _textText, _textAnchor, TextScale, _cursor);
             _ime.Select(Math.Min(index, _editorSelectionAnchor), Math.Abs(index - _editorSelectionAnchor));
             RestartCaret(); RefreshText(); UpdateCursor(); return;
-        }
-
-        if (_resizingText && _activeText is not null)
-        {
-            var ratio = Math.Max((_cursor.X - _resizeTextBounds.Left) / Math.Max(1, _resizeTextBounds.Width),
-                (_cursor.Y - _resizeTextBounds.Top) / Math.Max(1, _resizeTextBounds.Height));
-            _activeText.FontSize = _bar.FontSize = Math.Clamp(_resizeFontStart * ratio, 4, 200);
-            InvalidateAnnotations(); return;
         }
 
         if (_slider is not null)
@@ -740,17 +701,6 @@ internal sealed partial class CaptureForm : Form
             Invalidate();
             return;
         }
-        if (_movingText && _activeText is not null)
-        {
-            using var g = CreateGraphics();
-            var size = _activeText.Bounds(g).Size;
-            _activeText.At = new Point(
-                Math.Clamp(_textDragOrigin.X + _cursor.X - _textDragCursor.X, _selection.Left, Math.Max(_selection.Left, _selection.Right - (int)Math.Ceiling(size.Width))),
-                Math.Clamp(_textDragOrigin.Y + _cursor.Y - _textDragCursor.Y, _selection.Top, Math.Max(_selection.Top, _selection.Bottom - (int)Math.Ceiling(size.Height))));
-            InvalidateAnnotations();
-            return;
-        }
-
         if (_ocrMode || _recognitionBusy)
         {
             if (_selectingText && _ocrDocument is not null)
@@ -834,30 +784,11 @@ internal sealed partial class CaptureForm : Form
         {
             _selectingEditorText = false; Capture = false; _ime?.Focus(); return;
         }
-        if (_resizingText)
-        {
-            if (_activeText is not null && Math.Abs(_activeText.FontSize - _resizeFontStart) > .01 && _beforeTextDrag is not null)
-            { _undo.Push(_beforeTextDrag); _redo.Clear(); }
-            _beforeTextDrag = null; _resizingText = false; Capture = false; InvalidateAnnotations(); return;
-        }
         if (_slider is { } slider)
         {
             _slider = null;
             CommitAnnotationSlider(slider);
             Capture = false;
-            return;
-        }
-        if (_movingText)
-        {
-            if (_activeText is not null && _activeText.At != _textDragOrigin && _beforeTextDrag is not null)
-            {
-                _undo.Push(_beforeTextDrag);
-                _redo.Clear();
-            }
-            _beforeTextDrag = null;
-            _movingText = false;
-            Capture = false;
-            InvalidateAnnotations();
             return;
         }
         if (_ocrMode || _recognitionBusy)
@@ -1048,19 +979,7 @@ internal sealed partial class CaptureForm : Form
 
         if (keyData == Keys.Escape)
         {
-            if (_resizingText && _activeText is not null)
-            {
-                _activeText.FontSize = _bar.FontSize = _resizeFontStart;
-                _resizingText = false; _beforeTextDrag = null; Capture = false;
-            }
-            else if (_movingText && _activeText is not null)
-            {
-                _activeText.At = _textDragOrigin;
-                _movingText = false;
-                _beforeTextDrag = null;
-                Capture = false;
-            }
-            else if (_current != null)
+            if (_current != null)
             {
                 _current = null;
                 _dragMode = 0;
@@ -1559,77 +1478,67 @@ internal sealed partial class CaptureForm : Form
         else RestoreFocus();
     }
 
-    private void ShowOptionMenu(ContextMenuStrip menu, string id, Point? screenLocation = null)
+    private void TrackOptionMenu(ContextMenuStrip menu)
     {
         _optionMenus.Add(menu);
+        menu.Disposed += (_, _) => _optionMenus.Remove(menu);
         menu.Closed += (_, _) =>
         {
+            _optionMenus.Remove(menu);
             if (!IsDisposed && IsHandleCreated) BeginInvoke(() => { if (!IsDisposed) RestoreEditorFocus(); });
         };
+    }
+
+    private Rectangle OptionAnchor(string id)
+    {
         var bounds = _bar.ItemBounds(id);
-        menu.Show(this, screenLocation.HasValue ? PointToClient(screenLocation.Value) : new Point(bounds.Left, bounds.Bottom));
+        return Rectangle.FromLTRB(bounds.Left, _bar.Bounds.Top, bounds.Right, bounds.Bottom);
     }
 
     private void ShowSizePicker()
     {
-        var menu = SnipMenu.Create();
-        var number = new NumericUpDown { Minimum = 4, Maximum = 200, DecimalPlaces = 1, Value = (decimal)_bar.FontSize, Width = (int)(120 * Ui) };
-        number.ValueChanged += (_, _) => { _bar.FontSize = (float)number.Value; RestyleText(); Invalidate(); };
-        menu.Items.Add(new ToolStripControlHost(number));
-        foreach (var size in new[] { 8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64, 72 })
-            menu.Items.Add(SnipMenu.Item(size + " pt", () => { _bar.FontSize = size; RestyleText(); Invalidate(); }, check: Math.Abs(_bar.FontSize - size) < .1));
-        ShowOptionMenu(menu, "fontsize");
+        void ApplySize(float size)
+        {
+            _bar.FontSize = size;
+            RestyleText();
+            Invalidate();
+        }
+
+        var number = new NumericUpDown
+        {
+            Minimum = 4,
+            Maximum = 200,
+            DecimalPlaces = 1,
+            Value = (decimal)_bar.FontSize,
+            Width = (int)(120 * Ui),
+            AccessibleName = AnnotationBar.Hint("fontsize", _ocrMode)
+        };
+        var sizes = new decimal[] { 8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64, 72 }
+            .Append(number.Value).Distinct().Order().ToArray();
+        number.ValueChanged += (_, _) => ApplySize((float)number.Value);
+        FluentChooser.Show(this, OptionAnchor("fontsize"), sizes.Select(size => $"{size:0.#} pt").ToArray(),
+            Array.IndexOf(sizes, number.Value), index => ApplySize((float)sizes[index]), (int)(144 * Ui),
+            TrackOptionMenu, header: new FluentInputFrame(number));
     }
 
     private void ShowFontPicker()
     {
-        var menu = SnipMenu.Create();
-        menu.ShowCheckMargin = false;
-        menu.ShowImageMargin = false;
-        var list = new FontFamilyList(Ui, _bar.FontFamily);
-        var anchor = RectangleToScreen(_bar.ItemBounds("fontfamily"));
-        var area = Rectangle.Intersect(Screen.FromRectangle(anchor).WorkingArea, RectangleToScreen(ClientRectangle));
-        var gap = (int)Math.Ceiling(3 * Ui);
-        var above = Math.Clamp(PointToScreen(_bar.Bounds.Location).Y - gap, area.Top, area.Bottom);
-        var below = Math.Clamp(anchor.Bottom + gap, area.Top, area.Bottom);
-        var chrome = 2 + menu.Padding.Vertical;
-        var height = list.ItemHeight * Math.Min(12, list.Items.Count) + chrome;
-        var openAbove = height > area.Bottom - below && above - area.Top > area.Bottom - below;
-        var availableHeight = Math.Max(1, openAbove ? above - area.Top : area.Bottom - below);
-        var rows = Math.Clamp((availableHeight - chrome) / list.ItemHeight, 1, Math.Max(1, Math.Min(12, list.Items.Count)));
-        height = Math.Min(availableHeight, rows * list.ItemHeight + chrome);
-        var width = Math.Min((int)Math.Round(260 * Ui), area.Width);
-        // ToolStrip keeps a horizontal inset even with both margins disabled.
-        list.Size = new Size(Math.Max(1, width - (int)Math.Ceiling(20 * Ui)), Math.Max(1, height - menu.Padding.Vertical));
-        var host = new ToolStripControlHost(list)
+        var families = FontFamily.Families;
+        string[] names;
+        try { names = families.Select(family => family.Name).Distinct().Order().ToArray(); }
+        finally { foreach (var family in families) family.Dispose(); }
+        var selected = Array.FindIndex(names, name => string.Equals(name, _bar.FontFamily, StringComparison.OrdinalIgnoreCase));
+        FluentChooser.Show(this, OptionAnchor("fontfamily"), names, selected, index =>
         {
-            AutoSize = false, Size = list.Size, Margin = Padding.Empty, Padding = Padding.Empty
-        };
-        menu.Items.Add(host);
-        menu.AutoSize = false;
-        menu.Size = new Size(width, height);
-        menu.PerformLayout();
-        host.Width = Math.Max(1, menu.ClientSize.Width - host.Bounds.Left - menu.Padding.Right);
-        list.Chosen += family =>
-        {
-            _bar.FontFamily = family;
-            RestyleText(); Invalidate();
-            menu.Close();
-        };
-        list.Dismissed += () => menu.Close();
-        menu.Opened += (_, _) =>
-        {
-            if (list.SelectedIndex >= 0)
-                list.TopIndex = Math.Max(0, list.SelectedIndex - list.ClientSize.Height / list.ItemHeight / 2);
-            list.Focus();
-        };
-        var location = new Point(Math.Clamp(anchor.Left, area.Left, area.Right - width), openAbove ? above - height : below);
-        ShowOptionMenu(menu, "fontfamily", location);
+            _bar.FontFamily = names[index];
+            RestyleText();
+            Invalidate();
+        }, (int)(260 * Ui), TrackOptionMenu);
     }
 
     private void ShowWidthPicker()
     {
-        var menu = SnipMenu.Create();
+        ContextMenuStrip? popup = null;
         var value = _bar.Tool == ToolKind.Marker ? _bar.MarkerWidth
             : _bar.Tool is ToolKind.Mosaic or ToolKind.Eraser ? _bar.BrushWidth : _bar.StrokeWidth;
         var slider = new TrackBar { Minimum = 1, Maximum = MaxStrokeWidth, Value = Math.Clamp((int)value, 1, MaxStrokeWidth), TickFrequency = 10, Width = (int)(220 * Ui) };
@@ -1657,35 +1566,51 @@ internal sealed partial class CaptureForm : Form
             Invalidate();
             // Let the native trackbar finish processing mouse release before closing its menu.
             if (closePicker && IsHandleCreated)
-                BeginInvoke(() => { if (menu.Visible) menu.Close(); });
+                BeginInvoke(() => { if (popup is { Visible: true }) popup.Close(); });
         }
         slider.MouseUp += (_, e) => { if (e.Button == MouseButtons.Left) EndPreview(closePicker: true); };
         slider.MouseCaptureChanged += (_, _) => { if (!slider.Capture) EndPreview(closePicker: true); };
-        menu.Closed += (_, _) => EndPreview(closePicker: false);
-        menu.Items.Add(new ToolStripControlHost(slider));
-        ShowOptionMenu(menu, "width");
+        FluentChooser.ShowControl(this, OptionAnchor("width"), slider, menu =>
+        {
+            popup = menu;
+            TrackOptionMenu(menu);
+            menu.Closed += (_, _) => EndPreview(closePicker: false);
+        });
     }
 
     private void ShowArrowPicker()
     {
-        var menu = SnipMenu.Create();
-        menu.ShowCheckMargin = false; menu.ShowImageMargin = false;
-        menu.Padding = new Padding(2);
-        var gallery = new ArrowStyleGallery(Ui, _bar.ArrowStyle);
-        var host = new ToolStripControlHost(gallery) { AutoSize = false, Size = gallery.Size, Margin = Padding.Empty, Padding = Padding.Empty };
-        menu.Items.Add(host);
-        // ContextMenuStrip keeps an item inset even without image/check
-        // margins. Reserve that inset instead of clipping the hosted control.
-        menu.AutoSize = false;
-        menu.Size = new Size(gallery.Width + (int)Math.Ceiling(20 * Ui), gallery.Height + (int)Math.Ceiling(8 * Ui));
-        gallery.Chosen += style =>
+        var choices = new (ArrowStyle Style, string Label)[]
         {
-            _bar.ArrowStyle = style;
-            ChangeAnnotationStyle<ArrowShape>(arrow => arrow.Style != style, arrow => arrow.Style = style);
-            menu.Close();
-            Invalidate();
+            (ArrowStyle.Line, "直线"),
+            (ArrowStyle.Solid, "实心箭头"),
+            (ArrowStyle.Open, "开放箭头"),
+            (ArrowStyle.Outline, "空心箭头"),
+            (ArrowStyle.Double, "双向箭头"),
+            (ArrowStyle.TaperedSolid, "楔形实心箭头"),
+            (ArrowStyle.TaperedOutline, "楔形空心箭头")
         };
-        ShowOptionMenu(menu, "arrowstyle");
+        FluentChooser.Show(this, OptionAnchor("arrowstyle"), choices.Select(choice => UiText.T(choice.Label)).ToArray(),
+            Array.FindIndex(choices, choice => choice.Style == _bar.ArrowStyle), index =>
+            {
+                var style = choices[index].Style;
+                _bar.ArrowStyle = style;
+                ChangeAnnotationStyle<ArrowShape>(arrow => arrow.Style != style, arrow => arrow.Style = style);
+                Invalidate();
+            }, (int)(220 * Ui), TrackOptionMenu, drawPreview: (graphics, bounds, index) =>
+            {
+                graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                var y = bounds.Top + bounds.Height / 2;
+                var arrow = new ArrowShape
+                {
+                    Start = new Point(bounds.Left, y),
+                    End = new Point(bounds.Right, y),
+                    Width = 2.2f * Ui,
+                    Color = AppTheme.Current.Text,
+                    Style = choices[index].Style
+                };
+                arrow.Render(graphics, _screenshot);
+            });
     }
 
     private void UpdateHint()
@@ -1891,15 +1816,7 @@ internal sealed partial class CaptureForm : Form
 
         if (_hasSelection)
         {
-            if (_activeText is not null)
-            {
-                using var graphics = CreateGraphics();
-                if (Rectangle.Inflate(TextResizeHandle(graphics, _activeText), AnchorHit / 2, AnchorHit / 2).Contains(_cursor))
-                { Cursor = Cursors.SizeNWSE; return; }
-                if (TextMoveFrame(graphics, _activeText).Contains(_cursor)
-                    && !(_ime is not null ? _textPreviewBounds : Rectangle.Ceiling(_activeText.Bounds(graphics))).Contains(_cursor))
-                { Cursor = Cursors.SizeAll; return; }
-            }
+            if (SetAnnotationCursor(_cursor)) return;
             var hitText = HitText(_cursor);
             if (_ime is not null || (_bar.Tool == ToolKind.Text || _activeText is not null) && hitText is not null
                 || _bar.Tool == ToolKind.Text && _selection.Contains(_cursor))
@@ -1907,7 +1824,6 @@ internal sealed partial class CaptureForm : Form
                 SetTextCursor(hitText);
                 return;
             }
-            if (SetAnnotationCursor(_cursor)) return;
             if (_bar.Tool != ToolKind.None && _selection.Contains(_cursor))
             {
                 Cursor = Cursors.Cross;

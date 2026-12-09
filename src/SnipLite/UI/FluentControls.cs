@@ -120,6 +120,8 @@ internal sealed class FluentButton : Button
     internal bool DropDown { get; set; }
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal bool Selected { get; set; }
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal Func<Color>? BackdropColor { get; init; }
     public FluentButton()
     {
         FlatStyle = FlatStyle.Flat; UseVisualStyleBackColor = false;
@@ -130,16 +132,16 @@ internal sealed class FluentButton : Button
     protected override void OnPaint(PaintEventArgs e)
     {
         var p = AppTheme.Current; var s = DeviceDpi / 96f; var g = e.Graphics;
-        g.Clear(Parent?.BackColor ?? p.Window);
+        g.Clear(BackdropColor?.Invoke() ?? Parent?.BackColor ?? p.Window);
         g.PixelOffsetMode = PixelOffsetMode.Half;
         var surface = Selected ? p.AccentSoft : _hover ? p.Hover : BackColor;
-        FluentDrawing.Surface(g, ClientRectangle, 5 * s, surface, Selected ? p.Accent : p.Border);
-        var text = Rectangle.Inflate(ClientRectangle, -(int)(9 * s), 0);
-        if (DropDown) text.Width -= (int)(20 * s);
+        var border = Selected ? p.Accent : p.Border;
+        var text = DropDown ? FluentChooser.DrawField(g, ClientRectangle, s, surface, border)
+            : Rectangle.Inflate(ClientRectangle, -(int)(9 * s), 0);
+        if (!DropDown) FluentDrawing.Surface(g, ClientRectangle, 5 * s, surface, border);
         var alignment = TextAlign == ContentAlignment.MiddleLeft ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter;
         TextRenderer.DrawText(g, Text, Font, text, Enabled ? Selected ? p.Accent : ForeColor : p.Disabled,
             alignment | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-        if (DropDown) FluentIcons.Draw(g, "chevron", new RectangleF(Width - 23 * s, (Height - 16 * s) / 2, 16 * s, 16 * s), p.Muted);
         if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, -4, -4), p.Text, surface);
     }
 }

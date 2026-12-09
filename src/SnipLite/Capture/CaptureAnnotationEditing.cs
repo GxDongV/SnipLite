@@ -13,7 +13,7 @@ internal sealed partial class CaptureForm
     private Shape? _draggedCopy;
 
     private Shape? SelectedAnnotation => _bar.Tool == ToolKind.Text ? _activeText : _selectedAnnotation;
-    private bool CanConstrainAnnotationResize => _annotationDrag is { Handle: >= 0, Shape: RectShape or EllipseShape };
+    private bool CanConstrainAnnotationResize => _annotationDrag is { Handle: >= 0, Shape: RectShape or EllipseShape or TextShape };
 
     private Shape? HitAnnotation(Point point)
     {
@@ -27,9 +27,9 @@ internal sealed partial class CaptureForm
         return null;
     }
 
-    private Point[] AnnotationHandles(Shape shape, Graphics graphics) => shape is ArrowShape arrow
+    private Point[] AnnotationHandles(Shape? shape, RectangleF bounds) => shape is ArrowShape arrow
         ? [arrow.Start, arrow.End]
-        : Anchors(Rectangle.Round(AnnotationGeometry.Bounds(shape, graphics))).ToArray();
+        : Anchors(Rectangle.Round(shape is null or TextShape ? AnnotationFrame(bounds, text: true) : bounds)).ToArray();
 
     private Rectangle AnnotationHandleBounds(Point point)
     {
@@ -37,9 +37,10 @@ internal sealed partial class CaptureForm
         return new Rectangle(point.X - size / 2, point.Y - size / 2, size, size);
     }
 
-    private int HitAnnotationHandle(Shape shape, Graphics graphics, Point point)
+    private int HitAnnotationHandle(Shape? shape, RectangleF bounds, Point point)
     {
-        var handles = AnnotationHandles(shape, graphics);
+        if (bounds.IsEmpty) return -1;
+        var handles = AnnotationHandles(shape, bounds);
         var tolerance = Math.Max(1, (int)Math.Round(2 * Ui));
         var nearest = -1;
         var distance = double.MaxValue;
@@ -58,19 +59,44 @@ internal sealed partial class CaptureForm
 
     private void DrawAnnotationSelection(Graphics graphics)
     {
-        if (!_hasSelection || _selectedAnnotation is not { } shape || _ocrMode || _recognitionBusy) return;
-        var bounds = AnnotationGeometry.Bounds(shape, graphics);
-        var frame = RectangleF.Inflate(bounds, Ui * 3, Ui * 3);
+        if (!_hasSelection || _ocrMode || _recognitionBusy) return;
+        var shape = SelectedAnnotation;
+        var bounds = _ime is not null ? TextInputBounds(graphics)
+            : shape is not null ? AnnotationGeometry.Bounds(shape, graphics) : RectangleF.Empty;
+        if (bounds.IsEmpty) return;
+        var frame = AnnotationFrame(bounds, text: shape is null or TextShape);
         using var border = new Pen(_settings.Accent, Math.Max(1, Ui)) { DashStyle = DashStyle.Dash };
         graphics.DrawRectangle(border, frame.X, frame.Y, frame.Width, frame.Height);
         border.DashStyle = DashStyle.Solid;
         using var fill = new SolidBrush(AppTheme.Current.Card);
-        foreach (var point in AnnotationHandles(shape, graphics))
+        foreach (var point in AnnotationHandles(shape, bounds))
         {
             var handle = AnnotationHandleBounds(point);
             graphics.FillRectangle(fill, handle);
             graphics.DrawRectangle(border, handle);
         }
+    }
+
+    private RectangleF AnnotationFrame(RectangleF bounds, bool text = false)
+    {
+        // Text handles leave room for the caret, even after shrinking a short word.
+        var inset = (text ? 8 : 3) * Ui;
+        return RectangleF.Inflate(bounds, inset, inset);
+    }
+
+    private bool BeginTextAnnotationDrag(Point point)
+    {
+        using var graphics = CreateGraphics();
+        var bounds = _ime is not null ? TextInputBounds(graphics)
+            : _activeText?.Bounds(graphics) ?? RectangleF.Empty;
+        var handle = HitAnnotationHandle(_activeText, bounds, point);
+        if (handle < 0 && (bounds.IsEmpty || !_selection.Contains(point)
+            || bounds.Contains(point) || !AnnotationFrame(bounds, text: true).Contains(point))) return false;
+
+        CommitText();
+        if (_activeText is not { } text) return false;
+        StartAnnotationDrag(text, point, handle, false);
+        return true;
     }
 
     private bool BeginAnnotationDrag(Point point, bool clone)
@@ -86,7 +112,7 @@ internal sealed partial class CaptureForm
         if (_selectedAnnotation is { } selected)
         {
             using var graphics = CreateGraphics();
-            var handle = HitAnnotationHandle(selected, graphics, point);
+            var handle = HitAnnotationHandle(selected, AnnotationGeometry.Bounds(selected, graphics), point);
             if (!clone && handle >= 0)
             {
                 StartAnnotationDrag(selected, point, handle, false);
@@ -98,7 +124,7 @@ internal sealed partial class CaptureForm
         if (hit is null && _selectedAnnotation is { } current && _selection.Contains(point))
         {
             using var graphics = CreateGraphics();
-            if (RectangleF.Inflate(AnnotationGeometry.Bounds(current, graphics), 3 * Ui, 3 * Ui).Contains(point))
+            if (AnnotationFrame(AnnotationGeometry.Bounds(current, graphics)).Contains(point))
                 hit = current;
         }
         SelectAnnotation(hit);
@@ -160,13 +186,14 @@ internal sealed partial class CaptureForm
         }
         else
         {
-            var resized = ResizeAnnotation(bounds, drag.Handle, dx, dy, constrain && CanConstrainAnnotationResize);
+            var resized = ResizeAnnotation(bounds, drag.Handle, dx, dy, constrain && CanConstrainAnnotationResize,
+                preserveRatio: shape is TextShape);
             AnnotationGeometry.Transform(shape, drag.Original, bounds, resized);
         }
         InvalidateAnnotations();
     }
 
-    private RectangleF ResizeAnnotation(RectangleF bounds, int handle, int dx, int dy, bool constrain)
+    private RectangleF ResizeAnnotation(RectangleF bounds, int handle, int dx, int dy, bool constrain, bool preserveRatio)
     {
         var movesLeft = handle is 0 or 3 or 5;
         var movesRight = handle is 2 or 4 or 7;
@@ -191,12 +218,22 @@ internal sealed partial class CaptureForm
         var heightLimit = vertical
             ? movesTop ? bottom - limits.Top : limits.Bottom - top
             : 2 * Math.Min(centerY - limits.Top, limits.Bottom - centerY);
-        var side = Math.Min(Math.Max(horizontal ? right - left : 0, vertical ? bottom - top : 0), Math.Min(widthLimit, heightLimit));
+        var ratio = preserveRatio ? bounds.Width / bounds.Height : 1f;
+        var heightFromWidth = (right - left) / ratio;
+        var heightFromHeight = bottom - top;
+        var requestedHeight = Math.Max(horizontal ? heightFromWidth : 0, vertical ? heightFromHeight : 0);
+        if (preserveRatio)
+        {
+            var useWidth = horizontal && (!vertical || Math.Abs(heightFromWidth - bounds.Height) >= Math.Abs(heightFromHeight - bounds.Height));
+            requestedHeight = Math.Max(useWidth ? heightFromWidth : heightFromHeight, Math.Max(minWidth / ratio, minHeight));
+        }
+        var height = Math.Min(requestedHeight, Math.Min(widthLimit / ratio, heightLimit));
+        var width = height * ratio;
 
         // Corners pivot around the opposite corner. Edge handles keep the other axis centered.
-        var squareLeft = horizontal ? (movesLeft ? right - side : left) : MathF.Floor(centerX - side / 2);
-        var squareTop = vertical ? (movesTop ? bottom - side : top) : MathF.Floor(centerY - side / 2);
-        return new RectangleF(squareLeft, squareTop, side, side);
+        var resizedLeft = horizontal ? (movesLeft ? right - width : left) : MathF.Floor(centerX - width / 2);
+        var resizedTop = vertical ? (movesTop ? bottom - height : top) : MathF.Floor(centerY - height / 2);
+        return new RectangleF(resizedLeft, resizedTop, width, height);
     }
 
     private PointF AnnotationLocation(RectangleF bounds, int dx, int dy) => new(
@@ -269,7 +306,7 @@ internal sealed partial class CaptureForm
             if ((keys & ~Keys.Shift) == Keys.Escape) FinishAnnotationDrag(cancel: true);
             return true;
         }
-        if (_dragMode != 0 || _movingText || _resizingText || _slider is not null) return false;
+        if (_dragMode != 0 || _slider is not null) return false;
         var selected = SelectedAnnotation;
         if (keys == (Keys.Control | Keys.Shift | Keys.C) && selected is not null)
         {
@@ -309,10 +346,12 @@ internal sealed partial class CaptureForm
 
     private bool SetAnnotationCursor(Point point)
     {
-        if (_selectedAnnotation is { } shape)
+        var shape = SelectedAnnotation;
+        if (shape is not null || _ime is not null)
         {
             using var graphics = CreateGraphics();
-            var handle = HitAnnotationHandle(shape, graphics, point);
+            var bounds = _ime is not null ? TextInputBounds(graphics) : AnnotationGeometry.Bounds(shape!, graphics);
+            var handle = HitAnnotationHandle(shape, bounds, point);
             if (handle >= 0)
             {
                 Cursor = shape is ArrowShape ? Cursors.Cross : handle switch
@@ -324,7 +363,8 @@ internal sealed partial class CaptureForm
                 };
                 return true;
             }
-            if (_selection.Contains(point) && RectangleF.Inflate(AnnotationGeometry.Bounds(shape, graphics), 3 * Ui, 3 * Ui).Contains(point))
+            if (!bounds.IsEmpty && _selection.Contains(point) && AnnotationFrame(bounds, text: _bar.Tool == ToolKind.Text).Contains(point)
+                && (_bar.Tool != ToolKind.Text || !bounds.Contains(point)))
             {
                 Cursor = Cursors.SizeAll;
                 return true;

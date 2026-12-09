@@ -122,7 +122,7 @@ internal sealed partial class CaptureForm
 
     internal bool TryPinSelection()
     {
-        if (_finished || _sizeEditorOpen || !_hasSelection || _dragging || _current is not null || _annotationDrag is not null || _movingText || _resizingText || _dragMode != 0)
+        if (_finished || _sizeEditorOpen || !_hasSelection || _dragging || _current is not null || _annotationDrag is not null || _dragMode != 0)
             return false;
         if (Crop.Width < 1 || Crop.Height < 1) return false;
         _resultPin = true;

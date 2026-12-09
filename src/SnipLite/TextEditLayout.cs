@@ -29,33 +29,34 @@ internal static class TextEditLayout
     private static float Advance(Graphics graphics, Font font, string text, StringFormat format) =>
         text.Length == 0 ? 0 : graphics.MeasureString(text, font, PointF.Empty, format).Width;
 
-    public static Rectangle Bounds(Graphics graphics, Font font, string text, Point anchor)
+    public static RectangleF Bounds(Graphics graphics, Font font, string text, Point anchor, SizeF scale)
     {
         using var format = Format(); var lines = Lines(text);
         var width = lines.Max(line => Advance(graphics, font, text.Substring(line.Start, line.Length), format));
-        return new Rectangle(anchor, new Size(Math.Max(8, (int)Math.Ceiling(width)), (int)Math.Ceiling(lines.Count * font.GetHeight(graphics))));
+        return new RectangleF(anchor, new SizeF(Math.Max(8, width) * scale.Width, lines.Count * font.GetHeight(graphics) * scale.Height));
     }
 
-    public static Rectangle Caret(Graphics graphics, Font font, string text, Point anchor, int index)
+    public static Rectangle Caret(Graphics graphics, Font font, string text, Point anchor, SizeF scale, int index)
     {
         using var format = Format(); var lines = Lines(text);
         index = Math.Clamp(index, 0, text.Length);
         var line = lines.FindLastIndex(line => line.Start <= index);
         var (start, length) = lines[Math.Max(0, line)];
         var x = Advance(graphics, font, text.Substring(start, Math.Min(index - start, length)), format);
-        var height = font.GetHeight(graphics);
-        return new Rectangle(anchor.X + (int)Math.Round(x), anchor.Y + (int)Math.Round(line * height), 1, (int)Math.Ceiling(height));
+        var height = font.GetHeight(graphics) * scale.Height;
+        return new Rectangle(anchor.X + (int)Math.Round(x * scale.Width), anchor.Y + (int)Math.Round(line * height),
+            1, Math.Max(1, (int)Math.Ceiling(height)));
     }
 
-    public static int HitTest(Graphics graphics, Font font, string text, Point anchor, Point point)
+    public static int HitTest(Graphics graphics, Font font, string text, Point anchor, SizeF scale, Point point)
     {
         using var format = Format(); var lines = Lines(text);
-        var line = Math.Clamp((int)Math.Floor((point.Y - anchor.Y) / font.GetHeight(graphics)), 0, lines.Count - 1);
+        var line = Math.Clamp((int)Math.Floor((point.Y - anchor.Y) / (font.GetHeight(graphics) * scale.Height)), 0, lines.Count - 1);
         var (start, length) = lines[line]; var content = text.Substring(start, length);
         // Snap to grapheme boundaries, never between surrogate pairs or a base
         // character and its combining marks. Binary search keeps long pastes responsive.
         var stops = StringInfo.ParseCombiningCharacters(content).Append(length).ToArray();
-        var left = 0; var right = stops.Length - 1; var x = point.X - anchor.X;
+        var left = 0; var right = stops.Length - 1; var x = (point.X - anchor.X) / scale.Width;
         while (left < right)
         {
             var middle = (left + right) / 2;
@@ -66,9 +67,9 @@ internal static class TextEditLayout
         return start + stops[left];
     }
 
-    public static IEnumerable<RectangleF> Selection(Graphics graphics, Font font, string text, Point anchor, int start, int length)
+    public static IEnumerable<RectangleF> Selection(Graphics graphics, Font font, string text, Point anchor, SizeF scale, int start, int length)
     {
-        using var format = Format(); var height = font.GetHeight(graphics); var lineNumber = 0;
+        using var format = Format(); var height = font.GetHeight(graphics) * scale.Height; var lineNumber = 0;
         foreach (var line in Lines(text))
         {
             var from = Math.Max(start, line.Start); var to = Math.Min(start + length, line.Start + line.Length);
@@ -76,10 +77,26 @@ internal static class TextEditLayout
             {
                 var left = Advance(graphics, font, text.Substring(line.Start, from - line.Start), format);
                 var right = Advance(graphics, font, text.Substring(line.Start, to - line.Start), format);
-                yield return new RectangleF(anchor.X + left, anchor.Y + lineNumber * height, Math.Max(1, right - left), height);
+                yield return new RectangleF(anchor.X + left * scale.Width, anchor.Y + lineNumber * height,
+                    Math.Max(1, (right - left) * scale.Width), height);
             }
             lineNumber++;
         }
+    }
+
+    public static void DrawText(Graphics graphics, Font font, string text, Point anchor, SizeF scale, Color color)
+    {
+        if (text.Length == 0) return;
+        var state = graphics.Save();
+        try
+        {
+            graphics.TranslateTransform(anchor.X, anchor.Y);
+            graphics.ScaleTransform(scale.Width, scale.Height);
+            graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            using var brush = new SolidBrush(color);
+            graphics.DrawString(text, font, brush, PointF.Empty, StringFormat.GenericTypographic);
+        }
+        finally { graphics.Restore(state); }
     }
 
     public static void DrawCaret(Graphics graphics, Rectangle caret, Color color, float scale)

@@ -121,7 +121,10 @@ internal static class AnnotationGeometry
                     area.Width = Math.Max(1, originalArea.Width * Math.Min(to.Width / from.Width, to.Height / from.Height));
                 break;
             case TextShape text:
-                text.At = Map(((TextShape)original).At);
+                var originalText = (TextShape)original;
+                text.At = Map(originalText.At);
+                text.Scale = new SizeF(originalText.Scale.Width * to.Width / from.Width,
+                    originalText.Scale.Height * to.Height / from.Height);
                 break;
         }
     }

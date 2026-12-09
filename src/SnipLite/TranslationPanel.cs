@@ -87,7 +87,8 @@ internal sealed class TranslationPanel : UserControl
         ForeColor = Ink;
         foreach (var button in Controls.OfType<Button>())
         {
-            button.BackColor = Surface; button.ForeColor = Ink;
+            button.BackColor = button is FluentButton ? AppTheme.Current.Field : Surface;
+            button.ForeColor = Ink;
             button.FlatAppearance.BorderColor = AppTheme.Current.Border;
             button.FlatAppearance.MouseOverBackColor = AppTheme.Current.Hover;
             button.FlatAppearance.MouseDownBackColor = AppTheme.Current.AccentSoft;
@@ -127,29 +128,11 @@ internal sealed class TranslationPanel : UserControl
 
     private Button MakeDropdown(string label, Action click)
     {
-        var button = MakeButton(click);
+        var button = FluentChooser.CreateButton(_ => click(), () => Surface);
         button.Tag = label;
         button.AccessibleName = UiText.T(label);
-        button.TextAlign = ContentAlignment.MiddleLeft;
-        button.Padding = new Padding(Px(8), 0, Px(24), 0);
-        button.AutoEllipsis = true;
-        button.FlatAppearance.BorderSize = 1;
-        button.FlatAppearance.BorderColor = AppTheme.Current.Border;
-        button.Paint += (_, e) =>
-        {
-            var x = button.ClientSize.Width - Px(13);
-            var y = button.ClientSize.Height / 2;
-            var arm = Px(4);
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using var pen = new Pen(Ink, 1.4f * _scale)
-            {
-                StartCap = LineCap.Round,
-                EndCap = LineCap.Round,
-                LineJoin = LineJoin.Round
-            };
-            e.Graphics.DrawLines(pen, new[] { new Point(x - arm, y - Px(2)),
-                new Point(x, y + Px(2)), new Point(x + arm, y - Px(2)) });
-        };
+        button.Cursor = Cursors.Hand;
+        Controls.Add(button);
         return button;
     }
 
@@ -268,13 +251,12 @@ internal sealed class TranslationPanel : UserControl
 
     internal void ShowLanguages(bool source)
     {
-        var menu = SnipMenu.Create(roundedPopup: true);
-        foreach (var language in TranslationLanguages.All.Where(l => (source && AllowAutoSource) || l.Code != "auto"))
-        {
-            menu.Items.Add(SnipMenu.Item(language.Name, () => SelectLanguage(source, language.Code),
-                check: language.Code == (source ? SourceLanguage : TargetLanguage)));
-        }
-        OpenDropdown(source ? _source : _target, menu);
+        var owner = source ? _source : _target;
+        var languages = TranslationLanguages.All.Where(language => (source && AllowAutoSource) || language.Code != "auto").ToArray();
+        var selectedCode = source ? SourceLanguage : TargetLanguage;
+        FluentChooser.Show(owner, owner.ClientRectangle, languages.Select(language => UiText.T(language.Name)).ToArray(),
+            Array.FindIndex(languages, language => language.Code == selectedCode),
+            index => SelectLanguage(source, languages[index].Code), Px(168), TrackMenu);
     }
 
     public void SetProvider(TranslationProviderKind provider)
@@ -287,27 +269,18 @@ internal sealed class TranslationPanel : UserControl
 
     private void ShowProviders()
     {
-        var menu = SnipMenu.Create(roundedPopup: true);
-        foreach (var (kind, label) in TranslationProviders.Choices)
-            menu.Items.Add(SnipMenu.Item(label, () => ProviderRequested?.Invoke(kind), check: Provider == kind));
-        OpenDropdown(_providerButton, menu);
+        var choices = TranslationProviders.Choices;
+        FluentChooser.Show(_providerButton, _providerButton.ClientRectangle, choices.Select(choice => UiText.T(choice.Label)).ToArray(),
+            Array.FindIndex(choices, choice => choice.Kind == Provider),
+            index => ProviderRequested?.Invoke(choices[index].Kind), Px(168), TrackMenu);
     }
 
-    private void OpenDropdown(Button owner, ContextMenuStrip menu)
+    private void TrackMenu(ContextMenuStrip menu)
     {
-        var width = Px(168);
-        menu.Font = _contentFont;
-        menu.MinimumSize = new Size(width, 0);
-        menu.MaximumSize = new Size(width, Px(284));
-        foreach (ToolStripItem item in menu.Items)
-        {
-            item.AutoSize = false;
-            item.Size = new Size(width - menu.Padding.Horizontal, Px(32));
-            item.Padding = Padding.Empty;
-        }
         _menus.Add(menu);
+        menu.Closed += (_, _) => _menus.Remove(menu);
+        menu.Disposed += (_, _) => _menus.Remove(menu);
         MenuOpening?.Invoke(menu);
-        menu.Show(owner, new Point(0, owner.Height + Px(3)));
     }
 
     public void SetOriginal(string text) => _originalText = text;
@@ -358,7 +331,8 @@ internal sealed class TranslationPanel : UserControl
         try { Clipboard.SetText(text); SetStatus(() => ShowOriginal ? UiText.T("原文已复制") : UiText.T("译文已复制")); }
         catch { SetStatus(() => UiText.T("复制失败，请重试")); }
     }
-    public void CloseMenus() { foreach (var menu in _menus) if (menu.Visible) menu.Close(); }
+    public void CloseMenus() { foreach (var menu in _menus.ToArray()) if (menu.Visible) menu.Close(); }
+
 
     protected override void Dispose(bool disposing)
     {
@@ -366,10 +340,7 @@ internal sealed class TranslationPanel : UserControl
         {
             AppTheme.Changed -= ApplyTheme;
             Localization.LanguageService.Changed -= RefreshLanguage;
-            CloseMenus(); var menus = _menus.ToArray(); _menus.Clear();
-            var context = SynchronizationContext.Current;
-            if (context is not null) context.Post(_ => { foreach (var menu in menus) menu.Dispose(); }, null);
-            else foreach (var menu in menus) menu.Dispose();
+            CloseMenus();
             _tips.Dispose(); _contentFont.Dispose(); _smallFont.Dispose();
         }
         base.Dispose(disposing);

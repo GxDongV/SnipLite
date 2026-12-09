@@ -25,9 +25,19 @@ internal static class Program
         if (args.Contains("--demo")) { Application.Run(new ScrollDemo()); return 0; }
         try
         {
+            if (args.Contains("--text-resize"))
+            {
+                TextAnnotationResize();
+                TextAnnotationHandles();
+                Console.WriteLine($"PASS: {_checks} text resize checks.");
+                return 0;
+            }
             if (args.Contains("--translation-panel"))
             {
                 TranslationPanelCorners();
+                TranslationLanguageScrolling();
+                PreferencesChooserSelection();
+                AnnotationChooserSelection();
                 RecognitionCardCorners();
                 Console.WriteLine($"PASS: {_checks} rounded surface checks.");
                 return 0;
@@ -80,9 +90,14 @@ internal static class Program
             PreviewUi();
             PreviewForeground();
             TextCaret();
+            TextAnnotationResize();
+            TextAnnotationHandles();
             PreferencesIntegration();
             PinDesktopChecks();
             TranslationPanelCorners();
+            TranslationLanguageScrolling();
+            PreferencesChooserSelection();
+            AnnotationChooserSelection();
             RecognitionCardCorners();
             RecognitionStatusWidth();
             Console.WriteLine($"PASS: {_checks} plugin and scrolling-capture checks."); return 0;
@@ -138,6 +153,114 @@ internal static class Program
         }
     }
 
+    private static void TranslationLanguageScrolling()
+    {
+        using var form = new Form { ClientSize = new Size(700, 100) };
+        using var panel = new TranslationPanel(1, "en", "zh-CN");
+        ContextMenuStrip? popup = null;
+        panel.MenuOpening += menu => popup = menu;
+        form.Controls.Add(panel);
+        form.Show();
+        panel.ShowLanguages(true);
+        Application.DoEvents();
+
+        var list = popup?.Items.OfType<ToolStripControlHost>().Select(host => host.Control).OfType<ListBox>().SingleOrDefault();
+        Check(list is { ScrollAlwaysVisible: true } && list.Items.Count * list.ItemHeight > list.Height,
+            "a long language list shows a vertical scrollbar");
+        var top = list!.TopIndex;
+        SendLanguageListMessage(list.Handle, 0x020A, new IntPtr(-120 << 16), IntPtr.Zero);
+        Check(list.TopIndex > top && panel.SourceLanguage == "en", "wheel scroll leaves the current language selected");
+        list.SelectedIndex = list.Items.Count - 1;
+        SendLanguageListMessage(list.Handle, 0x0100, new IntPtr((int)Keys.Enter), IntPtr.Zero);
+        Check(!popup!.Visible && panel.SourceLanguage == TranslationLanguages.All[^1].Code,
+            "the last language remains reachable and Enter commits it");
+
+        panel.ShowLanguages(false);
+        Application.DoEvents();
+        var target = (ListBox)((ToolStripControlHost)popup!.Items[0]).Control;
+        SendLanguageListMessage(target.Handle, 0x0100, new IntPtr((int)Keys.Escape), IntPtr.Zero);
+        Check(!popup.Visible && panel.TargetLanguage == "zh-CN", "Escape keeps the selected target language");
+    }
+
+    private static void PreferencesChooserSelection()
+    {
+        using var form = new Form { ClientSize = new Size(420, 140) };
+        var options = Enumerable.Range(1, 24).Select(number => $"Option {number}").ToArray();
+        var committed = -1;
+        using var button = FluentChooser.Create(options, 12, index => committed = index);
+        button.Bounds = new Rectangle(12, 12, 190, 32);
+        form.Controls.Add(button);
+        form.Show();
+        button.Focus();
+        button.PerformClick();
+        Application.DoEvents();
+
+        var list = Control.FromHandle(GetFocus()) as ListBox;
+        Check(list is { SelectedIndex: 12, ScrollAlwaysVisible: true } && list.TopIndex > 0,
+            "the preferences picker focuses and scrolls to the saved choice on open");
+        SendLanguageListMessage(list!.Handle, 0x0100, (IntPtr)Keys.End, IntPtr.Zero);
+        Check(list.SelectedIndex == 23 && committed == -1 && button.Text == "Option 13",
+            "keyboard navigation previews the last choice before confirmation");
+        SendLanguageListMessage(list.Handle, 0x0100, (IntPtr)Keys.Escape, IntPtr.Zero);
+        Application.DoEvents();
+        Check(button.Focused && committed == -1 && button.Text == "Option 13",
+            "Escape restores focus and keeps the saved choice");
+
+        button.PerformClick();
+        Application.DoEvents();
+        list = (ListBox)Control.FromHandle(GetFocus())!;
+        SendLanguageListMessage(list.Handle, 0x0100, (IntPtr)Keys.End, IntPtr.Zero);
+        SendLanguageListMessage(list.Handle, 0x0100, (IntPtr)Keys.Enter, IntPtr.Zero);
+        Application.DoEvents();
+        Check(button.Focused && committed == 23 && button.Text == "Option 24",
+            "Enter commits the previewed choice and returns focus to the chooser");
+    }
+
+    private static void AnnotationChooserSelection()
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var screen = Screen.FromPoint(Cursor.Position).Bounds;
+        var preset = new Rectangle(screen.Left + 80, screen.Top + 60, 360, 180);
+        var settings = new AppSettings { DetectWindows = false, DetectElements = false, ShowCrosshair = false };
+        using var capture = new CaptureForm(screen, CaptureMode.Snip, settings, preset);
+        var command = typeof(CaptureForm).GetMethod("Command", flags)!;
+        var bar = (AnnotationBar)typeof(CaptureForm).GetField("_bar", flags)!.GetValue(capture)!;
+        capture.Show();
+        command.Invoke(capture, ["text"]);
+        bar.FontSize = 17.5f;
+        Application.DoEvents();
+        command.Invoke(capture, ["fontsize"]);
+        Application.DoEvents();
+
+        var sizes = (ListBox)Control.FromHandle(GetFocus())!;
+        var popup = (ContextMenuStrip)sizes.Parent!;
+        var header = popup.Items.OfType<ToolStripControlHost>().Select(host => host.Control).OfType<FluentInputFrame>().Single();
+        Check(sizes.SelectedItem?.ToString() == $"{17.5:0.#} pt" && sizes.Top >= header.Bottom && popup.ClientRectangle.Contains(sizes.Bounds),
+            "the font size popup shows the numeric field and preselects the current custom size without clipping the list");
+        SendLanguageListMessage(sizes.Handle, 0x0100, (IntPtr)Keys.End, IntPtr.Zero);
+        SendLanguageListMessage(sizes.Handle, 0x0100, (IntPtr)Keys.Enter, IntPtr.Zero);
+        Check(bar.FontSize == 72f, "the capture toolbar applies the confirmed font size");
+        Application.DoEvents();
+
+        command.Invoke(capture, ["arrow"]);
+        bar.ArrowStyle = ArrowStyle.Open;
+        Application.DoEvents();
+        command.Invoke(capture, ["arrowstyle"]);
+        Application.DoEvents();
+        var arrows = (ListBox)Control.FromHandle(GetFocus())!;
+        Check(arrows.SelectedIndex == 2, "the arrow picker preselects the active shape");
+        SendLanguageListMessage(arrows.Handle, 0x0100, (IntPtr)Keys.End, IntPtr.Zero);
+        SendLanguageListMessage(arrows.Handle, 0x0100, (IntPtr)Keys.Enter, IntPtr.Zero);
+        Check(bar.ArrowStyle == ArrowStyle.TaperedOutline, "the capture toolbar applies the confirmed arrow style");
+        Application.DoEvents();
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr GetFocus();
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern IntPtr SendLanguageListMessage(IntPtr window, uint message, IntPtr wordParam, IntPtr longParam);
+
     private static void TranslationPanelCorners()
     {
         foreach (var dark in new[] { false, true })
@@ -162,6 +285,22 @@ internal static class Program
                     $"the screenshot shows through all translation panel corners (dark={dark}, scale={scale}, width={width})");
                 Check(image.GetPixel(image.Width / 2, image.Height - 3).ToArgb() == AppTheme.Current.Card.ToArgb(),
                     "the translation panel still fills its interior with the toolbar surface color");
+                foreach (var chooser in panel.Controls.OfType<FluentButton>())
+                {
+                    // Exercise the button's own paint buffer, which is composited separately on screen.
+                    using var field = new Bitmap(chooser.Width, chooser.Height);
+                    using var graphics = Graphics.FromImage(field);
+                    graphics.Clear(Color.Black);
+                    using var paint = new PaintEventArgs(graphics, chooser.ClientRectangle);
+                    typeof(FluentButton).GetMethod("OnPaint", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                        .Invoke(chooser, [paint]);
+                    var card = AppTheme.Current.Card.ToArgb();
+                    Check(field.GetPixel(0, 0).ToArgb() == card &&
+                        field.GetPixel(field.Width - 1, 0).ToArgb() == card &&
+                        field.GetPixel(0, field.Height - 1).ToArgb() == card &&
+                        field.GetPixel(field.Width - 1, field.Height - 1).ToArgb() == card,
+                        $"the translation chooser paints opaque toolbar-colored corners (dark={dark}, scale={scale})");
+                }
             }
         }
     }
@@ -254,6 +393,104 @@ internal static class Program
                 bands.Select((color, x) => bitmap.GetPixel(x, y).ToArgb() == color).All(matches => matches)),
                 $"text caret is a straight {width}-pixel stem at {scale:P0} scaling");
         }
+    }
+
+    private static void TextAnnotationResize()
+    {
+        using var image = new Bitmap(360, 200);
+        using var graphics = Graphics.FromImage(image);
+        var text = new TextShape { At = new Point(20, 20), Text = "Resize\r\ntext", Color = Color.White };
+        var original = (TextShape)text.Clone();
+        var bounds = text.Bounds(graphics);
+        var wide = new RectangleF(bounds.X, bounds.Y, bounds.Width * 2, bounds.Height);
+        AnnotationGeometry.Transform(text, original, bounds, wide);
+        var stretched = text.Bounds(graphics);
+        Check(Math.Abs(stretched.Width - wide.Width) < 1 && Math.Abs(stretched.Height - bounds.Height) < 1,
+            "widening text scales only its horizontal axis");
+
+        graphics.Clear(Color.Black);
+        text.Render(graphics, image);
+        var beyondOriginalWidth = Enumerable.Range((int)Math.Ceiling(bounds.Right), (int)bounds.Width / 2)
+            .Any(x => Enumerable.Range(text.At.Y, (int)Math.Ceiling(bounds.Height)).Any(y => image.GetPixel(x, y).R > 128));
+        Check(beyondOriginalWidth, "the exported glyphs stretch with the selection frame");
+
+        var shortAndWide = new RectangleF(wide.X, wide.Y + wide.Height / 2, wide.Width, wide.Height / 2);
+        AnnotationGeometry.Transform(text, (TextShape)text.Clone(), stretched, shortAndWide);
+        var shortened = text.Bounds(graphics);
+        Check(Math.Abs(shortened.Width - wide.Width) < 1 && Math.Abs(shortened.Bottom - wide.Bottom) < 1
+            && Math.Abs(shortened.Height - wide.Height / 2) < 1,
+            "dragging the top edge changes height and keeps the opposite edge fixed");
+    }
+
+    private static void TextAnnotationHandles()
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var screen = Screen.FromPoint(Cursor.Position).Bounds;
+        var preset = new Rectangle(screen.Left + 70, screen.Top + 55, 480, 300);
+        var settings = new AppSettings { DetectWindows = false, DetectElements = false, ShowCrosshair = false };
+        using var capture = new CaptureForm(screen, CaptureMode.Snip, settings, preset);
+        object? Call(string name, params object[] args) => typeof(CaptureForm).GetMethod(name, flags)!.Invoke(capture, args);
+        T Field<T>(string name) => (T)typeof(CaptureForm).GetField(name, flags)!.GetValue(capture)!;
+        void Mouse(string name, Point position) => Call(name, new MouseEventArgs(MouseButtons.Left, 1, position.X, position.Y, 0));
+        capture.Show();
+        Application.DoEvents();
+        Call("Command", "text");
+        capture.Update();
+        var start = new Point(165, 150);
+        Mouse("OnMouseDown", start);
+        Mouse("OnMouseUp", start);
+        var editor = Field<TextBox?>("_ime");
+        Check(editor is not null, "clicking inside the capture region starts text editing");
+        editor!.Text = "Resize me\r\nsecond line";
+        using var graphics = capture.CreateGraphics();
+        var initial = TextEditLayout.Bounds(graphics, Field<Font>("_textFont"), editor.Text, start, new SizeF(1, 1));
+
+        Point Handle(RectangleF text, bool rightEdge)
+        {
+            var offset = (int)Math.Round(8 * capture.DeviceDpi / 96f);
+            return rightEdge ? Point.Round(new PointF(text.Right + offset, text.Top + text.Height / 2))
+                : Point.Round(new PointF(text.Left + text.Width / 2, text.Bottom + offset));
+        }
+
+        var right = Handle(initial, rightEdge: true);
+        Mouse("OnMouseDown", right);
+        var wider = new Point(right.X + 44, right.Y);
+        Mouse("OnMouseMove", wider);
+        Mouse("OnMouseUp", wider);
+        var text = Field<TextShape>("_activeText");
+        var wideBounds = text.Bounds(graphics);
+        Check(Math.Abs(wideBounds.Width - initial.Width - 44) < 1 && Math.Abs(wideBounds.Height - initial.Height) < 1,
+            "the right handle remains usable while typing and only widens the text");
+
+        var bottom = Handle(wideBounds, rightEdge: false);
+        var taller = new Point(bottom.X, bottom.Y + 28);
+        Mouse("OnMouseDown", bottom);
+        Mouse("OnMouseMove", taller);
+        Mouse("OnMouseUp", taller);
+        var tallBounds = text.Bounds(graphics);
+        Check(Math.Abs(tallBounds.Height - wideBounds.Height - 28) < 1 && Math.Abs(tallBounds.Width - wideBounds.Width) < 1,
+            "the bottom handle only stretches the text vertically");
+
+        right = Handle(tallBounds, rightEdge: true);
+        Mouse("OnMouseDown", right);
+        Call("DragAnnotation", new Point(right.X - 20, right.Y), true);
+        var scaled = text.Bounds(graphics);
+        Check(scaled.Width < tallBounds.Width && scaled.Height < tallBounds.Height &&
+            Math.Abs(scaled.Width / scaled.Height - tallBounds.Width / tallBounds.Height) < .01f,
+            "Shift and a side handle shrink both axes in the current ratio");
+        Call("FinishAnnotationDrag", true);
+        text = Field<TextShape>("_activeText");
+        Check(text.Bounds(graphics) == tallBounds, "canceling a resize restores both axes");
+
+        var secondLine = new Point(start.X + 4, (int)(tallBounds.Top + tallBounds.Height * .75f));
+        Mouse("OnMouseDown", secondLine);
+        Mouse("OnMouseUp", secondLine);
+        Check(Field<TextBox>("_ime").SelectionStart >= "Resize me\r\n".Length,
+            "clicking stretched text still places the caret on the intended line");
+        Call("CommitText");
+        Call("Undo");
+        Check(Field<List<Shape>>("_shapes").OfType<TextShape>().Single().Bounds(graphics) == wideBounds,
+            "undo restores the dimensions before the last committed resize");
     }
 
     private static void AlignmentDiagnostics()

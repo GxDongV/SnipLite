@@ -8,13 +8,6 @@ internal sealed partial class CaptureForm
     private int _editorSelectionAnchor;
     private Rectangle _textPreviewBounds;
     private TextIBeamCursor? _textCursor;
-    private bool _movingText;
-    private bool _resizingText;
-    private float _resizeFontStart;
-    private RectangleF _resizeTextBounds;
-    private Point _textDragOrigin;
-    private Point _textDragCursor;
-    private List<Shape>? _beforeTextDrag;
     private ImeSink? _ime;
     private Font? _textFont;
     private System.Windows.Forms.Timer? _caretTimer;
@@ -23,6 +16,11 @@ internal sealed partial class CaptureForm
     private Rectangle _caretRect;
     private Rectangle _composeRect;
     private bool _caretOn;
+    private SizeF TextScale => _editingText?.Scale ?? new SizeF(1, 1);
+
+    private RectangleF TextInputBounds(Graphics graphics) =>
+        _textFont is null || string.IsNullOrWhiteSpace(_textText) ? RectangleF.Empty
+            : TextEditLayout.Bounds(graphics, _textFont, PreviewText(), _textAnchor, TextScale);
 
     /// <summary>
     /// Snipaste's text tool has no visible box: the glyphs and the caret are
@@ -165,12 +163,13 @@ internal sealed partial class CaptureForm
         var previous = Rectangle.Union(_textPreviewBounds, Rectangle.Union(_caretRect, _composeRect));
         UpdateCaret();
         using (var graphics = CreateGraphics())
-            _textPreviewBounds = TextEditLayout.Bounds(graphics, _textFont, PreviewText(), _textAnchor);
+            _textPreviewBounds = Rectangle.Ceiling(TextEditLayout.Bounds(graphics, _textFont, PreviewText(), _textAnchor, TextScale));
 
         var dirty = Rectangle.Union(previous, Rectangle.Union(_textPreviewBounds, Rectangle.Union(_caretRect, _composeRect)));
         if (dirty.IsEmpty) return;
 
-        dirty.Inflate(12, 12);
+        var padding = (int)Math.Ceiling(14 * Ui);
+        dirty.Inflate(padding, padding);
         Invalidate(dirty);
     }
 
@@ -178,7 +177,7 @@ internal sealed partial class CaptureForm
     {
         if (_ime is null || _textFont is null) return;
         using var graphics = CreateGraphics();
-        var index = TextEditLayout.HitTest(graphics, _textFont, _textText, _textAnchor, point);
+        var index = TextEditLayout.HitTest(graphics, _textFont, _textText, _textAnchor, TextScale, point);
         var anchor = extend ? _ime.SelectionStart : index;
         _ime.Select(Math.Min(anchor, index), Math.Abs(index - anchor));
         _ime.Focus(); RestartCaret(); RefreshText();
@@ -193,7 +192,7 @@ internal sealed partial class CaptureForm
 
         using var g = CreateGraphics();
         var index = Math.Clamp(_ime.SelectionStart, 0, _textText.Length);
-        _caretRect = TextEditLayout.Caret(g, _textFont, _textText, _textAnchor, index);
+        _caretRect = TextEditLayout.Caret(g, _textFont, _textText, _textAnchor, TextScale, index);
 
         // keep the hidden sink under the caret so IME windows anchor correctly
         _ime.Bounds = new Rectangle(_caretRect.X, _caretRect.Bottom, 1, 1);
@@ -202,15 +201,13 @@ internal sealed partial class CaptureForm
 
         if (compose.Length > 0)
         {
-            _composeRect = TextEditLayout.Bounds(g, _textFont, compose, _caretRect.Location);
+            _composeRect = Rectangle.Ceiling(TextEditLayout.Bounds(g, _textFont, compose, _caretRect.Location, TextScale));
         }
     }
 
     private void DrawTextPreview(Graphics g)
     {
         if (_ime is null || _textFont is null) return;
-
-        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
 
         var compose = _ime.Composition;
         var index = Math.Clamp(_ime.SelectionStart, 0, _textText.Length);
@@ -219,16 +216,15 @@ internal sealed partial class CaptureForm
         if (compose.Length == 0 && selectionLength > 0)
         {
             using var selection = new SolidBrush(Color.FromArgb(105, _settings.Accent));
-            foreach (var rect in TextEditLayout.Selection(g, _textFont, _textText, _textAnchor, index, selectionLength))
+            foreach (var rect in TextEditLayout.Selection(g, _textFont, _textText, _textAnchor, TextScale, index, selectionLength))
                 g.FillRectangle(selection, rect);
         }
-        using (var brush = new SolidBrush(_bar.Color))
-            if (display.Length > 0) g.DrawString(display, _textFont, brush, _textAnchor, StringFormat.GenericTypographic);
+        TextEditLayout.DrawText(g, _textFont, display, _textAnchor, TextScale, _bar.Color);
 
         if (_caretOn && (selectionLength == 0 || compose.Length > 0))
         {
             var caret = compose.Length == 0 ? _caretRect
-                : TextEditLayout.Caret(g, _textFont, display, _textAnchor, index + Math.Clamp(_ime.CompositionCaret, 0, compose.Length));
+                : TextEditLayout.Caret(g, _textFont, display, _textAnchor, TextScale, index + Math.Clamp(_ime.CompositionCaret, 0, compose.Length));
             TextEditLayout.DrawCaret(g, caret, _settings.Accent, Ui);
         }
 
@@ -329,23 +325,13 @@ internal sealed partial class CaptureForm
         _composeRect = Rectangle.Empty;
     }
 
-    private Rectangle TextResizeHandle(Graphics graphics, TextShape text)
-    {
-        var bounds = ReferenceEquals(text, _editingText) && _textFont is not null
-            ? TextEditLayout.Bounds(graphics, _textFont, _textText, _textAnchor) : text.Bounds(graphics);
-        var size = Math.Max(7, (int)(7 * Ui));
-        return new Rectangle((int)bounds.Right - size / 2, (int)bounds.Bottom - size / 2, size, size);
-    }
-
-    private Rectangle TextMoveFrame(Graphics graphics, TextShape text) =>
-        Rectangle.Inflate(Rectangle.Ceiling(text.Bounds(graphics)), Math.Max(5, (int)(5 * Ui)), Math.Max(5, (int)(5 * Ui)));
-
     private void SetTextCursor(TextShape? text)
     {
         using var graphics = CreateGraphics();
         using var font = TextShape.CreateFont(text?.FontFamily ?? _bar.FontFamily, text?.FontSize ?? _bar.FontSize,
             TextShape.StyleOf(text?.Bold ?? _bar.Bold, text?.Italic ?? _bar.Italic));
-        var height = Math.Clamp((int)Math.Ceiling((_textFont ?? font).GetHeight(graphics)), 8, 1024);
+        var scaleY = _ime is not null ? TextScale.Height : text?.Scale.Height ?? 1;
+        var height = Math.Clamp((int)Math.Ceiling((_textFont ?? font).GetHeight(graphics) * scaleY), 8, 1024);
         if (_textCursor?.Height == height) { Cursor = _textCursor.Cursor; return; }
         try
         {

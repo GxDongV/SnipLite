@@ -273,6 +273,7 @@ internal sealed class TextShape : Shape
     public string FontFamily = "Microsoft YaHei UI";
     public bool Bold;
     public bool Italic;
+    public SizeF Scale = new(1, 1);
 
     public override bool IsEmpty => string.IsNullOrWhiteSpace(Text);
 
@@ -286,8 +287,7 @@ internal sealed class TextShape : Shape
     public RectangleF Bounds(Graphics g)
     {
         using var font = CreateFont(FontFamily, FontSize, StyleOf(Bold, Italic));
-        var size = g.MeasureString(Text, font, PointF.Empty, StringFormat.GenericTypographic);
-        return new RectangleF(At, size);
+        return TextEditLayout.Bounds(g, font, Text, At, Scale);
     }
 
     public static FontStyle StyleOf(bool bold, bool italic) =>
@@ -304,9 +304,7 @@ internal sealed class TextShape : Shape
         if (IsEmpty) return;
 
         using var font = CreateFont(FontFamily, FontSize, StyleOf(Bold, Italic));
-        using var brush = new SolidBrush(Color);
-        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-        g.DrawString(Text, font, brush, At, StringFormat.GenericTypographic);
+        TextEditLayout.DrawText(g, font, Text, At, Scale, Color);
     }
 }
 

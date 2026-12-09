@@ -787,11 +787,7 @@ internal sealed partial class PreferencesForm : Form
         Margin = Padding.Empty
     };
 
-    /// <summary>
-    /// A combo box drawn the way the rest of the app looks: a flat grey field
-    /// that opens the same menu the tray uses. The native flat ComboBox loses
-    /// its text while unfocused, and its blue selection fights the palette.
-    /// </summary>
+    /// <summary>A themed selection field shared with the capture toolbar.</summary>
     private Button MakeChooser(string[] options, int selected, Action<int> onChange)
     {
         // Language names stay in their native scripts so users can always find their language.
