@@ -32,6 +32,7 @@ internal sealed partial class PreferencesForm
         _captions = true;
         Section("截图功能按钮", () => { });
         HintText("拖动上方预览中的按钮调整顺序。下方开关控制按钮显示，快捷键照常可用。");
+        HintText("按左右方向键选择按钮，按 Ctrl+方向键移动按钮。");
         Value(nameof(_s.HiddenToolbarButtons));
         foreach (var (id, label) in AnnotationBar.BuiltInButtons)
             ToolbarSwitch(preview, id, label);

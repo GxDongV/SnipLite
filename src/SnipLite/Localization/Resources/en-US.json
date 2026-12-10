@@ -1,4 +1,7 @@
 {
+  "ui.b8d419dc346a": "Capture toolbar",
+  "ui.05fb7cba476b": "Fill",
+  "ui.7004f74cec6e": "Use the Left and Right arrow keys to select a button. Hold Ctrl and press an arrow key to move it.",
   "ui.f56a049fcc23": "images",
   "ui.49da61ceeea2": "days",
   "ui.d2dcba525661": "Auto-save retention",
@@ -385,7 +388,7 @@
   "ui.c94b5ebf5169": "straight line",
   "ui.d7e7145e13af": "Middle-click",
   "ui.00027f0eaa78": "Traditional Chinese",
-  "ui.fc9d0fad35a3": "Chinese simplified",
+  "ui.fc9d0fad35a3": "Simplified Chinese",
   "ui.83e1e3ed3f97": "Retry translation",
   "ui.496b5f088e5b": "Retranslate",
   "ui.4c7c6cc2eb16": "Restart",

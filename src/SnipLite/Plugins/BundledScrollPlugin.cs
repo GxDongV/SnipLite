@@ -6,6 +6,7 @@ namespace SnipLite.Plugins;
 internal static class BundledScrollPlugin
 {
     internal const string Id = "sniplite.scroll-capture";
+    internal const string CaptureCommand = Id + "/capture";
     internal static string CacheRoot => Path.Combine(Path.GetDirectoryName(PluginManager.UserDirectory)!, "BundledPlugins", Id);
     private const string ResourcePrefix = "SnipLite.Bundled.ScrollCapture.";
     private static readonly (string Resource, string Path)[] Files =

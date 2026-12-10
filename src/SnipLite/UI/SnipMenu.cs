@@ -62,11 +62,11 @@ internal sealed class SnipMenuRenderer : ToolStripProfessionalRenderer
     internal static void DrawHighlight(Graphics graphics, Rectangle row, float scale) =>
         FluentDrawing.Surface(graphics, Rectangle.Inflate(row, -2, -1), 5 * scale, Hover);
 
-    internal static void DrawTick(Graphics g, int x, int y, int arm)
+    internal static void DrawTick(Graphics g, int x, int y, int arm, Color? color = null)
     {
         g.SmoothingMode = SmoothingMode.AntiAlias;
 
-        using var pen = new Pen(AppTheme.Current.Accent, 1.6f);
+        using var pen = new Pen(color ?? AppTheme.Current.Accent, 1.6f);
         g.DrawLines(pen, new[]
         {
             new Point(x - arm, y),
@@ -121,20 +121,20 @@ internal sealed class SnipMenuRenderer : ToolStripProfessionalRenderer
 internal static class SnipMenu
 {
     // The menu owns the supplied font, including the default font allocated here.
-    public static ContextMenuStrip Create(Font? font = null, bool roundedPopup = false)
+    public static ContextMenuStrip Create(Font? font = null, bool roundedPopup = false) =>
+        Configure(new ContextMenuStrip(), font, roundedPopup);
+
+    internal static T Configure<T>(T menu, Font? font = null, bool roundedPopup = false) where T : ContextMenuStrip
     {
         var ownedFont = font ?? new Font("Microsoft YaHei UI", 9f);
-        var menu = new ContextMenuStrip
-        {
-            Font = ownedFont,
-            BackColor = SnipMenuRenderer.Back,
-            ForeColor = AppTheme.Current.Text,
-            ShowImageMargin = false,
-            ShowCheckMargin = true,
-            DropShadowEnabled = !roundedPopup,
-            Renderer = new SnipMenuRenderer(roundedPopup),
-            Padding = new Padding(4)
-        };
+        menu.Font = ownedFont;
+        menu.BackColor = SnipMenuRenderer.Back;
+        menu.ForeColor = AppTheme.Current.Text;
+        menu.ShowImageMargin = false;
+        menu.ShowCheckMargin = true;
+        menu.DropShadowEnabled = !roundedPopup;
+        menu.Renderer = new SnipMenuRenderer(roundedPopup);
+        menu.Padding = new Padding(4);
         if (roundedPopup)
         {
             // Clip the popup window itself so all four corners show the surface behind it.

@@ -2,26 +2,82 @@ namespace SnipLite;
 
 internal static class FluentChooser
 {
-    private const TextFormatFlags RowText = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine
-        | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
+    private const TextFormatFlags OptionText = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
+    private const int LeadingInset = 26;
+    private const int TrailingInset = 5;
 
     internal static Button Create(IReadOnlyList<string> options, int selected, Action<int> onChange, bool nativeLanguages = false)
     {
         selected = options.Count == 0 ? -1 : Math.Clamp(selected, 0, options.Count - 1);
+        return Create(options, () => selected, index =>
+        {
+            onChange(index);
+            selected = index;
+        }, nativeLanguages);
+    }
+
+    internal static Button Create(IReadOnlyList<string> options, Func<int> current, Action<int> onChange, bool nativeLanguages = false)
+    {
+        string Label(int index) => nativeLanguages ? options[index] : UiText.T(options[index]);
         var button = CreateButton(owner =>
         {
-            var labels = nativeLanguages ? options : options.Select(option => UiText.T(option)).ToArray();
-            Show(owner, owner.ClientRectangle, labels, selected, index =>
+            Show(owner, owner.ClientRectangle, Enumerable.Range(0, options.Count).Select(Label).ToArray(), current(), index =>
             {
-                selected = index;
-                owner.Text = labels[index];
                 onChange(index);
+                if (!owner.IsDisposed && current() is var actual && actual >= 0 && actual < options.Count)
+                    owner.Text = Label(actual);
             });
         });
         button.Tag = nativeLanguages ? "localization:native" : null;
-        button.Enabled = selected >= 0;
-        if (button.Enabled) button.Text = options[selected];
+        button.Enabled = options.Count > 0;
+        if (button.Enabled && current() is var selected && selected >= 0 && selected < options.Count)
+            button.Text = options[selected];
         return button;
+    }
+
+    internal static Button CreatePluginChoice(IReadOnlyList<string> options, int selected, Action<int> onChange)
+    {
+        // Plugins can subscribe to the menu before it opens, for example to
+        // exclude its window from recording.
+        var menu = SnipMenu.Create(roundedPopup: true);
+        var button = CreateButton(owner =>
+        {
+            if (owner.Parent is FluentSettingRow)
+            {
+                Show(owner, owner.ClientRectangle, options, selected, index => Select(owner, index));
+                return;
+            }
+            var gap = Math.Max(2, owner.DeviceDpi / 32);
+            menu.Show(owner, new Point(0, owner.Height + gap));
+        });
+        button.ContextMenuStrip = menu;
+        menu.Opening += (_, e) => { if (button.Parent is FluentSettingRow) e.Cancel = true; };
+        button.Disposed += (_, _) => menu.Dispose();
+        button.EnabledChanged += (_, _) => { if (!button.Enabled && menu.Visible) menu.Close(); };
+        button.Enabled = options.Count > 0;
+        if (!button.Enabled) return button;
+
+        selected = Math.Clamp(selected, 0, options.Count - 1);
+        button.Text = options[selected];
+        for (var i = 0; i < options.Count; i++)
+        {
+            var index = i;
+            var item = new ToolStripMenuItem(options[index]) { Checked = index == selected };
+            item.Click += (_, _) => Select(button, index);
+            menu.Items.Add(item);
+        }
+        return button;
+
+        void Select(Button button, int index)
+        {
+            if (!button.Enabled || button.IsDisposed || index == selected) return;
+            onChange(index);
+            if (button.IsDisposed) return;
+            ((ToolStripMenuItem)menu.Items[selected]).Checked = false;
+            selected = index;
+            ((ToolStripMenuItem)menu.Items[index]).Checked = true;
+            button.Text = options[index];
+        }
     }
 
     internal static Button CreateButton(Action<Button> open, Func<Color>? backdropColor = null)
@@ -64,7 +120,7 @@ internal static class FluentChooser
 
     internal static void Show(Control owner, Rectangle anchor, IReadOnlyList<string> options, int selected,
         Action<int> onChange, int minimumWidth = 0, Action<ContextMenuStrip>? opening = null,
-        Control? header = null, Action<Graphics, Rectangle, int>? drawPreview = null)
+        Control? header = null, Action<Graphics, Rectangle, int>? drawPreview = null, Func<int>? current = null)
     {
         if (!owner.Enabled || options.Count == 0)
         {
@@ -78,22 +134,26 @@ internal static class FluentChooser
         var list = new ChoiceList
         {
             AccessibleName = owner.AccessibleName ?? (owner is Button ? owner.Text : null),
-            Font = menu.Font,
+            Font = owner is Button ? owner.Font : menu.Font,
             BackColor = SnipMenuRenderer.Back,
             ForeColor = AppTheme.Current.Text,
             BorderStyle = BorderStyle.None,
             DrawMode = DrawMode.OwnerDrawFixed,
             IntegralHeight = false,
-            ItemHeight = Px(32)
+            ItemHeight = Math.Max(Px(32), (owner is Button ? owner.Font : menu.Font).Height + Px(8))
         };
         list.Items.AddRange(options.Cast<object>().ToArray());
         list.SelectedIndex = selected;
         list.Height = Math.Min(8, options.Count) * list.ItemHeight;
 
-        var textInset = Px(26);
+        var textInset = Px(LeadingInset);
+        var trailingInset = Px(TrailingInset);
         var previewWidth = drawPreview is null ? 0 : Px(66);
-        var textWidth = options.Max(option => TextRenderer.MeasureText(option, list.Font, Size.Empty, RowText).Width);
-        var width = Math.Max(minimumWidth, textWidth + textInset + previewWidth + Px(28));
+        int textWidth;
+        using (var graphics = owner.CreateGraphics())
+            textWidth = options.Max(option => TextRenderer.MeasureText(graphics, option, list.Font,
+                new Size(int.MaxValue, int.MaxValue), OptionText).Width);
+        var contentWidth = textWidth + textInset + trailingInset + previewWidth;
         list.DrawItem += (_, e) =>
         {
             if (e.Index < 0 || e.Bounds.IsEmpty) return;
@@ -101,15 +161,19 @@ internal static class FluentChooser
             var graphics = buffer.Graphics;
             using var background = new SolidBrush(SnipMenuRenderer.Back);
             graphics.FillRectangle(background, e.Bounds);
-            if (e.Index == list.HighlightedIndex)
-                SnipMenuRenderer.DrawHighlight(graphics, e.Bounds, scale);
-            if (e.Index == selected)
-                SnipMenuRenderer.DrawTick(graphics, e.Bounds.Left + Px(12), e.Bounds.Top + e.Bounds.Height / 2, Px(4));
+            var palette = AppTheme.Current;
+            var highlighted = e.Index == list.HighlightedIndex;
+            if (highlighted) SnipMenuRenderer.DrawHighlight(graphics, e.Bounds, scale);
+            var textColor = palette.HighContrast && highlighted ? palette.OnAccent : palette.Text;
+            if (e.Index == (current?.Invoke() ?? selected))
+                SnipMenuRenderer.DrawTick(graphics, e.Bounds.Left + Px(12), e.Bounds.Top + e.Bounds.Height / 2,
+                    Px(4), palette.HighContrast ? textColor : null);
 
             var textBounds = Rectangle.FromLTRB(e.Bounds.Left + textInset, e.Bounds.Top,
-                Math.Max(e.Bounds.Left + textInset, e.Bounds.Right - previewWidth - Px(5)), e.Bounds.Bottom);
-            TextRenderer.DrawText(graphics, options[e.Index], list.Font, textBounds, AppTheme.Current.Text,
-                RowText | TextFormatFlags.PreserveGraphicsTranslateTransform);
+                Math.Max(e.Bounds.Left + textInset, e.Bounds.Right - previewWidth - trailingInset), e.Bounds.Bottom);
+            TextRenderer.DrawText(graphics, options[e.Index], list.Font, textBounds, textColor,
+                OptionText | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis
+                | TextFormatFlags.PreserveGraphicsTranslateTransform);
             if (drawPreview is not null)
             {
                 var previewBounds = new Rectangle(e.Bounds.Right - previewWidth, e.Bounds.Top,
@@ -119,12 +183,16 @@ internal static class FluentChooser
             buffer.Render();
         };
 
-        list.Confirmed += index =>
+        list.Confirmed += index => menu.Finish(ToolStripDropDownCloseReason.ItemClicked, () =>
         {
-            menu.Close(ToolStripDropDownCloseReason.ItemClicked);
-            if (owner.Enabled && !owner.IsDisposed) onChange(index);
-        };
-        list.Dismissed += () => menu.Close(ToolStripDropDownCloseReason.Keyboard);
+            if (index == (current?.Invoke() ?? selected) || !owner.IsHandleCreated || owner.Disposing) return;
+            // A handler can open a modal dialog. Wait for ToolStrip to finish closing first.
+            owner.BeginInvoke(() =>
+            {
+                if (!owner.IsDisposed && owner.Enabled) onChange(index);
+            });
+        });
+        list.Dismissed += () => menu.Finish(ToolStripDropDownCloseReason.Keyboard);
         menu.Opened += (_, _) =>
         {
             var rows = Math.Max(1, list.ClientSize.Height / list.ItemHeight);
@@ -132,17 +200,17 @@ internal static class FluentChooser
             list.Focus();
         };
 
-        ShowPopup(owner, anchor, menu, Math.Max(width, header?.Width ?? 0), opening,
-            header is null ? [list] : [header, list]);
+        ShowPopup(owner, anchor, menu, Math.Max(minimumWidth, anchor.Width), opening,
+            header is null ? [list] : [header, list], contentWidth);
     }
 
     internal static void ShowControl(Control owner, Rectangle anchor, Control content,
         Action<ContextMenuStrip>? opening = null) =>
-        ShowPopup(owner, anchor, CreatePopup(), content.Width + (int)Math.Round(16 * owner.DeviceDpi / 96f), opening, [content]);
+        ShowPopup(owner, anchor, CreatePopup(), anchor.Width, opening, [content], content.Width);
 
-    private static ContextMenuStrip CreatePopup()
+    private static ChoicePopup CreatePopup()
     {
-        var menu = SnipMenu.Create(roundedPopup: true);
+        var menu = SnipMenu.Configure(new ChoicePopup(), roundedPopup: true);
         menu.ShowCheckMargin = false;
         menu.LayoutStyle = ToolStripLayoutStyle.Flow;
         if (menu.LayoutSettings is FlowLayoutSettings flow)
@@ -153,8 +221,8 @@ internal static class FluentChooser
         return menu;
     }
 
-    private static void ShowPopup(Control owner, Rectangle anchor, ContextMenuStrip menu, int width,
-        Action<ContextMenuStrip>? opening, Control[] contents)
+    private static void ShowPopup(Control owner, Rectangle anchor, ChoicePopup menu, int minimumWidth,
+        Action<ContextMenuStrip>? opening, Control[] contents, int contentWidth)
     {
         var screenAnchor = owner.RectangleToScreen(anchor);
         var area = Screen.FromRectangle(screenAnchor).WorkingArea;
@@ -172,10 +240,14 @@ internal static class FluentChooser
             var rows = Math.Clamp((room - fixedHeight) / list.ItemHeight, 1, list.Height / list.ItemHeight);
             list.Height = rows * list.ItemHeight;
             list.ScrollAlwaysVisible = rows < list.Items.Count;
+            if (list.ScrollAlwaysVisible)
+                contentWidth += SystemInformation.GetVerticalScrollBarWidthForDpi(owner.DeviceDpi);
             height = fixedHeight + list.Height;
         }
 
-        width = Math.Clamp(width, 1, area.Width);
+        var widestControl = contents.Where(content => content is not ChoiceList).Select(content => content.Width).DefaultIfEmpty(0).Max();
+        var width = Math.Clamp(Math.Max(minimumWidth,
+            Math.Max(contentWidth, widestControl) + menu.Padding.Horizontal), 1, area.Width);
         height = Math.Min(height, area.Height);
         menu.AutoSize = false;
         menu.Size = new Size(width, height);
@@ -198,14 +270,74 @@ internal static class FluentChooser
             if (owner is Button && owner.CanFocus
                 && e.CloseReason is ToolStripDropDownCloseReason.ItemClicked or ToolStripDropDownCloseReason.Keyboard)
                 owner.Focus();
-            // The popup can close inside a hosted control's native input handler.
             if (menu.IsHandleCreated) menu.BeginInvoke(new Action(menu.Dispose));
         };
+        void CloseWithOwner(object? sender, EventArgs e) => menu.CloseWithOwner();
+        owner.HandleDestroyed += CloseWithOwner;
+        menu.Disposed += (_, _) => owner.HandleDestroyed -= CloseWithOwner;
         opening?.Invoke(menu);
         var location = new Point(Math.Clamp(screenAnchor.Left, area.Left, area.Right - width),
             Math.Clamp(opensAbove ? above - height : below, area.Top, Math.Max(area.Top, area.Bottom - height)));
-        menu.Show(owner, owner.PointToClient(location));
+        menu.ShowAt(owner, location, opensAbove);
         if (!menu.Visible) SnipMenu.DisposeAfterClose(menu);
+    }
+
+    private sealed class ChoicePopup : ContextMenuStrip
+    {
+        private readonly UiTransition _transition = new();
+        private Action? _commit;
+        private bool _finishing;
+        private bool _closed;
+
+        internal void CloseWithOwner()
+        {
+            _commit = null;
+            if (!_closed && !IsDisposed && Visible) Close();
+        }
+
+        internal void ShowAt(Control owner, Point location, bool opensAbove)
+        {
+            var offset = (opensAbove ? 1 : -1) * Math.Max(2, owner.DeviceDpi / 24);
+            if (UiTransition.Enabled) Opacity = .85;
+            Show(owner, owner.PointToClient(location));
+            if (!Visible) return;
+            var openLocation = Location;
+            _transition.Start(120, progress =>
+            {
+                Opacity = .85 + .15 * progress;
+                Location = new Point(openLocation.X, openLocation.Y + (int)Math.Round(offset * (1 - progress)));
+            });
+        }
+
+        internal void Finish(ToolStripDropDownCloseReason reason, Action? commit = null)
+        {
+            if (_finishing || !Visible) return;
+            _finishing = true;
+            _commit = commit;
+            var opacity = Opacity;
+            _transition.Start(85, progress =>
+            {
+                if (progress >= 1) Close(reason);
+                else Opacity = opacity * (1 - .8 * progress);
+            });
+        }
+
+        protected override void OnClosed(ToolStripDropDownClosedEventArgs e)
+        {
+            _closed = true;
+            _transition.Stop();
+            var commit = _commit;
+            _commit = null;
+            base.OnClosed(e);
+            // A click or Enter has already confirmed the option, even if focus leaves during the fade.
+            commit?.Invoke();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _transition.Dispose();
+            base.Dispose(disposing);
+        }
     }
 
     private sealed class ChoiceList : ListBox
@@ -262,15 +394,15 @@ internal static class FluentChooser
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
-            PreviewRow(-1);
             if (e.KeyCode is Keys.Enter or Keys.Escape)
             {
                 e.Handled = e.SuppressKeyPress = true;
                 if (e.KeyCode == Keys.Escape) Dismissed?.Invoke();
-                else if (SelectedIndex >= 0) Confirmed?.Invoke(SelectedIndex);
+                else if (HighlightedIndex >= 0) Confirmed?.Invoke(HighlightedIndex);
                 return;
             }
 
+            PreviewRow(-1);
             base.OnKeyDown(e);
         }
     }

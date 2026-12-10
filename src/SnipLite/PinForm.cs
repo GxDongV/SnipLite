@@ -527,7 +527,7 @@ internal sealed class PinForm : Form
         using var snapshot = new Bitmap(_image); var text = await Task.Run(() => Services.DecodeQr(snapshot));
         if (IsDisposed) return;
         if (string.IsNullOrEmpty(text)) { Toast.Show(UiText.T("没有检测到二维码 / 条码")); return; }
-        using var dialog = new RecognitionResultForm(text); dialog.ShowDialog(this);
+        using var dialog = new RecognitionResultForm(text, _settings); dialog.ShowDialog(this);
     }
     private ContextMenuStrip BuildMenu()
     {

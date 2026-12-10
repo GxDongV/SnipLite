@@ -4,21 +4,36 @@ namespace SnipLite;
 
 internal static class FluentSettingsLayout
 {
+    internal static void SizeWindow(Form form, Size preferred, Size minimum, bool initial)
+    {
+        var scale = form.DeviceDpi / 96f;
+        int Px(int value) => (int)Math.Round(value * scale);
+        var area = Screen.FromControl(form).WorkingArea;
+        var available = new Size(Math.Max(1, area.Width - Px(32)), Math.Max(1, area.Height - Px(64)));
+        if (initial)
+            form.ClientSize = new Size(Math.Min(Px(preferred.Width), available.Width), Math.Min(Px(preferred.Height), available.Height));
+        var frame = form.Size - form.ClientSize;
+        form.MinimumSize = new Size(Math.Min(Px(minimum.Width), available.Width) + frame.Width,
+            Math.Min(Px(minimum.Height), available.Height) + frame.Height);
+    }
+
     internal static void DrawNavigationItem(Graphics graphics, Rectangle bounds, string title, string icon,
         Font font, float scale, bool selected, bool hovered)
     {
         int Px(int value) => (int)Math.Round(value * scale);
         var palette = AppTheme.Current;
+        var background = palette.HighContrast && (selected || hovered) ? palette.Hover : selected ? palette.Card : palette.Hover;
+        var foreground = palette.HighContrast && (selected || hovered) ? palette.OnAccent : palette.Text;
         if (selected || hovered)
-            FluentDrawing.Surface(graphics, bounds, Px(5), selected ? palette.Card : palette.Hover);
+            FluentDrawing.Surface(graphics, bounds, Px(5), background);
         if (selected)
         {
             var indicator = new Rectangle(bounds.Left, bounds.Top + Px(10), Px(3), bounds.Height - Px(20));
             FluentDrawing.Surface(graphics, indicator, Px(2), palette.Accent);
         }
-        FluentIcons.Draw(graphics, icon, new Rectangle(bounds.X + Px(12), bounds.Y + Px(8), Px(20), Px(20)), palette.Text);
+        FluentIcons.Draw(graphics, icon, new Rectangle(bounds.X + Px(12), bounds.Y + Px(8), Px(20), Px(20)), foreground);
         TextRenderer.DrawText(graphics, title, font,
-            new Rectangle(bounds.X + Px(43), bounds.Y, bounds.Width - Px(47), bounds.Height), palette.Text,
+            new Rectangle(bounds.X + Px(43), bounds.Y, bounds.Width - Px(47), bounds.Height), foreground,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
     }
 
@@ -49,14 +64,19 @@ internal static class FluentSettingsLayout
         void Arrange()
         {
             var scale = sidebar.DeviceDpi / 96f;
-            var sidebarWidth = (int)Math.Round(164 * scale);
+            int Px(int value) => (int)Math.Round(value * scale);
+            var labelWidth = items.Select(item => TextRenderer.MeasureText(item.Text, item.Font).Width).DefaultIfEmpty().Max();
+            var sidebarWidth = Math.Clamp(labelWidth + Px(68), Px(182), Px(246));
             if (layout.ColumnStyles[0].Width != sidebarWidth) layout.ColumnStyles[0].Width = sidebarWidth;
+            var height = Math.Max(Px(36), sidebar.Font.Height + Px(12));
             for (var i = 0; i < items.Length; i++)
-                items[i].Bounds = new Rectangle((int)Math.Round(10 * scale), (int)Math.Round((18 + 40 * i) * scale),
-                    Math.Max(1, sidebar.ClientSize.Width - (int)Math.Round(20 * scale)), (int)Math.Round(36 * scale));
+                items[i].Bounds = new Rectangle(Px(10), Px(18) + (height + Px(4)) * i,
+                    Math.Max(1, sidebar.ClientSize.Width - Px(20)), height);
         }
         sidebar.SizeChanged += (_, _) => Arrange();
         sidebar.HandleCreated += (_, _) => Arrange();
+        sidebar.FontChanged += (_, _) => Arrange();
+        sidebar.DpiChangedAfterParent += (_, _) => Arrange();
         SelectPage(0);
         return layout;
 
@@ -65,7 +85,6 @@ internal static class FluentSettingsLayout
             for (var i = 0; i < items.Length; i++)
             {
                 items[i].Selected = i == index;
-                items[i].Invalidate();
                 pages[i].Page.Visible = i == index;
             }
         }
@@ -73,22 +92,103 @@ internal static class FluentSettingsLayout
 
     internal static Control Row(string title, Control field)
     {
-        var card = new FluentSettingRow { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 6) };
-        var row = new TableLayoutPanel { ColumnCount = 2, RowCount = 1, Dock = DockStyle.Fill,
-            Padding = new Padding(14, 9, 14, 9), Margin = Padding.Empty };
-        var labelWidth = field is FluentToggle ? 72 : 45;
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, labelWidth));
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100 - labelWidth));
-        row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        row.Controls.Add(new Label { Text = title, AutoEllipsis = true, Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0, 0, 8, 0) }, 0, 0);
-        field.Dock = DockStyle.Fill;
-        field.Margin = Padding.Empty;
+        var card = new FluentSettingRow { Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
+        var label = new Label { Text = title, TextAlign = ContentAlignment.MiddleLeft, BackColor = Color.Transparent };
         field.AccessibleName = title;
-        row.Controls.Add(field, 1, 0);
-        card.Controls.Add(row);
-        card.Padding = new Padding(3);
+        field.Dock = DockStyle.None;
+        card.Controls.Add(label);
+        card.Controls.Add(field);
+        (Control, int)[] fields = [(field, field.Width)];
+        var arranging = false;
+        void Arrange()
+        {
+            if (arranging || card.Width <= 0) return;
+            arranging = true;
+            try
+            {
+                var scale = card.DeviceDpi / 96f;
+                var margin = new Padding(0, 0, 0, (int)Math.Round(6 * scale));
+                if (card.Margin != margin) card.Margin = margin;
+                var height = Math.Max((int)Math.Round(32 * scale), field.Font.Height + (int)Math.Round(10 * scale));
+                if (field.Height != height) field.Height = height;
+                LayoutRow(card, label, fields, card.Width, (int)(card.Width * .4f), scale, true);
+            }
+            finally { arranging = false; }
+        }
+        card.SizeChanged += (_, _) => Arrange();
+        card.HandleCreated += (_, _) => Arrange();
+        field.FontChanged += (_, _) => Arrange();
+        card.DpiChangedAfterParent += (_, _) => Arrange();
         return card;
+    }
+
+    internal static int TextHeight(Control label, int width) =>
+        TextRenderer.MeasureText(label.Text, label.Font, new Size(Math.Max(1, width), int.MaxValue),
+            TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak).Height;
+
+    internal static void LayoutRow(FluentSettingRow card, Label? label, (Control Control, int Width)[] fields,
+        int width, int fieldStart, float scale, bool stretchFirst)
+    {
+        int Px(int value) => (int)Math.Round(value * scale);
+        var gap = Px(12);
+        var right = Math.Max(1, width - Px(14));
+        var left = Math.Min(fieldStart, Math.Max(0, right - Px(70)));
+        var top = Px(10);
+        var height = Px(54);
+        var stacked = label is not null && width < Px(560);
+        if (label is not null)
+        {
+            var labelX = Math.Min(Px(48), Math.Max(0, left - gap - 1));
+            var labelWidth = Math.Max(1, left - labelX - gap);
+            height = Math.Max(height, TextHeight(label, labelWidth) + top * 2);
+            if (stacked)
+            {
+                labelWidth = Math.Max(1, right - labelX);
+                label.Bounds = new Rectangle(labelX, top, labelWidth, TextHeight(label, labelWidth));
+                top = label.Bottom + Px(8);
+                left = Math.Min(Px(14), right - 1);
+            }
+            else label.Bounds = new Rectangle(labelX, 0, labelWidth, 0);
+        }
+        var x = left;
+        var lineHeight = 0;
+        var lineStart = 0;
+        for (var i = 0; i < fields.Length; i++)
+        {
+            var (control, preferred) = fields[i];
+            if (control is Label { AutoSize: true, Text.Length: 0 }) continue;
+            var available = right - left;
+            var wanted = control is Label { AutoSize: true }
+                ? TextRenderer.MeasureText(control.Text, control.Font).Width
+                : control.AutoSize ? control.PreferredSize.Width : preferred;
+            if (stretchFirst && i == 0)
+                wanted = Math.Max(Px(100), available - fields.Skip(1).Sum(field => field.Width + gap));
+            var fieldWidth = Math.Clamp(wanted, 1, available);
+            if (x > left && x + fieldWidth > right)
+            {
+                PlaceLine(i);
+                top += lineHeight + Px(6);
+                lineStart = i;
+                lineHeight = 0;
+                x = left;
+            }
+            if (control is Label { AutoSize: true } text)
+                text.MaximumSize = new Size(fieldWidth, 0);
+            control.Bounds = new Rectangle(x, top, fieldWidth, control.Height);
+            lineHeight = Math.Max(lineHeight, control.Height);
+            x += fieldWidth + gap;
+        }
+        if (!stacked && lineStart == 0) top = Math.Max(top, (height - lineHeight) / 2);
+        PlaceLine(fields.Length);
+        height = Math.Max(height, top + lineHeight + Px(10));
+        if (card.Dock == DockStyle.None && card.Size != new Size(width, height)) card.Size = new Size(width, height);
+        if (label is not null && !stacked) label.Height = card.Height;
+
+        void PlaceLine(int end)
+        {
+            for (var i = lineStart; i < end; i++)
+                fields[i].Control.Top = top + Math.Max(0, (lineHeight - fields[i].Control.Height) / 2);
+        }
     }
 
     private sealed class SettingsSidebar : Panel
@@ -96,16 +196,23 @@ internal static class FluentSettingsLayout
         protected override void OnPaintBackground(PaintEventArgs e) => e.Graphics.Clear(AppTheme.Current.Sidebar);
     }
 
-    private sealed class NavigationButton : Button
+    internal sealed class NavigationButton : CheckBox
     {
         private readonly string _icon;
         private bool _hovered;
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-        internal bool Selected { get; set; }
+        internal bool Selected
+        {
+            get => Checked;
+            set { Checked = value; Invalidate(); }
+        }
 
         internal NavigationButton(string icon)
         {
             _icon = icon;
+            AutoCheck = false;
+            Appearance = Appearance.Button;
+            Cursor = Cursors.Hand;
             FlatStyle = FlatStyle.Flat;
             UseVisualStyleBackColor = false;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);

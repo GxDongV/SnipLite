@@ -26,7 +26,7 @@ internal static class PluginUi
     }
 }
 
-internal sealed class PluginHostServices(AppSettings settings, Action<PluginImage, bool> publish) : IPluginHost, IPluginSettingsUi
+internal sealed class PluginHostServices(AppSettings settings, Action<PluginImage, bool> publish) : IPluginHost, IPluginSettingsUi, IPluginIconUi
 {
     private readonly List<Form> _screenshotOverlays = [];
     public PluginManager? Manager { get; set; }
@@ -96,13 +96,21 @@ internal sealed class PluginHostServices(AppSettings settings, Action<PluginImag
     }
 
     public Button CreateChoiceButton(string[] options, int selectedIndex, Action<int> onChange) =>
-        FluentChooser.Create(options, selectedIndex, onChange);
+        FluentChooser.CreatePluginChoice(options, selectedIndex, onChange);
 
     public void StyleSettingsWindow(Form form)
     {
-        var font = settings.CreateInterfaceFont();
+        var font = InterfaceTypography.FromSettings(settings).CreateSettingsFont();
         form.Disposed += (_, _) => font.Dispose();
         form.Font = font;
+        form.AutoScaleMode = AutoScaleMode.Dpi;
+        var preferred = new Size(960, 680);
+        var minimum = new Size(640, 420);
+        form.Load += (_, _) => FluentSettingsLayout.SizeWindow(form, preferred, minimum, initial: true);
+        form.DpiChanged += (_, _) => form.BeginInvoke(() =>
+        {
+            if (!form.IsDisposed) FluentSettingsLayout.SizeWindow(form, preferred, minimum, initial: false);
+        });
         StyleWindow(form);
     }
 
@@ -111,8 +119,18 @@ internal sealed class PluginHostServices(AppSettings settings, Action<PluginImag
 
     public Control CreateSettingRow(string label, Control field) => FluentSettingsLayout.Row(label, field);
     public Control CreateSettingInput(TextBoxBase editor) => new FluentInputFrame(editor);
-    public Button CreateSettingsButton(string text) => new FluentButton { Text = text };
+    public Button CreateSettingsButton(string text) => new FluentButton
+    {
+        Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(14, 6, 14, 6)
+    };
     public CheckBox CreateSettingsToggle(bool value) => new FluentToggle { Checked = value };
+
+    public bool TryDrawIcon(Graphics graphics, string icon, RectangleF bounds, Color color)
+    {
+        if (!FluentIcons.HasIcon(icon)) return false;
+        FluentIcons.Draw(graphics, icon, bounds, color);
+        return true;
+    }
 
     public Task<string> SaveCaptureFrameAsync(Bitmap frame)
     {

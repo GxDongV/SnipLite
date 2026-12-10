@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 
 namespace SnipLite;
 
@@ -19,6 +21,11 @@ internal enum CaptureMode
 internal sealed partial class CaptureForm : Form
 {
     private const int MagnifierSize = 168;
+    private const int RegionDragThreshold = 4;
+    private const int HoverOutlineDurationMs = 101;
+    private const int HoverInitialStepMs = 6;
+    private const int HoverGapGraceMs = 48;
+    private const int KnownTargetLimit = 128;
     private const int MaxStrokeWidth = 100;
 
     private readonly Rectangle _virtual;
@@ -43,23 +50,55 @@ internal sealed partial class CaptureForm : Form
     private bool _hexColor;
     private int _magnifierZoom;
     private readonly DesktopTargets? _targets;
+    private readonly NativeUiAutomation? _automation;
+    private CancellationTokenSource? _nativePreparation;
+    private readonly Task<Rectangle>? _initialAutomationWarmup;
     private Rectangle _hoverTarget;
-    private Rectangle _hoverWindow;
-    private Rectangle _pressTarget;
+    private Rectangle _hoverPreviewTarget;
+    private IntPtr _hoverPreviewWindow;
+    private long _hoverParentReadyAt;
+    private bool _hoverHitResolved;
+    private readonly record struct HoverOutlineMotion(Rectangle Target, IntPtr Window,
+        RectangleF From, long Started, long Ends)
+    {
+        public bool IsComplete(long timestamp) => From == Target || timestamp >= Ends;
+
+        public RectangleF FrameAt(long timestamp)
+        {
+            if (IsComplete(timestamp)) return Target;
+            var progress = (float)Math.Clamp((timestamp - Started) / (double)(Ends - Started), 0, 1);
+            var eased = progress * (2 - progress);
+            float At(float origin, float destination) => origin + (destination - origin) * eased;
+            return RectangleF.FromLTRB(At(From.Left, Target.Left), At(From.Top, Target.Top),
+                At(From.Right, Target.Right), At(From.Bottom, Target.Bottom));
+        }
+    }
+
+    private HoverOutlineMotion _hoverOutline;
+    private RectangleF _hoverOutlineFrame;
+    private bool _paintingCaptureFrame;
+    private RectangleF[]? _capturePaintClips;
+    private long _hoverPresentedAt;
+    private readonly CaptureFrameScheduler _captureFrames;
+    private long _nextCaptureFrameAt;
+    private long _captureFramePeriod = Stopwatch.Frequency / 60;
+    private Screen? _captureDisplay;
+    private readonly Dictionary<string, long> _captureDisplayPeriods = new();
+    private DesktopTargets.NativeHit _nativeTarget;
     private readonly HashSet<Rectangle> _targetCandidates = new();
+    private readonly List<(DesktopTargets.NativeHit Hit, Rectangle Bounds)> _knownTargets = new();
     private Point? _targetCandidatePoint;
     private bool _wheelTargetSelected;
     private int _targetWheelRemainder;
     private int _targetWheelSteps;
     private long _targetWheelTime;
-    private bool _targetBusy;
-    private readonly System.Windows.Forms.Timer _targetTimer = new() { Interval = 60 };
-    private Point? _lastResolvedTargetPoint;
+    private readonly HashSet<IntPtr> _accessibleWindows = new();
+    private readonly System.Windows.Forms.Timer _targetTimer = new() { Interval = 40 };
+    private (Point Point, DesktopTargets.NativeHit Hit)? _lastResolvedTarget;
     private long _lastTargetResolvedAt;
-    private long _lastTargetQuery;
-    private readonly HashSet<Point> _automationPoints = new();
-    private long _lastAutomationQuery;
-    private Point? _lastAutomationPoint;
+    private long _targetPointChangedAt;
+    private bool _automationQueryRunning;
+    private (Point Point, DesktopTargets.NativeHit Hit)? _lastResolvedAutomation;
     private long _lastAutomationResolvedAt;
     private readonly Rectangle? _preset;
     private readonly Win32.CursorSnapshot? _outputCursor;
@@ -74,7 +113,10 @@ internal sealed partial class CaptureForm : Form
     private Rectangle _selectionSizeBadge;
     private bool _sizeBadgePressed;
     private bool _sizeEditorOpen;
-    private bool _dragging;
+    private bool _colorPickerOpen;
+    private enum RegionGesture { Idle, PressedTarget, Drawing }
+    private RegionGesture _regionGesture;
+    private bool IsPickingRegion => _regionGesture != RegionGesture.Idle;
     private bool _hasSelection;
     private bool _showMagnifier;
     private bool _finished;
@@ -84,9 +126,16 @@ internal sealed partial class CaptureForm : Form
     private Point _dragStartCursor;
     private bool _resultPin;
     private bool _barVisible;
+    private readonly UiTransition _mainBarTransition = new();
+    private readonly UiTransition _optionsTransition = new();
+    private (ToolKind Tool, bool Options, bool Translation) _visibleOptions;
+    private float _mainBarProgress = 1;
+    private float _optionsProgress = 1;
     private readonly ToolTip _toolTip = new() { InitialDelay = 400, ReshowDelay = 100 };
     private string _hoverHint = "";
-    private Rectangle _lastMagnifierBounds;
+    private MagnifierFrame? _magnifierFrame;
+    private Point? _magnifierPresentedPoint;
+    private bool _magnifierFramePending;
     private bool MagnifierVisible => _showMagnifier || _dragMode >= 3 || _settings.AutoMagnifier && !_hasSelection;
     private bool DrawingRectangleOrEllipse => _dragMode == 1 && _current is (RectShape or EllipseShape);
 
@@ -102,7 +151,8 @@ internal sealed partial class CaptureForm : Form
     public CaptureForm(Rectangle virtualScreen, CaptureMode mode, AppSettings settings, Rectangle? preset = null, bool showFrozenCursor = true)
     {
         _virtual = virtualScreen;
-        _initialSizeViewport = LocalTarget(Screen.FromPoint(Win32.CursorPosition()).Bounds);
+        var initialPointer = Win32.CursorPosition();
+        _initialSizeViewport = LocalTarget(Screen.FromPoint(initialPointer).Bounds);
         if (_initialSizeViewport.IsEmpty) _initialSizeViewport = new Rectangle(Point.Empty, _virtual.Size);
         _ocrCapture = mode == CaptureMode.Ocr;
         _translationCapture = mode == CaptureMode.Translation;
@@ -113,6 +163,16 @@ internal sealed partial class CaptureForm : Form
         _magnifierZoom = settings.MagnifierZoom;
         _preset = preset;
         if (settings.DetectWindows || settings.DetectElements) _targets = new DesktopTargets();
+        if (settings.DetectElements)
+        {
+            var automation = _automation = new NativeUiAutomation();
+            if (preset is null && _targets!.NativeAt(initialPointer, false) is { Window: var window, WindowBounds: var bounds }
+                && window != IntPtr.Zero)
+            {
+                // Prepare the first UIA path alongside the desktop capture.
+                _initialAutomationWarmup = Task.Run(() => automation.Bounds(window, initialPointer, bounds, new HashSet<Rectangle>()));
+            }
+        }
 
         var captureCursor = settings.CaptureCursor && !settings.DisableCursorCapture;
         _screenshot = ScreenCapture.Capture(_virtual, PixelFormat.Format32bppPArgb,
@@ -132,8 +192,12 @@ internal sealed partial class CaptureForm : Form
         _badgeFont = new Font("Consolas", 10f, FontStyle.Bold);
         _targetTimer.Tick += (_, _) =>
         {
-            if (!_finished && !_hasSelection && !_dragging && Visible) UpdateTarget();
+            if (_finished || !Visible) return;
+            if (MagnifierVisible ? Clamp(CursorToLocal()) != _magnifierPresentedPoint : _magnifierFrame is not null)
+                QueueMagnifierFrame();
+            if (!_hasSelection && !IsPickingRegion) UpdateTarget();
         };
+        _captureFrames = new CaptureFrameScheduler(this, PresentCaptureFrame);
     }
 
     protected override void Dispose(bool disposing)
@@ -166,6 +230,7 @@ internal sealed partial class CaptureForm : Form
 
         _bar.Scale = Ui;
         _bar.Accent = _settings.Accent;
+        _bar.Typography = InterfaceTypography.FromSettings(_settings);
         if (_preset is Rectangle preset)
         {
             preset.Offset(-_virtual.X, -_virtual.Y);
@@ -179,8 +244,20 @@ internal sealed partial class CaptureForm : Form
         _cursor = CursorToLocal();
         if (_settings.ShowCrosshair) _crosshair = new CaptureCrosshair(this, _virtual, _settings.Accent);
         UpdateCursor();
-        if (!_hasSelection) UpdateTarget();
-        if (_targets is not null) _targetTimer.Start();
+        if (!_hasSelection)
+        {
+            if (_settings.DetectElements && _targets is { } targets)
+            {
+                _nativePreparation = new CancellationTokenSource();
+                var token = _nativePreparation.Token;
+                var pointer = new Point(_cursor.X + _virtual.X, _cursor.Y + _virtual.Y);
+                _ = Task.Run(() => targets.PrepareChildren(pointer, token), token);
+            }
+            UpdateTarget();
+            if (_initialAutomationWarmup is { IsCompleted: false } warmup) _ = UpdateTargetAfterWarmup(warmup);
+        }
+        _targetTimer.Start();
+        QueueMagnifierFrame();
         Invalidate();
         base.OnShown(e);
     }
@@ -205,6 +282,12 @@ internal sealed partial class CaptureForm : Form
         CancelTranslation();
         ClearTranslationImages();
         _targetTimer.Stop(); _targetTimer.Dispose();
+        _captureFrames.Dispose();
+        _nativePreparation?.Cancel();
+        _nativePreparation?.Dispose();
+        _automation?.Dispose();
+        _mainBarTransition.Dispose();
+        _optionsTransition.Dispose();
         _crosshair?.Dispose(); _crosshair = null;
         _keyboardHook?.Dispose();
         _toolTip.Dispose();
@@ -233,31 +316,107 @@ internal sealed partial class CaptureForm : Form
 
     // ---------------------------------------------------------------- paint
 
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        // The frozen screenshot supplies every pixel of a non-live paint.
+        if (_recordingLive) base.OnPaintBackground(e);
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        const int paintMessage = 0x000f;
+        const int complexRegion = 3;
+        if (m.Msg != paintMessage || !_paintingCaptureFrame)
+        {
+            base.WndProc(ref m);
+            return;
+        }
+
+        // WinForms exposes the bounding clip to buffered paints. Retain the
+        // native update region so disjoint pieces do not blit the gap between them.
+        var update = CreateRectRgn(0, 0, 0, 0);
+        try
+        {
+            if (update != IntPtr.Zero && GetUpdateRgn(m.HWnd, update, false) == complexRegion)
+            {
+                using var region = Region.FromHrgn(update);
+                using var identity = new Matrix();
+                _capturePaintClips = region.GetRegionScans(identity);
+            }
+            base.WndProc(ref m);
+        }
+        finally
+        {
+            _capturePaintClips = null;
+            if (update != IntPtr.Zero) DeleteObject(update);
+        }
+    }
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);
+
+    [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeleteObject(IntPtr handle);
+
+    [DllImport("user32.dll")]
+    private static extern int GetUpdateRgn(IntPtr window, IntPtr region, [MarshalAs(UnmanagedType.Bool)] bool erase);
+
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
+        var dirty = Rectangle.Intersect(e.ClipRectangle, new Rectangle(Point.Empty, _virtual.Size));
+        if (dirty.Width <= 0 || dirty.Height <= 0) return;
         if (_recordingLive) DrawPluginFrame(g, e.ClipRectangle);
-        else g.DrawImageUnscaled(_screenshot, 0, 0);
-
-        // While the rubber band is being dragged _hasSelection is still false,
-        // so use the geometry itself to decide what to paint.
-        var region = _selection.Width > 0 && _selection.Height > 0;
-
-        if (!_recordingLive) using (var dim = new SolidBrush(Color.FromArgb(Math.Clamp(_settings.MaskOpacity, 0, 200), Color.FromArgb(_settings.CaptureMaskColor))))
+        else
         {
-            if (region || !_hoverTarget.IsEmpty && !_dragging)
+            var state = g.Save();
+            g.CompositingMode = CompositingMode.SourceCopy;
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            if (_capturePaintClips is { Length: > 1 and <= 32 } clips)
             {
-                // four bands instead of a Region: same pixels, a fraction of the cost
-                var s = region ? _selection : _hoverTarget;
-
-                g.FillRectangle(dim, 0, 0, _virtual.Width, s.Top);
-                g.FillRectangle(dim, 0, s.Bottom, _virtual.Width, _virtual.Height - s.Bottom);
-                g.FillRectangle(dim, 0, s.Top, s.Left, s.Height);
-                g.FillRectangle(dim, s.Right, s.Top, _virtual.Width - s.Right, s.Height);
+                foreach (var clip in clips)
+                {
+                    var tile = Rectangle.Intersect(Rectangle.Round(clip), dirty);
+                    if (!tile.IsEmpty) g.DrawImage(_screenshot, tile, tile, GraphicsUnit.Pixel);
+                }
+                using var paintRegion = new Region(Rectangle.Empty);
+                foreach (var clip in clips) paintRegion.Union(clip);
+                g.Restore(state);
+                g.SetClip(paintRegion, CombineMode.Intersect);
             }
             else
             {
-                g.FillRectangle(dim, 0, 0, _virtual.Width, _virtual.Height);
+                g.DrawImage(_screenshot, dirty, dirty, GraphicsUnit.Pixel);
+                g.Restore(state);
+            }
+        }
+
+        var region = _regionGesture != RegionGesture.PressedTarget && _selection.Width > 0 && _selection.Height > 0;
+        var hoverBounds = Rectangle.Round(_hoverOutlineFrame);
+        if (!_recordingLive) using (var dim = new SolidBrush(Color.FromArgb(Math.Clamp(_settings.MaskOpacity, 0, 200), Color.FromArgb(_settings.CaptureMaskColor))))
+        {
+            var opening = region ? _selection : hoverBounds;
+            if (!opening.IsEmpty)
+            {
+                // four bands instead of a Region: same pixels, a fraction of the cost
+                var s = opening;
+
+                FillDim(Rectangle.FromLTRB(0, 0, _virtual.Width, s.Top));
+                FillDim(Rectangle.FromLTRB(0, s.Bottom, _virtual.Width, _virtual.Height));
+                FillDim(Rectangle.FromLTRB(0, s.Top, s.Left, s.Bottom));
+                FillDim(Rectangle.FromLTRB(s.Right, s.Top, _virtual.Width, s.Bottom));
+
+                void FillDim(Rectangle band)
+                {
+                    var affected = Rectangle.Intersect(dirty, band);
+                    if (affected.Width > 0 && affected.Height > 0) g.FillRectangle(dim, affected);
+                }
+            }
+            else
+            {
+                g.FillRectangle(dim, dirty);
             }
         }
 
@@ -283,6 +442,8 @@ internal sealed partial class CaptureForm : Form
             {
                 _bar.CanUndo = _undo.Count > 0;
                 _bar.CanRedo = _redo.Count > 0;
+                _bar.EnterAction = _translationCapture || _ocrCapture || _qrCaptureOnly || _ocrMode || _recognitionBusy
+                    ? CaptureAction.None : _settings.ToolbarEnterAction;
                 _bar.AttachedPanelHeight = _pluginPanel is { IsDisposed: false } panel ? panel.Height : TranslationVisible ? _translationPanel!.Height : 0;
                 _bar.HiddenButtons = _settings.HiddenToolbarButtons;
                 _bar.ButtonOrder = _settings.ToolbarButtonOrder;
@@ -290,17 +451,28 @@ internal sealed partial class CaptureForm : Form
                 _bar.Layout(_selection, _virtual.Size);
                 LayoutTranslationPanel();
                 PositionPluginPanel();
-                _barVisible = _bar.Visible;
-                if (_barVisible) _bar.Render(g);
+                UpdateToolbarTransition(_bar.Visible);
+                if (_barVisible)
+                {
+                    _bar.Render(g, _mainBarProgress, _optionsProgress);
+                    if (_focusedToolbarItem is { } focused)
+                    {
+                        var focus = _bar.ItemBounds(focused);
+                        if (focus.IsEmpty || !ToolbarItemEnabled(focused)) _focusedToolbarItem = null;
+                        else ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(focus, -1, -1),
+                            AppTheme.Current.Text, AppTheme.Current.Card);
+                    }
+                }
+                else _focusedToolbarItem = null;
             }
             else if (!_hasSelection)
             {
-                _barVisible = false;
+                UpdateToolbarTransition(false);
             }
         }
         else
         {
-            _barVisible = false;
+            UpdateToolbarTransition(false);
 
             if (_settings.ShowCrosshair && _crosshair is null)
             {
@@ -308,25 +480,64 @@ internal sealed partial class CaptureForm : Form
                 g.DrawLine(cross, _cursor.X, 0, _cursor.X, _virtual.Height);
                 g.DrawLine(cross, 0, _cursor.Y, _virtual.Width, _cursor.Y);
             }
-            if (!_hoverTarget.IsEmpty && !_dragging)
-            {
-                using var hover = new Pen(_settings.Accent, _settings.CaptureBorderWidth);
-                g.DrawRectangle(hover, _hoverTarget);
-            }
+            if (!hoverBounds.IsEmpty)
+                DrawRegionOutline(g, hoverBounds);
             if (_settings.CaptureShortcutHints)
             {
-                var hint = UiText.T("拖动框选 / 单击窗口 · 右键取消 · Alt 放大镜");
                 var box = new Rectangle((int)(20 * Ui), _virtual.Height - (int)(42 * Ui), (int)(600 * Ui), (int)(28 * Ui));
-                FluentDrawing.Surface(g, box, 6 * Ui, AppTheme.Current.Card);
-                TextRenderer.DrawText(g, hint, Font, box, AppTheme.Current.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                if (dirty.IntersectsWith(box))
+                {
+                    var hint = UiText.T("拖动框选 / 单击窗口 · 右键取消 · Alt 放大镜");
+                    FluentDrawing.Surface(g, box, 6 * Ui, AppTheme.Current.Card);
+                    TextRenderer.DrawText(g, hint, Font, box, AppTheme.Current.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                }
             }
         }
 
-        if (MagnifierVisible)
-            DrawMagnifier(g);
+        if (MagnifierVisible && _magnifierFrame is { } magnifier
+            && dirty.IntersectsWith(magnifier.Bounds) && g.IsVisible(magnifier.Bounds))
+            DrawMagnifier(g, magnifier);
 
         DrawSelectionBadge(g);
         if (_hasSelection && _strokeWidthPreview is int width) DrawStrokeWidthPreview(g, width);
+    }
+
+    private void UpdateToolbarTransition(bool visible)
+    {
+        var wasVisible = _barVisible;
+        _barVisible = visible;
+        if (!visible)
+        {
+            if (!wasVisible) return;
+            _mainBarTransition.Stop();
+            _optionsTransition.Stop();
+            _visibleOptions = default;
+            _bar.PressedItem = _bar.HoveredItem = null;
+            return;
+        }
+        if (!wasVisible) _mainBarTransition.Start(150, progress =>
+        {
+            _mainBarProgress = progress;
+            Invalidate(_bar.MainBounds);
+        });
+        var options = (_bar.Tool, _bar.OptionsBounds.Height > 0, TranslationVisible);
+        if (options == _visibleOptions) return;
+        _visibleOptions = options;
+        _optionsTransition.Start(options.Item2 || options.Item3 ? 150 : 0, progress =>
+        {
+            _optionsProgress = progress;
+            if (_bar.OptionsBounds.Height > 0) Invalidate(_bar.OptionsBounds);
+            if (TranslationVisible) _translationPanel!.SetRevealProgress(progress);
+        });
+    }
+
+    private void UpdateToolbarPointer(string? hovered, string? pressed)
+    {
+        if (_bar.HoveredItem == hovered && _bar.PressedItem == pressed) return;
+        foreach (var id in new[] { _bar.HoveredItem, _bar.PressedItem, hovered, pressed }.Distinct())
+            if (id is not null && !_bar.ItemBounds(id).IsEmpty) Invalidate(_bar.ItemBounds(id));
+        _bar.HoveredItem = hovered;
+        _bar.PressedItem = pressed;
     }
 
     private void DrawStrokeWidthPreview(Graphics g, int width)
@@ -362,14 +573,18 @@ internal sealed partial class CaptureForm : Form
         g.Restore(state);
     }
 
+    private void DrawRegionOutline(Graphics g, Rectangle bounds)
+    {
+        // Draw the frame one pixel outside the crop so it can never end up in
+        // the captured bitmap (it used to look like a captured guide line).
+        using var pen = new Pen(_settings.Accent, _settings.CaptureBorderWidth);
+        g.DrawRectangle(pen, bounds.X - 1, bounds.Y - 1, bounds.Width + 1, bounds.Height + 1);
+    }
+
     private void DrawSelection(Graphics g, bool handles)
     {
         var r = _selection;
-
-        // Draw the frame one pixel outside the crop so it can never end up in
-        // the captured bitmap (it used to look like a captured guide line).
-        using (var pen = new Pen(_settings.Accent, _settings.CaptureBorderWidth))
-            g.DrawRectangle(pen, r.X - 1, r.Y - 1, r.Width + 1, r.Height + 1);
+        DrawRegionOutline(g, r);
 
         if (handles)
         {
@@ -413,7 +628,7 @@ internal sealed partial class CaptureForm : Form
         var box = hasRegion
             ? SelectionBadgeBounds(r, badgeSize, viewport, obstacle, gap)
             : new Rectangle(_initialSizeViewport.Left + gap, _initialSizeViewport.Top + gap, badgeSize.Width, badgeSize.Height);
-        if (!_dragging) _selectionSizeBadge = box;
+        if (!IsPickingRegion) _selectionSizeBadge = box;
 
         using var text = new SolidBrush(AppTheme.Current.Text);
         var border = SelectionSizeHit(_cursor) ? _settings.Accent : AppTheme.Current.Border;
@@ -439,68 +654,55 @@ internal sealed partial class CaptureForm : Form
         return above;
     }
 
-    private void DrawMagnifier(Graphics g)
+    private void DrawMagnifier(Graphics g, MagnifierFrame magnifier)
     {
-        var size = (int)Math.Round(MagnifierSize * Ui);
-        var sourceSize = Math.Max(3, size / Zoom);
-        if (sourceSize % 2 == 0) sourceSize--;
-        size = sourceSize * Zoom;
-        var source = new Rectangle(
-            _cursor.X - sourceSize / 2,
-            _cursor.Y - sourceSize / 2,
-            sourceSize,
-            sourceSize);
-
-        var gap = (int)Math.Round(24 * Ui);
-        var box = new Rectangle(_cursor.X + gap, _cursor.Y + gap, size, size);
-        if (box.Right > _virtual.Width) box.X = _cursor.X - gap - size;
-        if (box.Bottom > _virtual.Height) box.Y = _cursor.Y - gap - size;
-
+        var (source, box, cell, label, info, sample) = magnifier;
+        var zoom = cell.Width;
+        var radius = 12 * Ui;
+        var lensState = g.Save();
+        using var lens = FluentDrawing.Rounded(box, radius);
+        g.SetClip(lens, CombineMode.Intersect);
         g.InterpolationMode = InterpolationMode.NearestNeighbor;
         g.PixelOffsetMode = PixelOffsetMode.Half;
-
-        using (var bg = new SolidBrush(Color.FromArgb(235, 20, 20, 20)))
-            g.FillRectangle(bg, box);
-
+        var palette = AppTheme.Current;
+        using (var background = new SolidBrush(palette.Card)) g.FillRectangle(background, box);
         g.DrawImage(_screenshot, box, source, GraphicsUnit.Pixel);
         if (_selection.Width > 0 && _selection.Height > 0)
         {
             var state = g.Save();
-            g.SetClip(box);
-            g.TranslateTransform(box.X - source.X * Zoom, box.Y - source.Y * Zoom);
-            g.ScaleTransform(Zoom, Zoom);
+            // Keep the underlying sample visible even where the selection guides overlap it.
+            g.ExcludeClip(cell);
+            g.TranslateTransform(box.X - source.X * zoom, box.Y - source.Y * zoom);
+            g.ScaleTransform(zoom, zoom);
             if (_settings.MagnifierMask)
             {
-                using var region = new Region(source); region.Exclude(_selection);
+                using var region = new Region(source);
+                region.Exclude(_selection);
                 using var dim = new SolidBrush(Color.FromArgb(_settings.MaskOpacity, Color.FromArgb(_settings.CaptureMaskColor)));
                 g.FillRegion(dim, region);
             }
             if (_settings.MagnifierBorder)
-            { using var selectionPen = new Pen(_settings.Accent, 1f / Zoom); g.DrawRectangle(selectionPen, _selection); }
+            {
+                using var selectionPen = new Pen(_settings.Accent, 1f / zoom);
+                g.DrawRectangle(selectionPen, _selection);
+            }
             if (_settings.MagnifierAnchors && _hasSelection)
-            { using var anchor = new SolidBrush(Color.FromArgb(_settings.CaptureAnchorColor)); foreach (var p in Anchors(_selection)) g.FillRectangle(anchor, p.X - 1, p.Y - 1, 2, 2); }
+            {
+                using var anchor = new SolidBrush(Color.FromArgb(_settings.CaptureAnchorColor));
+                foreach (var p in Anchors(_selection)) g.FillRectangle(anchor, p.X - 1, p.Y - 1, 2, 2);
+            }
             g.Restore(state);
         }
 
-        using (var border = new Pen(Color.FromArgb(255, 0, 174, 255), 1f))
-            g.DrawRectangle(border, box.X, box.Y, box.Width - 1, box.Height - 1);
-
-        // highlight the pixel under the cursor
-        var cell = box.Width / (float)sourceSize;
-        var focus = new RectangleF(
-            box.X + (_cursor.X - source.X) * cell,
-            box.Y + (_cursor.Y - source.Y) * cell,
-            cell, cell);
-        MagnifierReticle.Draw(g, box, focus, Ui, _settings.Accent);
-
-        var pixel = _screenshot.GetPixel(_cursor.X, _cursor.Y);
-        var info = $"{CoordinateText()}\n{ColorValue(pixel)}" + (_settings.MagnifierHints ? UiText.T("\nC 复制颜色 · Shift 切换 RGB / HEX") + (_settings.CopyCoordinatesHotkey == Keys.None ? "" : Localization.LanguageService.Format("\n{0} 复制坐标", HotkeyDefinitions.Format(_settings.CopyCoordinatesHotkey))) : "");
-        var labelSize = g.MeasureString(info, _badgeFont);
-        var label = new Rectangle(Math.Clamp(box.X, 0, Math.Max(0, _virtual.Width - (int)labelSize.Width - 12)), Math.Max(0, box.Y - (int)labelSize.Height - 8), (int)labelSize.Width + 12, (int)labelSize.Height + 6);
-        using var labelText = new SolidBrush(AppTheme.Current.Text);
-        FluentDrawing.Surface(g, label, 6 * Ui, AppTheme.Current.Card);
-        g.DrawString(info, _badgeFont, labelText, label.X + 6, label.Y + 3);
-        _lastMagnifierBounds = Rectangle.Inflate(Rectangle.Union(box, label), 3, 3);
+        MagnifierReticle.Draw(g, box, cell, sample);
+        g.Restore(lensState);
+        FluentDrawing.Surface(g, box, radius, null, palette.Border);
+        FluentDrawing.Surface(g, label, 8 * Ui, palette.Card, palette.Border);
+        var pad = MagnifierPad;
+        var swatch = new Rectangle(label.X + pad, label.Y + pad, pad * 2, pad * 2);
+        FluentDrawing.Surface(g, swatch, 3 * Ui, sample, palette.Border);
+        var textBounds = Rectangle.FromLTRB(swatch.Right + pad, label.Top + pad, label.Right - pad, label.Bottom - pad);
+        TextRenderer.DrawText(g, info, _badgeFont, textBounds, palette.Text, MagnifierTextFlags);
     }
 
     private static IEnumerable<Point> Anchors(Rectangle r)
@@ -521,13 +723,15 @@ internal sealed partial class CaptureForm : Form
     // ---------------------------------------------------------------- input
 
     private string? ToolbarHitTest(Point point) => _barVisible ? _bar.HitTest(point) : null;
-    private bool ToolbarContains(Point point) => _barVisible && _bar.Bounds.Contains(point);
-    private bool SelectionSizeHit(Point point) => !_finished && !_sizeEditorOpen && !_dragging
+    private bool ToolbarContains(Point point) => _barVisible && (_bar.MainBounds.Contains(point)
+        || _bar.OptionsBounds.Contains(point) || _bar.MessageBounds.Contains(point));
+    private bool SelectionSizeHit(Point point) => !_finished && !_sizeEditorOpen && !IsPickingRegion
         && _dragMode == 0 && !_recognitionBusy && _selectionSizeBadge.Contains(point);
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
         _crosshair?.Hide();
+        FocusToolbarItem(null);
         if (e.Button == MouseButtons.Right)
         {
             Capture = false;
@@ -535,10 +739,12 @@ internal sealed partial class CaptureForm : Form
             return;
         }
         if (e.Button == MouseButtons.Middle && _hasSelection) { ExecuteAction(_settings.MiddleClickAction, _settings.MiddleClickExit); return; }
-        if (e.Button != MouseButtons.Left) return;
+        if (e.Button != MouseButtons.Left || IsPickingRegion) return;
 
         var p = Clamp(e.Location);
         _cursor = p;
+        var toolbarItem = ToolbarHitTest(p);
+        if (toolbarItem is not null) UpdateToolbarPointer(toolbarItem, toolbarItem);
 
         if (_pluginPanel is null && SelectionSizeHit(p))
         {
@@ -550,9 +756,7 @@ internal sealed partial class CaptureForm : Form
         if (_ocrMode || _recognitionBusy)
         {
             var command = ToolbarHitTest(p);
-            if (command == "ocr") { ExitRecognition(); return; }
-            if (command == "ocrtextcopy") { CopyOcrText(allIfUnselected: true); return; }
-            if (command is not null) { ExitRecognition(); Command(command); return; }
+            if (command is not null) { ExecuteToolbarItem(command); return; }
             if (_recognitionBusy) return;
             if (ToolbarContains(p)) return;
             _ocrAnchor = _ocrDocument?.HitTest(new PointF(p.X - _ocrCrop.X, p.Y - _ocrCrop.Y), tolerance: 16 * Ui) ?? -1;
@@ -569,7 +773,7 @@ internal sealed partial class CaptureForm : Form
             var id = ToolbarHitTest(p);
             if (id != null)
             {
-                Command(id);
+                ExecuteToolbarItem(id);
                 return;
             }
             if (ToolbarContains(p)) return;
@@ -638,7 +842,7 @@ internal sealed partial class CaptureForm : Form
                 _dragStartSelection = _selection;
                 _dragStartCursor = p;
                 Capture = true;
-                Invalidate(MagnifierDirtyBounds(_cursor));
+                QueueMagnifierFrame();
                 return;
             }
 
@@ -657,12 +861,15 @@ internal sealed partial class CaptureForm : Form
         // Mouse-down can arrive before the next move/timer message. Resolve the
         // native target at the actual click instead of accepting an old highlight.
         if (!_hasSelection) UpdateTarget();
-        _pressTarget = _hoverTarget.Contains(p) ? _hoverTarget : Rectangle.Empty;
+        _selection = !_hasSelection && _hoverTarget.Contains(p) ? _hoverTarget : Rectangle.Empty;
+        _regionGesture = _selection.IsEmpty ? RegionGesture.Drawing : RegionGesture.PressedTarget;
+        if (_regionGesture == RegionGesture.Drawing) ResetHoverPreview();
+        else ResetCaptureFrameSchedule();
+        _nativeTarget = default;
+        _hoverTarget = Rectangle.Empty;
+        _wheelTargetSelected = false;
         _targetWheelRemainder = _targetWheelSteps = 0;
-        _dragging = true;
-        _dragMode = 1;
         _hasSelection = false;
-        _selection = Rectangle.Empty;
         _shapes.Clear();
         _undo.Clear();
         _redo.Clear();
@@ -670,7 +877,22 @@ internal sealed partial class CaptureForm : Form
         _selectedAnnotation = null;
         _annotationDirty = true;
         _bar.Tool = ToolKind.None;
+        Capture = true;
         Invalidate();
+    }
+
+    private void UpdateRegionGesture(Point point)
+    {
+        if (_regionGesture == RegionGesture.PressedTarget)
+        {
+            var dx = (double)point.X - _anchor.X;
+            var dy = (double)point.Y - _anchor.Y;
+            var threshold = RegionDragThreshold * Ui;
+            if (dx * dx + dy * dy <= threshold * threshold) return;
+            _regionGesture = RegionGesture.Drawing;
+            ResetHoverPreview();
+        }
+        _selection = Normalize(_anchor, point);
     }
 
     protected override void OnMouseMove(MouseEventArgs e) => MovePointer(e.Location);
@@ -680,6 +902,8 @@ internal sealed partial class CaptureForm : Form
         var previous = _cursor;
         var previousSelection = _selection;
         _cursor = Clamp(location);
+        if (previous != _cursor) QueueMagnifierFrame();
+        UpdateToolbarPointer(ToolbarHitTest(_cursor), Control.MouseButtons.HasFlag(MouseButtons.Left) ? _bar.PressedItem : null);
         if (_annotationDrag is not null)
         {
             DragAnnotation(_cursor, (ModifierKeys & Keys.Shift) != 0);
@@ -720,9 +944,9 @@ internal sealed partial class CaptureForm : Form
             _annotationDirty = true;
             if (_recordingLive) Invalidate(_selection); else Repaint();
         }
-        else if (_dragging)
+        else if (IsPickingRegion)
         {
-            _selection = Normalize(_anchor, _cursor);
+            UpdateRegionGesture(_cursor);
             Repaint(previousSelection);
         }
         else if (_dragMode == 2)
@@ -752,16 +976,12 @@ internal sealed partial class CaptureForm : Form
                 UpdateTarget();
                 RepaintCrosshair(previous);
             }
-            else if (MagnifierVisible)
-            {
-                Invalidate(_lastMagnifierBounds);
-                Invalidate(MagnifierDirtyBounds(_cursor));
-            }
         }
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
+        UpdateToolbarPointer(ToolbarHitTest(Clamp(e.Location)), null);
         if (_annotationDrag is not null && e.Button == MouseButtons.Left)
         {
             DragAnnotation(Clamp(e.Location), (ModifierKeys & Keys.Shift) != 0);
@@ -814,22 +1034,19 @@ internal sealed partial class CaptureForm : Form
             return;
         }
 
-        if (_dragging)
+        if (IsPickingRegion && e.Button == MouseButtons.Left)
         {
-            _dragging = false;
-            _dragMode = 0;
-            _selection = Normalize(_anchor, Clamp(e.Location));
-
-            if (_selection.Width < 3 || _selection.Height < 3)
+            _cursor = Clamp(e.Location);
+            UpdateRegionGesture(_cursor);
+            _hasSelection = _regionGesture == RegionGesture.PressedTarget || _selection.Width >= 3 && _selection.Height >= 3;
+            _regionGesture = RegionGesture.Idle;
+            ResetHoverPreview();
+            Capture = false;
+            if (!_hasSelection)
             {
-                _selection = _pressTarget;
-                _hasSelection = !_pressTarget.IsEmpty;
+                _selection = Rectangle.Empty;
+                UpdateTarget();
             }
-            else
-            {
-                _hasSelection = true;
-            }
-
             CompleteSelectionChange();
             return;
         }
@@ -849,6 +1066,7 @@ internal sealed partial class CaptureForm : Form
 
     private void CompleteSelectionChange()
     {
+        QueueMagnifierFrame();
         Invalidate();
         if (TryCopyAndExitAfterSelection()) return;
         if (_hasSelection && _settings.CopyAfterCapture && !_ocrCapture && !_qrCaptureOnly && !_translationCapture)
@@ -898,6 +1116,13 @@ internal sealed partial class CaptureForm : Form
         if (Capture) return;
         if (_annotationDrag is not null) FinishAnnotationDrag(cancel: true);
         _sizeBadgePressed = false;
+        if (IsPickingRegion)
+        {
+            _regionGesture = RegionGesture.Idle;
+            _selection = Rectangle.Empty;
+            ResetHoverPreview();
+            Invalidate();
+        }
         if (_dragMode >= 3)
         {
             _dragMode = 0;
@@ -926,6 +1151,7 @@ internal sealed partial class CaptureForm : Form
 
     protected override bool ProcessCmdKey(ref Message m, Keys keyData)
     {
+        if (HandleToolbarKey(keyData)) return true;
         if (HandleAnnotationShortcut(keyData)) return true;
         if (_ime is null && keyData != Keys.None && HotkeyDefinitions.WithWindowsKey(keyData) == _settings.CopyCoordinatesHotkey)
         {
@@ -1043,6 +1269,12 @@ internal sealed partial class CaptureForm : Form
         if (keyData == (Keys.Control | Keys.A))
         {
             if (_pluginPanel is not null) return true;
+            if (IsPickingRegion)
+            {
+                _regionGesture = RegionGesture.Idle;
+                ResetHoverPreview();
+                Capture = false;
+            }
             ClearQrResult();
             _selection = new Rectangle(0, 0, _virtual.Width, _virtual.Height);
             _hasSelection = true;
@@ -1061,7 +1293,8 @@ internal sealed partial class CaptureForm : Form
 
         if ((keyData & Keys.KeyCode) == Keys.C && (keyData & Keys.Control) == 0)
         {
-            var color = _screenshot.GetPixel(_cursor.X, _cursor.Y);
+            var point = MagnifierVisible ? Clamp(CursorToLocal()) : _cursor;
+            var color = _screenshot.GetPixel(point.X, point.Y);
             try { Clipboard.SetText(ColorValue(color)); Toast.Show(UiText.T("颜色已复制：") + ColorValue(color)); }
             catch { Toast.Error(UiText.T("复制颜色失败，请重试")); }
             return true;
@@ -1089,13 +1322,13 @@ internal sealed partial class CaptureForm : Form
         {
             _hexColor = !_hexColor;
             e.SuppressKeyPress = true;
-            Invalidate();
+            QueueMagnifierFrame();
             return;
         }
         if (e.KeyCode == Keys.Menu && !TranslationVisible)
         {
             _showMagnifier = true;
-            Invalidate();
+            QueueMagnifierFrame();
             return;
         }
 
@@ -1114,7 +1347,7 @@ internal sealed partial class CaptureForm : Form
         if (e.KeyCode == Keys.Menu)
         {
             _showMagnifier = false;
-            Invalidate();
+            QueueMagnifierFrame();
         }
 
         base.OnKeyUp(e);
@@ -1160,14 +1393,22 @@ internal sealed partial class CaptureForm : Form
         if (id == "colorcur")
         {
             using var picker = new ColorDialog { Color = _bar.Color, FullOpen = true, AnyColor = true };
-            if (picker.ShowDialog(this) == DialogResult.OK)
+            _colorPickerOpen = true;
+            try
             {
-                _bar.Color = picker.Color;
-                RestyleText();
-                ChangeAnnotationStyle<Shape>(shape => shape.Color != _bar.Color, shape => shape.Color = _bar.Color);
+                if (picker.ShowDialog(this) == DialogResult.OK)
+                {
+                    _bar.Color = picker.Color;
+                    RestyleText();
+                    ChangeAnnotationStyle<Shape>(shape => shape.Color != _bar.Color, shape => shape.Color = _bar.Color);
+                }
             }
-            RestoreEditorFocus();
-            Invalidate();
+            finally
+            {
+                _colorPickerOpen = false;
+                RestoreEditorFocus();
+                Invalidate();
+            }
             return;
         }
 
@@ -1233,6 +1474,7 @@ internal sealed partial class CaptureForm : Form
             case "undo": Undo(); return;
             case "redo": Redo(); return;
             case "save": SaveAs(); return;
+            case "quicksave": ExecuteAction(_settings.EnterAction, _settings.EnterExit); return;
             case "copy": Copy(); return;
             case "close": Cancel(); return;
 
@@ -1299,76 +1541,124 @@ internal sealed partial class CaptureForm : Form
         _bar.Bold = text.Bold; _bar.Italic = text.Italic; _bar.Color = text.Color;
     }
 
-    private string CoordinateText()
+    private string CoordinateText(Point? point = null)
     {
-        var absolute = Localization.LanguageService.Format("屏幕 ({0}, {1})", _cursor.X + _virtual.X, _cursor.Y + _virtual.Y);
-        return _hasSelection ? Localization.LanguageService.Format("{0}\n选区 ({1}, {2})", absolute, _cursor.X - _selection.X, _cursor.Y - _selection.Y) : absolute;
+        var position = point ?? _cursor;
+        var absolute = Localization.LanguageService.Format("屏幕 ({0}, {1})", position.X + _virtual.X, position.Y + _virtual.Y);
+        return _hasSelection ? Localization.LanguageService.Format("{0}\n选区 ({1}, {2})", absolute, position.X - _selection.X, position.Y - _selection.Y) : absolute;
     }
 
     private string ColorValue(Color color) => _settings.FormatColor(color, _hexColor);
 
     private void UpdateTarget()
     {
-        if (_targets is null || _dragging) return;
+        if (_finished || _targets is null || _hasSelection || IsPickingRegion) return;
         var screen = new Point(_cursor.X + _virtual.X, _cursor.Y + _virtual.Y);
-        if (_targetCandidatePoint != screen)
+        var moved = _targetCandidatePoint != screen;
+        var releaseWheelTarget = moved && _wheelTargetSelected;
+        if (moved)
         {
             _targetCandidatePoint = screen;
+            _targetPointChangedAt = Environment.TickCount64;
             _targetCandidates.Clear();
             _wheelTargetSelected = false;
             _targetWheelRemainder = _targetWheelSteps = 0;
         }
-        var native = _targets.At(screen, _settings.DetectElements, includeAutomation: false,
-            candidates: _settings.DetectElements ? _targetCandidates : null);
-        var target = LocalTarget(native);
-        if (!_wheelTargetSelected && (target != _hoverWindow || !_settings.DetectElements || !_hoverTarget.Contains(_cursor)))
-            SetHoverTarget(target);
-        _hoverWindow = target;
-        // A coarse/empty result is not final: accessibility trees often become
-        // ready after focus changes. Retry even when the pointer stays still.
-        var now = Environment.TickCount64;
-        if (!_settings.DetectElements) return;
-        QueueAutomationTarget(screen, now);
-        if (_targetBusy || now - _lastTargetQuery < 80
-            || _lastResolvedTargetPoint == screen && now - _lastTargetResolvedAt < 350) return;
-        _targetBusy = true;
-        _lastTargetQuery = Environment.TickCount64;
-        _ = Task.Run(() =>
+        var nativeCandidates = _settings.DetectElements ? _targetCandidates : null;
+        var native = _targets.NativeAt(screen, _settings.DetectElements, nativeCandidates);
+        var changedNativeTarget = native != _nativeTarget;
+        if (changedNativeTarget && !moved)
         {
-            var candidates = new HashSet<Rectangle>();
-            return (Target: _targets.AccessibleAt(screen, candidates), Candidates: candidates);
-        }).ContinueWith(task =>
+            _targetCandidates.Clear();
+            _wheelTargetSelected = false;
+            _targetWheelRemainder = _targetWheelSteps = 0;
+            // The native chain was added to the previous scope's candidates.
+            if (nativeCandidates is not null) native = _targets.NativeAt(screen, true, nativeCandidates);
+        }
+        _nativeTarget = native;
+        var known = _settings.DetectElements ? KnownTargetAt(native, screen) : Rectangle.Empty;
+        if (!known.IsEmpty) _targetCandidates.Add(known);
+        var cached = Rectangle.Empty;
+        var complete = false;
+        if (_automation is not null)
+            cached = _automation.CachedBounds(native.Window, screen, _targetCandidates, out complete);
+        _hoverHitResolved = complete;
+        if (!cached.IsEmpty && (known.IsEmpty || TargetArea(cached) < TargetArea(known))) known = cached;
+        if (TargetArea(known) >= TargetArea(native.Bounds)) known = Rectangle.Empty;
+        if (!_wheelTargetSelected)
         {
-            if (IsDisposed || !IsHandleCreated) return;
-            try { BeginInvoke(() =>
-            {
-                _targetBusy = false;
-                if (task.IsCompletedSuccessfully) ApplyResolvedTarget(screen, task.Result.Target, task.Result.Candidates);
-                _lastResolvedTargetPoint = screen;
-                _lastTargetResolvedAt = Environment.TickCount64;
-            }); } catch (InvalidOperationException) { }
-        });
+            var target = LocalTarget(known.IsEmpty ? native.Bounds : known);
+            if (changedNativeTarget || releaseWheelTarget || !_settings.DetectElements || !_hoverTarget.Contains(_cursor)
+                || !known.IsEmpty && TargetArea(target) < TargetArea(_hoverTarget))
+                SetHoverTarget(target);
+            else if (moved && _hoverParentReadyAt != 0)
+                SetHoverTarget(_hoverTarget);
+        }
+        QueueTargetQueries(complete);
     }
 
-    private void QueueAutomationTarget(Point screen, long now)
+    private async Task UpdateTargetAfterWarmup(Task warmup)
     {
-        // UIA providers can stall while constructing their trees. Keep MSAA
-        // retries independent, and allow a new point past one slow UIA request.
-        if (_automationPoints.Count >= 2 || _automationPoints.Contains(screen) || now - _lastAutomationQuery < 120
-            || _lastAutomationPoint == screen && now - _lastAutomationResolvedAt < 750) return;
-        _automationPoints.Add(screen); _lastAutomationQuery = now;
+        await Task.WhenAny(warmup);
+        // Resolve from the current pointer. The warmup only supplies cached geometry.
+        if (!IsDisposed) UpdateTarget();
+    }
+
+    private void QueueTargetQueries(bool automationComplete)
+    {
+        if (_finished || IsPickingRegion || _hasSelection || !_settings.DetectElements || _nativeTarget.Window == IntPtr.Zero
+            || _targetCandidatePoint is not Point point) return;
+        var query = (Point: point, Hit: _nativeTarget);
+        var now = Environment.TickCount64;
+        var window = query.Hit.Window;
+        var automation = _automation!;
+        if (!automationComplete && !_automationQueryRunning && _initialAutomationWarmup is not { IsCompleted: false }
+            && (_lastResolvedAutomation != query || now - _lastAutomationResolvedAt >= 350))
+        {
+            // The in-flight query can fill the shared tree. Once it returns,
+            // only the current pointer gets another request.
+            _automationQueryRunning = true;
+            QueueTargetQuery(query, (hit, p, candidates) => automation.Bounds(hit.Window, p, hit.WindowBounds, candidates),
+                () =>
+                {
+                    _automationQueryRunning = false;
+                    _lastResolvedAutomation = query;
+                    _lastAutomationResolvedAt = Environment.TickCount64;
+                });
+        }
+
+        // Legacy accessibility fills gaps left by UIA after the pointer settles.
+        if (now - _targetPointChangedAt >= 80 && _hoverTarget == LocalTarget(query.Hit.Bounds)
+            && _accessibleWindows.Count < 2 && !_accessibleWindows.Contains(window)
+            && (_lastResolvedTarget != query || now - _lastTargetResolvedAt >= 350))
+        {
+            _accessibleWindows.Add(window);
+            QueueTargetQuery(query, DesktopTargets.AccessibleAt, () =>
+            {
+                _accessibleWindows.Remove(window);
+                _lastResolvedTarget = query;
+                _lastTargetResolvedAt = Environment.TickCount64;
+            });
+        }
+    }
+
+    private void QueueTargetQuery((Point Point, DesktopTargets.NativeHit Hit) query,
+        Func<DesktopTargets.NativeHit, Point, ISet<Rectangle>, Rectangle> probe, Action completed)
+    {
         _ = Task.Run(() =>
         {
             var candidates = new HashSet<Rectangle>();
-            return (Target: _targets!.AutomationAt(screen, candidates), Candidates: candidates);
+            return (Target: probe(query.Hit, query.Point, candidates), Candidates: candidates);
         }).ContinueWith(task =>
         {
             if (IsDisposed || !IsHandleCreated) return;
             try { BeginInvoke(() =>
             {
-                _automationPoints.Remove(screen);
-                _lastAutomationPoint = screen; _lastAutomationResolvedAt = Environment.TickCount64;
-                if (task.IsCompletedSuccessfully) ApplyResolvedTarget(screen, task.Result.Target, task.Result.Candidates);
+                completed();
+                if (task.IsCompletedSuccessfully)
+                    ApplyResolvedTarget(query.Point, query.Hit, task.Result.Target, task.Result.Candidates);
+                if (query.Point != _targetCandidatePoint || query.Hit != _nativeTarget)
+                    UpdateTarget();
             }); } catch (InvalidOperationException) { }
         });
     }
@@ -1380,25 +1670,308 @@ internal sealed partial class CaptureForm : Form
         return Rectangle.Intersect(screenTarget, new Rectangle(Point.Empty, _virtual.Size));
     }
 
-    private void ApplyResolvedTarget(Point screen, Rectangle element, HashSet<Rectangle> candidates)
+    private void ApplyResolvedTarget(Point requestedPoint, DesktopTargets.NativeHit requestedTarget,
+        Rectangle element, HashSet<Rectangle> candidates)
     {
-        if (_finished || _hasSelection || _dragging || !_settings.DetectElements || _targetCandidatePoint != screen
-            || _cursor.X + _virtual.X != screen.X || _cursor.Y + _virtual.Y != screen.Y) return;
-        _targetCandidates.UnionWith(candidates);
+        if (_finished || _hasSelection || IsPickingRegion || !_settings.DetectElements || requestedTarget != _nativeTarget
+            || _targetCandidatePoint is not Point currentPoint) return;
+        // The capture is frozen. A verified element can be reused anywhere inside
+        // its bounds while the native window and control still match.
+        if (element.Contains(requestedPoint) && TargetArea(element) < TargetArea(requestedTarget.Bounds))
+        {
+            var known = (requestedTarget, element);
+            if (!_knownTargets.Contains(known))
+            {
+                if (_knownTargets.Count == KnownTargetLimit) _knownTargets.RemoveAt(0);
+                _knownTargets.Add(known);
+            }
+        }
+        if (!element.Contains(currentPoint) && requestedPoint != currentPoint) return;
+        foreach (var candidate in candidates)
+            if (candidate.Contains(currentPoint)) _targetCandidates.Add(candidate);
         var next = LocalTarget(element);
         if (!_wheelTargetSelected && next.Contains(_cursor)
-            && (_hoverTarget.IsEmpty || TargetArea(next) < TargetArea(_hoverTarget)))
+            && (!_hoverTarget.Contains(_cursor) || TargetArea(next) < TargetArea(_hoverTarget)))
             SetHoverTarget(next);
         ApplyTargetWheel();
     }
 
+    private Rectangle KnownTargetAt(DesktopTargets.NativeHit hit, Point point)
+    {
+        var best = Rectangle.Empty;
+        for (int i = _knownTargets.Count - 1; i >= 0; i--)
+        {
+            var known = _knownTargets[i];
+            if (known.Hit == hit && known.Bounds.Contains(point)
+                && (best.IsEmpty || TargetArea(known.Bounds) < TargetArea(best)))
+                best = known.Bounds;
+        }
+        return best;
+    }
+
     private static long TargetArea(Rectangle bounds) => (long)bounds.Width * bounds.Height;
+
+    private static bool EnclosesTarget(Rectangle outer, Rectangle inner)
+    {
+        // Native list bounds can clip the scroll gutter off accessibility item bounds.
+        var area = TargetArea(inner);
+        return area > 0 && TargetArea(outer) > area
+            && TargetArea(Rectangle.Intersect(outer, inner)) >= area - area / 10;
+    }
 
     private void SetHoverTarget(Rectangle next)
     {
-        if (next == _hoverTarget) return;
-        var dirty = Rectangle.Union(_hoverTarget, next); dirty.Inflate(4, 4);
-        _hoverTarget = next; Invalidate(dirty);
+        var window = _nativeTarget.Window;
+        bool unchanged = next == _hoverTarget && window == _hoverPreviewWindow;
+        if (unchanged && _hoverParentReadyAt == 0) return;
+        _hoverTarget = next;
+
+        var previous = _hoverPreviewTarget;
+        var previousWindow = _hoverPreviewWindow;
+        // The latest child can be replaced by a gap hit before it gets painted.
+        if (!_wheelTargetSelected && EnclosesTarget(next, previous) && IsHoverGap(next, previous, window, previousWindow))
+        {
+            var now = Environment.TickCount64;
+            if (_hoverParentReadyAt == 0)
+            {
+                var grace = window == previousWindow ? HoverGapGraceMs : 24;
+                _hoverParentReadyAt = now + grace;
+            }
+            if (now < _hoverParentReadyAt)
+            {
+                ScheduleCaptureFrame();
+                return;
+            }
+        }
+
+        _hoverParentReadyAt = 0;
+        _hoverPreviewTarget = next;
+        _hoverPreviewWindow = window;
+        ScheduleCaptureFrame();
+    }
+
+    private bool IsHoverGap(Rectangle next, Rectangle previous, IntPtr window, IntPtr previousWindow)
+    {
+        if (window == previousWindow)
+        {
+            // Once the cached path resolves the point, only an edge-sized gap
+            // needs protection. Blank space can expand as the pointer enters it.
+            var gapLimit = _hoverHitResolved ? 8 : 24;
+            var gap = Math.Min(Math.Min(previous.Width, previous.Height), (int)Math.Ceiling(gapLimit * Ui));
+            if (TargetArea(next) < 4 * TargetArea(previous)) return false;
+            if (Rectangle.Inflate(previous, gap, gap).Contains(_cursor)) return true;
+            if (_automation is null || !_hoverHitResolved) return false;
+
+            // A sweep can skip the adjacent row and land directly in its gap.
+            // Use cached geometry around the pointer without calling the provider.
+            var distance = (int)Math.Ceiling(8 * Ui);
+            var screen = new Point(_cursor.X + _virtual.X, _cursor.Y + _virtual.Y);
+            return HasNearbyChild(-distance, 0) || HasNearbyChild(distance, 0)
+                || HasNearbyChild(0, -distance) || HasNearbyChild(0, distance);
+
+            bool HasNearbyChild(int dx, int dy)
+            {
+                var probe = new Point(screen.X + dx, screen.Y + dy);
+                var child = LocalTarget(_automation.CachedBounds(window, probe, null, out _));
+                return !child.Contains(_cursor) && EnclosesTarget(next, child)
+                    && TargetArea(next) >= 4 * TargetArea(child);
+            }
+        }
+
+        var display = Screen.FromPoint(new Point(_cursor.X + _virtual.X, _cursor.Y + _virtual.Y));
+        return next == LocalTarget(display.WorkingArea) || next == LocalTarget(display.Bounds);
+    }
+
+    private Rectangle HoverOutlineDirtyBounds(Rectangle target)
+    {
+        var previous = Rectangle.Round(_hoverOutlineFrame);
+        var bounds = previous.IsEmpty ? target : target.IsEmpty ? previous : Rectangle.Union(previous, target);
+        if (bounds.IsEmpty) return Rectangle.Empty;
+        var margin = _settings.CaptureBorderWidth + 2;
+        return Rectangle.Intersect(Rectangle.Inflate(bounds, margin, margin), new Rectangle(Point.Empty, _virtual.Size));
+    }
+
+    private static Region CreateHoverDamage(Rectangle previous, Rectangle next, Rectangle viewport, int margin)
+    {
+        var damage = new Region(previous);
+        damage.Xor(next);
+        AddBorder(previous);
+        AddBorder(next);
+        damage.Intersect(viewport);
+        return damage;
+
+        void AddBorder(Rectangle bounds)
+        {
+            if (bounds.IsEmpty) return;
+            using var border = new Region(Rectangle.Inflate(bounds, margin, margin));
+            var interior = Rectangle.Inflate(bounds, -margin, -margin);
+            if (interior.Width > 0 && interior.Height > 0) border.Exclude(interior);
+            damage.Union(border);
+        }
+    }
+
+    private void QueueMagnifierFrame()
+    {
+        if (!MagnifierVisible && _magnifierFrame is null) return;
+        if (_magnifierFramePending && _captureFrames.Pending) return;
+        _magnifierFramePending = true;
+        ScheduleCaptureFrame();
+    }
+
+    private void ScheduleCaptureFrame()
+    {
+        var point = _magnifierFramePending ? Win32.CursorPosition() : new Point(_cursor.X + _virtual.X, _cursor.Y + _virtual.Y);
+        if (_captureDisplay is null || !_captureDisplay.Bounds.Contains(point))
+        {
+            _captureDisplay = Screen.FromPoint(point);
+            var device = _captureDisplay.DeviceName;
+            if (!_captureDisplayPeriods.TryGetValue(device, out var period))
+                _captureDisplayPeriods[device] = period = CaptureFrameScheduler.PeriodFor(device);
+            if (period != _captureFramePeriod) _nextCaptureFrameAt = 0;
+            _captureFramePeriod = period;
+        }
+
+        var now = Stopwatch.GetTimestamp();
+        var pendingTarget = _hoverPreviewTarget != _hoverOutline.Target || _hoverPreviewWindow != _hoverOutline.Window;
+        if (_magnifierFramePending || !_hasSelection && !IsPickingRegion
+            && (pendingTarget || !_hoverOutline.IsComplete(_hoverPresentedAt)))
+        {
+            _captureFrames.Schedule(_nextCaptureFrameAt != 0 ? _nextCaptureFrameAt : now);
+        }
+        else if (!_hasSelection && !IsPickingRegion && _hoverParentReadyAt != 0)
+        {
+            var remainingMs = Math.Max(0, _hoverParentReadyAt - Environment.TickCount64);
+            _captureFrames.Schedule(Math.Max(_nextCaptureFrameAt, now + remainingMs * Stopwatch.Frequency / 1000));
+        }
+        else
+        {
+            _captureFrames.Cancel();
+        }
+    }
+
+    private void PresentCaptureFrame()
+    {
+        if (_finished) return;
+        var timestamp = Stopwatch.GetTimestamp();
+        using var damage = new Region(Rectangle.Empty);
+        var repaint = _magnifierFramePending && PresentMagnifier(damage);
+
+        if (!_hasSelection && !IsPickingRegion)
+        {
+            if (_hoverParentReadyAt != 0 && Environment.TickCount64 >= _hoverParentReadyAt)
+            {
+                _hoverParentReadyAt = 0;
+                _hoverPreviewTarget = _hoverTarget;
+                _hoverPreviewWindow = _nativeTarget.Window;
+            }
+
+            var motion = PlanHoverOutline(_hoverPreviewTarget, timestamp);
+            var frame = motion.FrameAt(timestamp);
+            var opening = Rectangle.Round(frame);
+            var previous = Rectangle.Round(_hoverOutlineFrame);
+            CommitHoverOutline(motion, frame, timestamp);
+            if (opening != previous)
+            {
+                using var outlineDamage = CreateHoverDamage(previous, opening, new Rectangle(Point.Empty, _virtual.Size),
+                    _settings.CaptureBorderWidth + 2);
+                damage.Union(outlineDamage);
+                repaint = true;
+            }
+        }
+
+        if (repaint)
+        {
+            _paintingCaptureFrame = true;
+            try
+            {
+                Invalidate(damage);
+                Update();
+            }
+            finally { _paintingCaptureFrame = false; }
+        }
+
+        var previousDeadline = _nextCaptureFrameAt == 0 ? timestamp : Math.Min(_nextCaptureFrameAt, timestamp);
+        _nextCaptureFrameAt = CaptureFrameScheduler.NextFrame(previousDeadline, _captureFramePeriod, Stopwatch.GetTimestamp());
+        ScheduleCaptureFrame();
+    }
+
+    private bool PresentMagnifier(Region damage)
+    {
+        _magnifierFramePending = false;
+        var previous = _magnifierFrame;
+        if (MagnifierVisible)
+        {
+            // Read the physical pointer once for this frame, even when a child HWND
+            // received the mouse event or a newer move is still waiting in the queue.
+            var point = Clamp(CursorToLocal());
+            _magnifierPresentedPoint = point;
+            _magnifierFrame = MagnifierLayout(point);
+        }
+        else
+        {
+            _magnifierPresentedPoint = null;
+            _magnifierFrame = null;
+        }
+
+        if (previous is { } old) damage.Union(old.Bounds);
+        if (_magnifierFrame is { } next) damage.Union(next.Bounds);
+        return previous is not null || _magnifierFrame is not null;
+    }
+
+    private HoverOutlineMotion PlanHoverOutline(Rectangle target, long timestamp)
+    {
+        var window = _hoverPreviewWindow;
+        if (_hoverOutline.Target == target && _hoverOutline.Window == window) return _hoverOutline;
+
+        // Start each retarget at the last rendered geometry. A hit replaced
+        // before this paint cannot change either end of the transition.
+        var from = _hoverOutlineFrame;
+        var tolerance = 0.4f * Ui;
+        var close = Math.Abs(target.Left - from.Left) <= tolerance && Math.Abs(target.Top - from.Top) <= tolerance
+            && Math.Abs(target.Right - from.Right) <= tolerance && Math.Abs(target.Bottom - from.Bottom) <= tolerance;
+        if (target.IsEmpty || from.IsEmpty || close || !UiTransition.Enabled)
+            return new HoverOutlineMotion(target, window, target, timestamp, timestamp);
+
+        // Keep the initial step for ordinary hover and changes of layer.
+        // During a sweep across elements, use the time since the displayed
+        // frame. Cap that first step when painting was delayed.
+        var continuingAcrossElements = !_hoverOutline.IsComplete(_hoverPresentedAt)
+            && window == _hoverOutline.Window && !EnclosesTarget(target, _hoverOutline.Target)
+            && !EnclosesTarget(_hoverOutline.Target, target);
+        var firstStep = continuingAcrossElements
+            ? Math.Clamp(timestamp - _hoverPresentedAt, 0, Stopwatch.Frequency * 24 / 1000)
+            : Stopwatch.Frequency * HoverInitialStepMs / 1000;
+        var started = timestamp - firstStep;
+        var ends = started + Stopwatch.Frequency * HoverOutlineDurationMs / 1000;
+        return new HoverOutlineMotion(target, window, from, started, ends);
+    }
+
+    private void CommitHoverOutline(HoverOutlineMotion motion, RectangleF frame, long timestamp)
+    {
+        _hoverOutline = motion;
+        _hoverOutlineFrame = frame;
+        _hoverPresentedAt = timestamp;
+        if (motion.IsComplete(timestamp)) _hoverOutline = motion with { From = motion.Target };
+    }
+
+    private void ResetCaptureFrameSchedule()
+    {
+        _captureFrames.Cancel();
+        _nextCaptureFrameAt = 0;
+        if (_magnifierFramePending) _captureFrames.Schedule(Stopwatch.GetTimestamp());
+    }
+
+    private void ResetHoverPreview()
+    {
+        var dirty = HoverOutlineDirtyBounds(Rectangle.Empty);
+        ResetCaptureFrameSchedule();
+        _hoverPresentedAt = 0;
+        _hoverParentReadyAt = 0;
+        _hoverPreviewTarget = Rectangle.Empty;
+        _hoverPreviewWindow = IntPtr.Zero;
+        _hoverOutline = default;
+        _hoverOutlineFrame = RectangleF.Empty;
+        if (!dirty.IsEmpty) Invalidate(dirty);
     }
 
     private void ApplyTargetWheel()
@@ -1415,8 +1988,8 @@ internal sealed partial class CaptureForm : Form
                 var candidate = LocalTarget(screenTarget);
                 if (candidate == _hoverTarget || !candidate.Contains(_cursor)) continue;
                 if (parent
-                    ? candidate.Contains(_hoverTarget) && (nearest.IsEmpty || TargetArea(candidate) < TargetArea(nearest))
-                    : _hoverTarget.Contains(candidate) && TargetArea(candidate) > TargetArea(nearest))
+                    ? EnclosesTarget(candidate, _hoverTarget) && (nearest.IsEmpty || TargetArea(candidate) < TargetArea(nearest))
+                    : EnclosesTarget(_hoverTarget, candidate) && TargetArea(candidate) > TargetArea(nearest))
                     nearest = candidate;
             }
             if (nearest.IsEmpty) break;
@@ -1429,7 +2002,7 @@ internal sealed partial class CaptureForm : Form
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         if (_settings.DisableCaptureWheel || _ocrMode || _recognitionBusy) return;
-        if (!_finished && !_hasSelection && !_dragging && _settings.DetectElements
+        if (!_finished && !_hasSelection && !IsPickingRegion && _settings.DetectElements
             && !_showMagnifier && (ModifierKeys & Keys.Alt) == 0 && e.Delta != 0)
         {
             var previous = _cursor;
@@ -1455,8 +2028,7 @@ internal sealed partial class CaptureForm : Form
         if (MagnifierVisible)
         {
             _magnifierZoom = Math.Clamp(_magnifierZoom + Math.Sign(e.Delta), 2, 16);
-            Invalidate(_lastMagnifierBounds);
-            Invalidate(MagnifierDirtyBounds(_cursor));
+            QueueMagnifierFrame();
         }
         else if (_bar.Tool == ToolKind.Text && _hasSelection) { _bar.FontSize = Math.Clamp(_bar.FontSize + Math.Sign(e.Delta), 4, 200); RestyleText(); Invalidate(); }
         base.OnMouseWheel(e);
@@ -1465,10 +2037,10 @@ internal sealed partial class CaptureForm : Form
     {
         _crosshair?.Hide();
         base.OnDeactivate(e);
-        if (_dockedCommandActive || !_settings.ExitCaptureOnDeactivate || _finished || _sizeEditorOpen) return;
+        if (_dockedCommandActive || !_settings.ExitCaptureOnDeactivate || _finished || _sizeEditorOpen || _colorPickerOpen) return;
         BeginInvoke(() =>
         {
-            if (!IsDisposed && !_sizeEditorOpen && !ContainsFocus && !OwnedForms.Any(form => form.Visible) &&
+            if (!IsDisposed && !_sizeEditorOpen && !_colorPickerOpen && !ContainsFocus && !OwnedForms.Any(form => form.Visible) &&
                 !_optionMenus.Any(menu => menu.Visible) && IsCompanionWindowActive?.Invoke() != true) Cancel();
         });
     }
@@ -1518,7 +2090,7 @@ internal sealed partial class CaptureForm : Form
         number.ValueChanged += (_, _) => ApplySize((float)number.Value);
         FluentChooser.Show(this, OptionAnchor("fontsize"), sizes.Select(size => $"{size:0.#} pt").ToArray(),
             Array.IndexOf(sizes, number.Value), index => ApplySize((float)sizes[index]), (int)(144 * Ui),
-            TrackOptionMenu, header: new FluentInputFrame(number));
+            TrackOptionMenu, header: new FluentInputFrame(number), current: () => Array.IndexOf(sizes, number.Value));
     }
 
     private void ShowFontPicker()
@@ -1624,6 +2196,8 @@ internal sealed partial class CaptureForm : Form
             var binding = HotkeyDefinitions.Format(_settings.PinHotkey);
             hint = _settings.PinHotkey is Keys.None or (Keys.Control | Keys.T) ? UiText.T("贴图（Ctrl+T）") : Localization.LanguageService.Format("贴图（{0} / Ctrl+T）", binding);
         }
+        if (ToolbarHitTest(_cursor) is { } action && _bar.EnterActionLabel(action) is { } enterLabel)
+            hint = $"{enterLabel} · Enter";
         if (TranslationVisible && ToolbarHitTest(_cursor) == "translate") hint = UiText.T("关闭截图翻译（Esc）");
         if (_barVisible && _qrText is not null && _bar.MessageBounds.Contains(_cursor) && ToolbarHitTest(_cursor) != "resultcopy") hint = _qrText;
         if (_hoverHint == hint) return;
@@ -1747,6 +2321,7 @@ internal sealed partial class CaptureForm : Form
     /// </summary>
     private void Repaint(Rectangle? previous = null)
     {
+        QueueMagnifierFrame();
         if (!_hasSelection && previous is not { Width: > 0 })
         {
             Invalidate();
@@ -1764,27 +2339,13 @@ internal sealed partial class CaptureForm : Form
         var margin = (int)Math.Round(120 * Ui);
         region.Inflate(margin, margin);
 
-        if (MagnifierVisible)
-        {
-            // The lens can extend beyond the selection's normal repaint margin.
-            // Erase its previous position as well as painting the next one.
-            if (!_lastMagnifierBounds.IsEmpty) region = Rectangle.Union(region, _lastMagnifierBounds);
-            region = Rectangle.Union(region, MagnifierDirtyBounds(_cursor));
-        }
-
         Invalidate(Rectangle.Intersect(region, new Rectangle(Point.Empty, _virtual.Size)));
     }
 
     /// <summary>Before a selection exists only the two crosshair lines move.</summary>
     private void RepaintCrosshair(Point previous)
     {
-        if (MagnifierVisible)
-        {
-            Invalidate(_lastMagnifierBounds);
-            Invalidate(MagnifierDirtyBounds(_cursor));
-        }
-
-        if (_crosshair is not null) return;
+        if (!_settings.ShowCrosshair || _crosshair is not null) return;
 
         var w = Math.Max(2, (int)Math.Round(2 * Ui));
 
@@ -1796,7 +2357,7 @@ internal sealed partial class CaptureForm : Form
 
     private void UpdateCursor()
     {
-        var fullCrosshair = _crosshair is not null && !_hasSelection && !_dragging && !_finished && ContainsFocus;
+        var fullCrosshair = _crosshair is not null && !_hasSelection && !IsPickingRegion && !_finished && ContainsFocus;
         // Keep the familiar native small cross as a visible centre marker.
         if (fullCrosshair) _crosshair!.Move(_cursor); else _crosshair?.Hide();
         if (SelectionSizeHit(_cursor)) { Cursor = Cursors.Hand; return; }
@@ -1857,21 +2418,58 @@ internal sealed partial class CaptureForm : Form
 
     protected override void OnMouseLeave(EventArgs e)
     {
+        UpdateToolbarPointer(null, null);
         _crosshair?.Hide(); base.OnMouseLeave(e);
     }
     protected override void OnActivated(EventArgs e) { base.OnActivated(e); if (_crosshair is not null) UpdateCursor(); }
-    private Rectangle MagnifierDirtyBounds(Point point)
+    internal readonly record struct MagnifierFrame(Rectangle Source, Rectangle Lens, Rectangle Cell,
+        Rectangle Label, string Info, Color Sample)
     {
-        var source = Math.Max(3, (int)Math.Round(MagnifierSize * Ui) / Zoom);
-        if (source % 2 == 0) source--;
-        var size = source * Zoom; var gap = (int)Math.Round(24 * Ui);
-        var x = point.X + gap; var y = point.Y + gap;
-        if (x + size > _virtual.Width) x = point.X - gap - size;
-        if (y + size > _virtual.Height) y = point.Y - gap - size;
-        var labelHeight = (int)Math.Ceiling(_badgeFont.Height * 3 + 16 * Ui);
-        var labelWidth = (int)Math.Round(380 * Ui);
-        var labelX = Math.Clamp(x, 0, Math.Max(0, _virtual.Width - labelWidth));
-        return Rectangle.Inflate(Rectangle.Union(new Rectangle(x, y, size, size),
-            new Rectangle(labelX, Math.Max(0, y - labelHeight - 8), labelWidth, labelHeight)), 4, 4);
+        internal Rectangle Bounds => Rectangle.Inflate(Rectangle.Union(Lens, Label), 3, 3);
+    }
+
+    private const TextFormatFlags MagnifierTextFlags = TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak;
+    private int MagnifierPad => Math.Max(4, (int)Math.Round(8 * Ui));
+
+    private MagnifierFrame MagnifierLayout(Point point)
+    {
+        var zoom = Zoom;
+        var screenPoint = new Point(point.X + _virtual.X, point.Y + _virtual.Y);
+        var screen = Rectangle.Intersect(Screen.FromPoint(screenPoint).Bounds, _virtual);
+        if (screen.IsEmpty) screen = _virtual;
+        screen.Offset(-_virtual.X, -_virtual.Y);
+        int Px(int value) => (int)Math.Round(value * Ui);
+
+        var sample = _screenshot.GetPixel(point.X, point.Y);
+        var info = $"{CoordinateText(point)}\n{ColorValue(sample)}";
+        if (_settings.MagnifierHints)
+        {
+            info += UiText.T("\nC 复制颜色 · Shift 切换 RGB / HEX");
+            if (_settings.CopyCoordinatesHotkey != Keys.None)
+                info += Localization.LanguageService.Format("\n{0} 复制坐标", HotkeyDefinitions.Format(_settings.CopyCoordinatesHotkey));
+        }
+        var pad = MagnifierPad;
+        var textWidth = Math.Max(1, Math.Min(Px(360), screen.Width) - pad * 5);
+        var text = TextRenderer.MeasureText(info, _badgeFont, new Size(textWidth, int.MaxValue), MagnifierTextFlags);
+        var panelHeight = Math.Min(Math.Max(pad * 2, text.Height) + pad * 2, screen.Height);
+        var between = Px(5);
+        var maximumLens = Math.Min(screen.Width, screen.Height - panelHeight - between);
+        var sourceSize = Math.Max(1, Math.Min(Px(MagnifierSize), maximumLens) / zoom);
+        if (sourceSize % 2 == 0) sourceSize--;
+        var size = sourceSize * zoom;
+        var source = new Rectangle(point.X - sourceSize / 2, point.Y - sourceSize / 2, sourceSize, sourceSize);
+        var panelWidth = Math.Min(screen.Width, Math.Max(size, text.Width + pad * 5));
+        var groupHeight = size + between + panelHeight;
+        var gap = Px(24);
+        var x = point.X + gap;
+        var y = point.Y + gap;
+        if (x + panelWidth > screen.Right) x = point.X - gap - panelWidth;
+        if (y + groupHeight > screen.Bottom) y = point.Y - gap - groupHeight;
+        x = Math.Clamp(x, screen.Left, Math.Max(screen.Left, screen.Right - panelWidth));
+        y = Math.Clamp(y, screen.Top, Math.Max(screen.Top, screen.Bottom - groupHeight));
+        var box = new Rectangle(x, y, size, size);
+        var cell = new Rectangle(x + sourceSize / 2 * zoom, y + sourceSize / 2 * zoom, zoom, zoom);
+        var label = new Rectangle(x, box.Bottom + between, panelWidth, panelHeight);
+        return new MagnifierFrame(source, box, cell, label, info, sample);
     }
 }

@@ -20,20 +20,94 @@ internal static class HotkeyDefinitions
         (key.HasFlag(WindowsModifier) ? "Win+" : "") + (new KeysConverter().ConvertToString(key & ~WindowsModifier) ?? key.ToString());
 }
 
-internal sealed class HotkeyBox : TextBox
+internal class HotkeyKeycaps : Control
+{
+    private const TextFormatFlags TextFlags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine
+        | TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding;
+
+    public HotkeyKeycaps()
+    {
+        AutoSize = true;
+        TabStop = false;
+        AccessibleRole = AccessibleRole.StaticText;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+    }
+
+    internal void SetBinding(Keys binding)
+    {
+        Text = AccessibleName = HotkeyDefinitions.Format(binding);
+        if (AutoSize) Size = GetPreferredSize(Size.Empty);
+        Invalidate();
+    }
+
+    private int Px(int value) => (int)Math.Round(value * DeviceDpi / 96f);
+    private int CapHeight => Math.Max(Px(24), Font.Height + Px(6));
+    private string[] KeysToDraw => Text.Split('+', StringSplitOptions.RemoveEmptyEntries);
+    private int CapWidth(string key) => Math.Max(Px(24), TextRenderer.MeasureText(key, Font, Size.Empty, TextFlags).Width + Px(14));
+
+    public override Size GetPreferredSize(Size proposedSize)
+    {
+        var keys = KeysToDraw;
+        return new Size(keys.Sum(CapWidth) + Math.Max(0, keys.Length - 1) * Px(4), CapHeight);
+    }
+
+    protected override void OnFontChanged(EventArgs e)
+    {
+        base.OnFontChanged(e);
+        if (AutoSize) Size = GetPreferredSize(Size.Empty);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var palette = AppTheme.Current;
+        if (AutoSize) e.Graphics.Clear(palette.Card);
+        else
+        {
+            e.Graphics.Clear(Parent?.BackColor ?? palette.Card);
+            FluentDrawing.Surface(e.Graphics, ClientRectangle, Px(8), palette.Field, Focused ? palette.Accent : palette.Border);
+        }
+        var x = AutoSize ? 0 : Math.Max(Px(8), (Width - GetPreferredSize(Size.Empty).Width) / 2);
+        var y = (Height - CapHeight) / 2;
+        foreach (var key in KeysToDraw)
+        {
+            var cap = new Rectangle(x, y, CapWidth(key), CapHeight);
+            FluentDrawing.Surface(e.Graphics, cap, Px(5), AutoSize ? palette.Field : palette.Card, palette.Border);
+            TextRenderer.DrawText(e.Graphics, key, Font, cap, palette.Text, TextFlags);
+            x = cap.Right + Px(4);
+        }
+    }
+}
+
+internal sealed class HotkeyBox : HotkeyKeycaps
 {
     private Keys _binding;
     public event Action<Keys>? BindingChanged;
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-    public Keys Binding { get => _binding; set { _binding = value; Text = HotkeyDefinitions.Format(value); } }
-    public HotkeyBox() { ReadOnly = true; ShortcutsEnabled = false; TextAlign = HorizontalAlignment.Center; }
+    public Keys Binding { get => _binding; set { _binding = value; SetBinding(value); } }
+
+    public HotkeyBox()
+    {
+        AutoSize = false;
+        TabStop = true;
+        AccessibleRole = AccessibleRole.Text;
+        Cursor = Cursors.Hand;
+    }
+
+    protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+    protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left) Focus();
+        base.OnMouseDown(e);
+    }
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         var key = keyData & Keys.KeyCode;
         if (key is Keys.Tab or Keys.Escape) return base.ProcessCmdKey(ref msg, keyData);
         if (key is Keys.ShiftKey or Keys.ControlKey or Keys.Menu or Keys.LWin or Keys.RWin) return true;
         var candidate = HotkeyDefinitions.WithWindowsKey(keyData);
-        if (candidate is Keys.Enter or Keys.Space) return true;
+        if (candidate == Keys.Enter) return base.ProcessCmdKey(ref msg, keyData);
+        if (candidate == Keys.Space) return true;
         Binding = candidate is Keys.Back or Keys.Delete ? Keys.None : candidate;
         BindingChanged?.Invoke(Binding);
         return true;

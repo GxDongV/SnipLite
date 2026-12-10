@@ -49,6 +49,20 @@ SnipLite uses the .NET runtime, Windows desktop framework, and Windows accessibi
 
 The application no longer uses Windows OCR, Windows SDK .NET projections, or the WPF automation client. The self-contained distribution retains the .NET and Windows Forms components required by its SDK dependency graph.
 
+## Phosphor Icons
+
+Mouse, pointer and Windows keycap artwork uses or adapts Phosphor Icons, copyright (c) 2023 Phosphor Icons, under the MIT License.
+
+- Upstream: https://github.com/phosphor-icons/core/tree/2b75f3ad12b420c9504ef05df8d2564a28f8500e
+- License: [MIT License](licenses/Phosphor-Icons-MIT.txt)
+
+## Microsoft Fluent System Icons
+
+The shared control glyphs use or adapt Microsoft Fluent System Icons 1.1.347 Regular, copyright (c) 2020 Microsoft Corporation, under the MIT License.
+
+- Upstream: https://github.com/microsoft/fluentui-system-icons
+- License: [MIT License](licenses/Fluent-System-Icons-MIT.txt)
+
 ## Windows installer
 
 The setup executable is built with Inno Setup 6.7.4, copyright Jordan Russell and Martijn Laan. The compiler is a build tool and is not included in this source repository. Inno Setup's original installer notices are preserved.

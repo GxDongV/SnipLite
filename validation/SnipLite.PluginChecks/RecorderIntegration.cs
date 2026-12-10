@@ -43,6 +43,7 @@ internal static class RecorderIntegration
 
     [DllImport("user32.dll")] private static extern nint SendMessage(nint window, uint message, nint wParam, nint lParam);
     [DllImport("user32.dll")] private static extern nint WindowFromPoint(Point point);
+    [DllImport("user32.dll")] private static extern nint GetFocus();
     [DllImport("user32.dll")] private static extern nint GetAncestor(nint window, uint flags);
     [DllImport("user32.dll")] private static extern nint GetWindow(nint window, uint command);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out int processId);
@@ -128,10 +129,19 @@ internal static class RecorderIntegration
                 Check(true, "preparing a recording leaves the desktop available");
                 Check(PrivateField(panel, "_session") is null && manager.IsRunning && !manager.BlocksScreenshots,
                     "ready mode waits for Start and permits a new screenshot");
+                await VerifyInputPreview(panel, target, selection);
+                if (Environment.GetEnvironmentVariable("SNIPLITE_CHECK_RECORDER_PREVIEW_ONLY") == "1")
+                {
+                    await VerifyInputPreviewTransition(panel, target, selection, root);
+                    panel.Close();
+                    if (commandTask is not null) await commandTask;
+                    return;
+                }
                 if (Environment.GetEnvironmentVariable("SNIPLITE_CHECK_SETTINGS_ONLY") == "1")
                 {
-                    VerifyRecorderSettingsDialog(panel);
-                    VerifyRecorderSettingsDialog(panel, () => manager.Records.Single().Settings!.ShowSettings(target));
+                    VerifyRecorderSettingsDialog(panel, saveChoice: true);
+                    settings.InterfaceFontSize = 16;
+                    VerifyRecorderSettingsDialog(panel, () => manager.Records.Single().Settings!.ShowSettings(target), fontSize: 16);
                     panel.Close();
                     if (commandTask is not null) await commandTask;
                     await VerifyCaptureSettings();
@@ -829,12 +839,14 @@ internal static class RecorderIntegration
     }
 
 
-    private static void VerifyRecorderSettingsDialog(Form panel, Action? openSettings = null)
+    private static void VerifyRecorderSettingsDialog(Form panel, Action? openSettings = null, bool saveChoice = false, float? fontSize = null)
     {
         var settingsButton = (Button)PrivateField(panel, "_openSettings");
         using var watcher = new System.Windows.Forms.Timer { Interval = 50 };
         Form? opened = null;
         Exception? failure = null;
+        int? expectedFps = null;
+        var recorderSettings = PrivateField(panel, "_settings");
         using var theme = AppTheme.Override(dark: openSettings is not null);
         watcher.Tick += async (_, _) =>
         {
@@ -843,14 +855,45 @@ internal static class RecorderIntegration
             watcher.Stop();
             try
             {
-                var navigation = Descendants(opened).OfType<Button>().Where(button => button.GetType().Name == "NavigationButton").ToArray();
+                Check(opened.FormBorderStyle == FormBorderStyle.Sizable, "the recorder settings window is resizable");
+                var navigation = Descendants(opened).OfType<FluentSettingsLayout.NavigationButton>().ToArray();
+                void SelectPage(Control item) => typeof(Control).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(item, [EventArgs.Empty]);
                 Check(navigation.Length == 3, "the dialog uses the shared sidebar with three pages");
+                if (fontSize is { } points)
+                    Check(opened.Font.SizeInPoints >= points, "the dialog inherits the host's larger interface font");
+
+                var original = opened.Size;
+                opened.Size = opened.MinimumSize;
                 foreach (var item in navigation)
                 {
-                    item.PerformClick();
-                    Check(Equals(item.GetType().GetProperty("Selected", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(item), true),
-                        $"the settings sidebar selects {item.Text}");
-                    Check(Descendants(opened).OfType<FluentSettingRow>().Any(row => row.Visible), "the selected page displays shared setting cards");
+                    SelectPage(item);
+                    Application.DoEvents();
+                    Check(item.Selected, $"the settings sidebar selects {item.Text}");
+                    var rows = Descendants(opened).OfType<FluentSettingRow>().Where(row => row.Visible).ToArray();
+                    Check(rows.Length > 0, "the selected page displays shared setting cards");
+                    Check(rows.All(row => row.Controls.Cast<Control>().All(field => row.ClientRectangle.Contains(field.Bounds))
+                        && !row.Controls[0].Bounds.IntersectsWith(row.Controls[1].Bounds)), "labels and fields fit without overlap in a narrow window");
+                    Check(rows.Zip(rows.Skip(1)).All(pair => pair.First.Bottom <= pair.Second.Top),
+                        "resized setting cards reserve room for wrapped content");
+                    Check(Descendants(opened).OfType<Panel>().Where(page => page.AutoScroll && page.Visible)
+                        .All(page => !page.HorizontalScroll.Visible), "settings stay within the horizontal viewport");
+                }
+                opened.Size = original;
+                SelectPage(navigation[0]);
+                Application.DoEvents();
+                if (saveChoice)
+                {
+                    var fps = Descendants(opened).OfType<FluentButton>().Single(button => button.AccessibleName == "帧率");
+                    fps.PerformClick();
+                    await WaitFor(() => Control.FromHandle(GetFocus()) is ListBox, "The shared settings chooser did not receive focus.");
+                    var choices = (ListBox)Control.FromHandle(GetFocus())!;
+                    SendMessage(choices.Handle, 0x100, (nint)Keys.Down, 0);
+                    var label = (string)choices.SelectedItem!;
+                    SendMessage(choices.Handle, 0x100, (nint)Keys.Enter, 0);
+                    await WaitFor(() => fps.Text == label, "The selected frame rate was not committed.");
+                    expectedFps = int.Parse(label);
+                    Check(true, "the shared dropdown applies keyboard selection");
                 }
                 Check(Descendants(opened).OfType<FluentToggle>().Count() == 5, "all recording options use the host toggle");
                 Check(Descendants(opened).OfType<FluentInputFrame>().Count() == 1, "the save path uses the host input frame");
@@ -858,7 +901,7 @@ internal static class RecorderIntegration
                 var preview = Environment.GetEnvironmentVariable("SNIPLITE_SETTINGS_PREVIEW");
                 if (!string.IsNullOrEmpty(preview))
                 {
-                    navigation[openSettings is null ? 0 : 2].PerformClick();
+                    SelectPage(navigation[openSettings is null ? 0 : 2]);
                     opened.Update();
                     await Task.Delay(350);
                     using var screenshot = new Bitmap(opened.Width, opened.Height);
@@ -867,11 +910,17 @@ internal static class RecorderIntegration
                 }
             }
             catch (Exception error) { failure = error; }
-            finally { opened.DialogResult = DialogResult.Cancel; }
+            finally { opened.DialogResult = failure is null && expectedFps is not null ? DialogResult.OK : DialogResult.Cancel; }
         };
         watcher.Start();
         (openSettings ?? settingsButton.PerformClick)();
         if (failure is not null) throw new InvalidOperationException("Recording settings UI validation failed.", failure);
+        if (expectedFps is { } expected)
+        {
+            var options = recorderSettings.GetType().GetProperty("Current")!.GetValue(recorderSettings)!;
+            Check(Equals(options.GetType().GetProperty("VideoFps")!.GetValue(options), expected),
+                "the saved frame rate reaches the recording plugin");
+        }
         Check(opened is not null, openSettings is null
             ? "the toolbar settings button opens the shared recording settings"
             : "the plugin preferences entry opens the shared recording settings");
@@ -1197,6 +1246,97 @@ internal static class RecorderIntegration
     {
         var buttons = (System.Collections.IDictionary)PrivateField(panel, "_featureButtons");
         return (Button)buttons[buttons.Keys.Cast<object>().Single(item => item.ToString() == key)]!;
+    }
+
+    private static async Task VerifyInputPreview(Form panel, Form target, Rectangle selection)
+    {
+        var previousCursor = Cursor.Position;
+        bool PreviewVisible() => panel.OwnedForms.Any(window => window.Visible && window.GetType().Name == "EffectWindow");
+
+        async Task CheckEffect(string name, Func<Task> input)
+        {
+            var button = Feature(panel, name);
+            button.PerformClick();
+            try
+            {
+                ActivateTarget(target);
+                await input();
+                await WaitFor(PreviewVisible, $"{name} did not appear before recording.");
+                Check(PrivateField(panel, "_session") is null, $"{name} appears before creating a recording session");
+            }
+            finally { button.PerformClick(); }
+            await WaitFor(() => !PreviewVisible(), $"{name} still appears after its switch is off.");
+        }
+
+        try
+        {
+            Cursor.Position = selection.Location + new Size(200, 140);
+            await CheckEffect("Trail", async () =>
+            {
+                await Task.Delay(80);
+                Cursor.Position += new Size(50, 14);
+            });
+            await CheckEffect("Clicks", () =>
+            {
+                mouse_event(0x0002, 0, 0, 0, 0);
+                mouse_event(0x0004, 0, 0, 0, 0);
+                return Task.CompletedTask;
+            });
+            await CheckEffect("Keyboard", async () =>
+            {
+                Cursor.Position = target.Location + new Size(10, 10);
+                PressJ();
+                await Task.Delay(80);
+                Check(!PreviewVisible(), "keyboard input outside the selected region is ignored in ready mode");
+                Cursor.Position = selection.Location + new Size(200, 140);
+                PressJ();
+            });
+        }
+        finally { Cursor.Position = previousCursor; }
+
+        static void PressJ()
+        {
+            keybd_event((byte)Keys.J, 0, 0, 0);
+            keybd_event((byte)Keys.J, 0, 2, 0);
+        }
+    }
+
+    private static async Task VerifyInputPreviewTransition(Form panel, Form target, Rectangle selection, string root)
+    {
+        var previousCursor = Cursor.Position;
+        var keyboard = Feature(panel, "Keyboard");
+        var start = (Button)PrivateField(panel, "_start");
+        var stop = (Button)PrivateField(panel, "_stop");
+        var model = PrivateField(panel, "_effects");
+        var clock = model.GetType().GetMethod("Clock", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var hasVisuals = model.GetType().GetMethod("HasVisuals", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        bool HasVisuals() => (bool)hasVisuals.Invoke(model, [clock.Invoke(model, null)])!;
+
+        void PressKey()
+        {
+            ActivateTarget(target);
+            Cursor.Position = selection.Location + new Size(200, 140);
+            keybd_event((byte)Keys.J, 0, 0, 0);
+            keybd_event((byte)Keys.J, 0, 2, 0);
+        }
+
+        try
+        {
+            Field(panel, "_saveFolder").SetValue(panel, root);
+            keyboard.PerformClick();
+            PressKey();
+            await WaitFor(HasVisuals, "Keyboard preview did not populate before Start.");
+            start.PerformClick();
+            Check(PrivateField(panel, "_session") is not null && !HasVisuals(),
+                "starting a session clears pending preview effects before recording");
+            await WaitFor(() => (bool)PrivateField(panel, "_ready"), "The recording did not receive its first frame.");
+            stop.PerformClick();
+            await WaitFor(() => PrivateField(panel, "_session") is null, "The recording did not stop.");
+            PressKey();
+            await WaitFor(HasVisuals, "Preview did not restart after stopping.");
+            Check(Directory.GetFiles(root, "*.mp4").Length == 1, "the recording saves and the selected preview resumes");
+        }
+        finally { Cursor.Position = previousCursor; }
     }
 
     private static void VerifyKeyLifetime(Form panel)

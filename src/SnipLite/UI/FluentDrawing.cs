@@ -4,10 +4,32 @@ namespace SnipLite;
 
 internal static class FluentDrawing
 {
-    public static void Toolbar(Graphics graphics, RectangleF bounds, float scale)
+    public static void Toolbar(Graphics graphics, RectangleF bounds, float scale, float progress = 1)
     {
+        if (progress < 1)
+        {
+            var inset = (1 - progress) * 4 * scale;
+            bounds.Y += inset;
+            bounds.Height -= inset;
+        }
         var palette = AppTheme.Current;
         Surface(graphics, bounds, 8 * scale, palette.Card, palette.Border);
+    }
+
+    internal static Color ButtonSurface(Color normal, bool selected, bool hovered, bool pressed)
+    {
+        var palette = AppTheme.Current;
+        return pressed || selected ? palette.AccentSoft : hovered ? palette.Hover : normal;
+    }
+
+    internal static void ToolbarButton(Graphics graphics, Rectangle bounds, float scale,
+        bool selected, bool hovered, bool pressed, bool focused = false)
+    {
+        if (!selected && !hovered && !pressed && !focused) return;
+        var palette = AppTheme.Current;
+        var highlight = RectangleF.Inflate(bounds, -2 * scale, -2 * scale);
+        Surface(graphics, highlight, 5 * scale, ButtonSurface(palette.Card, selected, hovered, pressed),
+            focused ? palette.Accent : null);
     }
 
     public static void Surface(Graphics graphics, RectangleF bounds, float radius, Color? fill, Color? border = null)

@@ -16,6 +16,10 @@ internal sealed record ThemePalette(bool Dark, bool TaskbarDark, bool HighContra
     public Color Accent => HighContrast ? SystemColors.Highlight : Dark ? Color.FromArgb(117, 185, 255) : Color.FromArgb(0, 103, 192);
     public Color AccentSoft => HighContrast ? SystemColors.Highlight : Dark ? Color.FromArgb(43, 60, 78) : Color.FromArgb(229, 240, 251);
     public Color OnAccent => HighContrast ? SystemColors.HighlightText : Dark ? Color.FromArgb(12, 33, 52) : Color.White;
+    public Color SuccessText => HighContrast ? SystemColors.ControlText : Dark ? Color.FromArgb(129, 215, 170) : Color.FromArgb(22, 106, 73);
+    public Color ErrorText => HighContrast ? SystemColors.ControlText : Dark ? Color.FromArgb(255, 160, 155) : Color.FromArgb(165, 45, 40);
+    public Color AccentHover => HighContrast ? Accent : Dark ? Color.FromArgb(154, 203, 255) : Color.FromArgb(0, 90, 171);
+    public Color AccentPressed => HighContrast ? Accent : Dark ? Color.FromArgb(102, 170, 240) : Color.FromArgb(0, 78, 149);
     public Color Disabled => HighContrast ? SystemColors.GrayText : Dark ? Color.FromArgb(126, 126, 134) : Color.FromArgb(156, 156, 164);
 }
 
@@ -30,6 +34,31 @@ internal static class AppTheme
         if (Current.HighContrast) return SystemColors.Highlight;
         if (!Current.Dark || color.GetBrightness() >= .62f) return color;
         return Color.FromArgb(color.R + (255 - color.R) / 2, color.G + (255 - color.G) / 2, color.B + (255 - color.B) / 2);
+    }
+
+    internal static (Color Background, Color Foreground) AccentButtonColors(Color accent)
+    {
+        var palette = Current;
+        var background = AdaptAccent(accent);
+        if (!palette.HighContrast && ContrastRatio(background, palette.OnAccent) < 4.5)
+            background = palette.Accent;
+        return (background, palette.OnAccent);
+    }
+
+    private static double ContrastRatio(Color first, Color second)
+    {
+        static double Linearize(byte channel)
+        {
+            var value = channel / 255d;
+            return value <= .04045 ? value / 12.92 : Math.Pow((value + .055) / 1.055, 2.4);
+        }
+
+        static double Luminance(Color color) =>
+            .2126 * Linearize(color.R) + .7152 * Linearize(color.G) + .0722 * Linearize(color.B);
+
+        var a = Luminance(first);
+        var b = Luminance(second);
+        return (Math.Max(a, b) + .05) / (Math.Min(a, b) + .05);
     }
 
     internal static ThemePalette ReadSystem()

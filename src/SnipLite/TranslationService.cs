@@ -5,20 +5,55 @@ using System.Text.Json;
 
 namespace SnipLite;
 
-internal sealed record TranslationLanguage(string Code, string Name);
+internal sealed record TranslationLanguage(string Code, string Name, string? NativeName = null)
+{
+    public string MenuLabel
+    {
+        get
+        {
+            var localized = UiText.T(Name);
+            return NativeName is { } native && localized != native ? $"{localized} · {native}" : localized;
+        }
+    }
+}
 
 internal static class TranslationLanguages
 {
     public static readonly TranslationLanguage[] All =
     {
-        new("auto", "自动检测语言"), new("en", "英语"), new("zh-CN", "中文简体"), new("zh-TW", "中文繁体"),
-        new("ja", "日语"), new("ko", "韩语"), new("fr", "法语"), new("de", "德语"), new("es", "西班牙语"),
-        new("ru", "俄语"), new("it", "意大利语"), new("pt", "葡萄牙语")
+        new("auto", "自动检测语言"),
+        new("en", "英语", "English"), new("zh-CN", "中文简体", "中文简体"), new("zh-TW", "中文繁体", "中文繁體"),
+        new("ja", "日语", "日本語"), new("ko", "韩语", "한국어"), new("fr", "法语", "Français"),
+        new("de", "德语", "Deutsch"), new("es", "西班牙语", "Español"), new("ru", "俄语", "Русский"),
+        new("it", "意大利语", "Italiano"), new("pt", "葡萄牙语", "Português")
     };
 
     public static string Normalize(string? code, bool allowAuto, string fallback)
-        => All.FirstOrDefault(l => string.Equals(l.Code, code, StringComparison.OrdinalIgnoreCase) && (allowAuto || l.Code != "auto"))?.Code ?? fallback;
-    public static string Name(string? code) => UiText.T(All.FirstOrDefault(l => string.Equals(l.Code, code, StringComparison.OrdinalIgnoreCase))?.Name ?? code ?? "未知语言");
+    {
+        var language = Find(code);
+        return language is not null && (allowAuto || language.Code != "auto") ? language.Code : fallback;
+    }
+
+    public static string Name(string? code) => UiText.T(Find(code)?.Name ?? "未知语言");
+
+    private static TranslationLanguage? Find(string? code)
+    {
+        var canonical = CanonicalCode(code);
+        return All.FirstOrDefault(language => string.Equals(language.Code, canonical, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string? CanonicalCode(string? code)
+    {
+        var normalized = code?.Trim().Replace('_', '-').ToLowerInvariant();
+        return normalized switch
+        {
+            "zh" or "zh-hans" or "zh-sg" => "zh-CN",
+            "zh-hant" or "zh-hk" or "zh-mo" => "zh-TW",
+            _ when normalized?.StartsWith("zh-hans-", StringComparison.Ordinal) == true => "zh-CN",
+            _ when normalized?.StartsWith("zh-hant-", StringComparison.Ordinal) == true => "zh-TW",
+            _ => normalized?.StartsWith("zh-", StringComparison.Ordinal) == true ? normalized : normalized?.Split('-', 2)[0]
+        };
+    }
 }
 
 internal sealed record TranslationResult(string Text, string? DetectedLanguage);

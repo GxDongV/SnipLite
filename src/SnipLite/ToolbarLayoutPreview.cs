@@ -5,6 +5,7 @@ internal sealed class ToolbarLayoutPreview : Control
 {
     private readonly AppSettings _settings;
     private readonly AnnotationBar _bar = new();
+    private string? _focusedButton;
     private string? _draggedButton;
     private Rectangle _dragThreshold;
     private bool _dragging;
@@ -18,8 +19,9 @@ internal sealed class ToolbarLayoutPreview : Control
         _bar.PluginButtons = plugins;
         DoubleBuffered = true;
         ResizeRedraw = true;
-        TabStop = false;
-        AccessibleName = "截图工具栏预览";
+        SetStyle(ControlStyles.Selectable, true);
+        TabStop = true;
+        AccessibleRole = AccessibleRole.Pane;
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -39,11 +41,17 @@ internal sealed class ToolbarLayoutPreview : Control
         if (Capture) Capture = false;
         _bar.Scale = DeviceDpi / 96f;
         _bar.Accent = _settings.Accent;
+        var enter = _settings.ToolbarEnterAction;
+        // Quick Save is generated from the Enter preference, outside the persisted order.
+        _bar.EnterAction = enter == CaptureAction.QuickSave ? CaptureAction.None : enter;
+        _bar.Typography = InterfaceTypography.FromSettings(_settings);
         _bar.HiddenButtons = _settings.HiddenToolbarButtons;
         _bar.ButtonOrder = _settings.ToolbarButtonOrder;
         // Lay out the full row before fitting its drawing to the preview.
         _bar.Layout(Rectangle.Empty, new Size(int.MaxValue, int.MaxValue));
-        Invalidate();
+        TabStop = _bar.Items.Count > 0;
+        SelectPreviewItem(_focusedButton is { } focused && !_bar.ItemBounds(focused).IsEmpty
+            ? focused : _bar.Items.FirstOrDefault().Id);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -64,6 +72,14 @@ internal sealed class ToolbarLayoutPreview : Control
         _bar.Render(e.Graphics);
         e.Graphics.Restore(state);
 
+        if (Focused && ShowFocusCues && _focusedButton is { } focused)
+        {
+            var bounds = _bar.ItemBounds(focused);
+            var focus = Rectangle.Round(new RectangleF(origin.X + bounds.X * scale, origin.Y + bounds.Y * scale,
+                bounds.Width * scale, bounds.Height * scale));
+            ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(focus, -1, -1), palette.Text, palette.Card);
+        }
+
         if (_insertionSlot < 0) return;
         var items = _bar.Items;
         var first = items[0].Rect;
@@ -78,12 +94,47 @@ internal sealed class ToolbarLayoutPreview : Control
             origin.X + x * scale, origin.Y + first.Bottom * scale);
     }
 
+    protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+    protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+
+    protected override bool IsInputKey(Keys keyData) =>
+        (keyData & Keys.KeyCode) is Keys.Left or Keys.Right || base.IsInputKey(keyData);
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.KeyCode is not (Keys.Left or Keys.Right) || e.Modifiers is not (Keys.None or Keys.Control)) return;
+        var items = _bar.Items;
+        var index = items.ToList().FindIndex(item => item.Id == _focusedButton);
+        if (index < 0) return;
+        e.Handled = e.SuppressKeyPress = true;
+        var next = index + (e.KeyCode == Keys.Left ? -1 : 1);
+        if (next < 0 || next >= items.Count) return;
+
+        if (e.Control) MoveButton(items[index].Id, next < index ? next : next + 1);
+        else SelectPreviewItem(items[next].Id);
+    }
+
+    private void SelectPreviewItem(string? id)
+    {
+        _focusedButton = id;
+        var title = _bar.PluginButtons.FirstOrDefault(button => button.Id == id).Title
+            ?? UiText.T(AnnotationBar.BuiltInButtons.FirstOrDefault(button => button.Id == id).Label ?? "");
+        var name = UiText.T("截图工具栏预览");
+        AccessibleName = title.Length == 0 ? name : $"{name} · {title}";
+        AccessibleDescription = UiText.T("按左右方向键选择按钮，按 Ctrl+方向键移动按钮。");
+        if (Focused) AccessibilityNotifyClients(AccessibleEvents.NameChange, -1);
+        Invalidate();
+    }
+
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
         if (e.Button != MouseButtons.Left || !_bar.Visible) return;
         _draggedButton = _bar.HitTest(ToolbarPoint(e.Location));
         if (_draggedButton is null) return;
+        Focus();
+        SelectPreviewItem(_draggedButton);
         var threshold = SystemInformation.DragSize;
         _dragThreshold = new Rectangle(e.X - threshold.Width / 2, e.Y - threshold.Height / 2, threshold.Width, threshold.Height);
         Capture = true;
@@ -110,7 +161,11 @@ internal sealed class ToolbarLayoutPreview : Control
         if (e.Button != MouseButtons.Left || _draggedButton is not { } id) return;
         var slot = _dragging ? InsertionSlot(e.Location) : -1;
         Capture = false;
-        if (slot < 0) return;
+        if (slot >= 0) MoveButton(id, slot);
+    }
+
+    private void MoveButton(string id, int slot)
+    {
         var items = _bar.Items;
         if ((slot < items.Count && items[slot].Id == id) || (slot > 0 && items[slot - 1].Id == id)) return;
 

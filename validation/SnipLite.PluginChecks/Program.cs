@@ -18,6 +18,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2); Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false); AppTheme.Refresh();
         if (args.Length is 2 or 3 && args[0] == "--recorder-package")
             return RecorderIntegration.Run(Path.GetFullPath(args[1]), args.Length == 3 ? Path.GetFullPath(args[2]) : null);
@@ -25,6 +26,12 @@ internal static class Program
         if (args.Contains("--demo")) { Application.Run(new ScrollDemo()); return 0; }
         try
         {
+            if (args.Contains("--bundled-scroll-smoke"))
+            {
+                BundledScrollSmoke();
+                Console.WriteLine($"PASS: {_checks} bundled scroll capture checks.");
+                return 0;
+            }
             if (args.Contains("--text-resize"))
             {
                 TextAnnotationResize();
@@ -32,14 +39,76 @@ internal static class Program
                 Console.WriteLine($"PASS: {_checks} text resize checks.");
                 return 0;
             }
+            if (args.Contains("--toolbar-icons"))
+            {
+                ToolbarIcons();
+                Console.WriteLine($"PASS: {_checks} toolbar icon checks.");
+                return 0;
+            }
+            if (args.Contains("--preferences-reflow"))
+            {
+                PreferencesReflow();
+                Console.WriteLine($"PASS: {_checks} preferences reflow checks.");
+                return 0;
+            }
+            if (args.Contains("--toolbar-layout"))
+            {
+                ToolbarLayout();
+                Console.WriteLine($"PASS: {_checks} toolbar layout checks.");
+                return 0;
+            }
+            if (args.Contains("--recognition-contrast"))
+            {
+                RecognitionContrast();
+                Console.WriteLine($"PASS: {_checks} recognition contrast checks.");
+                return 0;
+            }
+            if (args.Contains("--capture-keyboard"))
+            {
+                CaptureKeyboard();
+                Console.WriteLine($"PASS: {_checks} capture toolbar keyboard checks.");
+                return 0;
+            }
+            if (args.Contains("--preferences-navigation"))
+            {
+                PreferencesNavigation();
+                Console.WriteLine($"PASS: {_checks} preferences navigation checks.");
+                return 0;
+            }
             if (args.Contains("--translation-panel"))
             {
+                CancelledTranslatorSelection();
                 TranslationPanelCorners();
                 TranslationLanguageScrolling();
                 PreferencesChooserSelection();
                 AnnotationChooserSelection();
                 RecognitionCardCorners();
                 Console.WriteLine($"PASS: {_checks} rounded surface checks.");
+                return 0;
+            }
+            if (args.Contains("--magnifier-motion"))
+            {
+                MagnifierScreenEdges();
+                MagnifierFollowsPointerOverChild();
+                Console.WriteLine($"PASS: {_checks} magnifier checks.");
+                return 0;
+            }
+            if (args.Contains("--ui-motion"))
+            {
+                CaptureFrameDeadlines();
+                CaptureHoverPaintDamage();
+                MagnifierScreenEdges();
+                CaptureHoverAcrossFileRows();
+                CaptureHoverAcrossWindows();
+                CaptureHoverSkipsUndrawnLayers();
+                CaptureHoverExpandsGraduallyFromElement();
+                CaptureNativeTargetSnapshot();
+                CaptureTargetRecognition();
+                CaptureAutomationCachesSiblingBounds();
+                CaptureMotionGeometry();
+                PreferencesMotionLayout();
+                MagnifierFollowsPointerOverChild();
+                Console.WriteLine($"PASS: {_checks} UI motion checks.");
                 return 0;
             }
             if (args.Contains("--recognition-status"))
@@ -74,6 +143,7 @@ internal static class Program
             Algorithms();
             FixedEdgeMatching();
             IconAssets();
+            ToolbarIcons();
             Plugins().GetAwaiter().GetResult();
             BundledPlugin();
             PluginPackageLifecycle();
@@ -93,6 +163,8 @@ internal static class Program
             TextAnnotationResize();
             TextAnnotationHandles();
             PreferencesIntegration();
+            PreferencesNavigation();
+            CaptureKeyboard();
             PinDesktopChecks();
             TranslationPanelCorners();
             TranslationLanguageScrolling();
@@ -100,9 +172,166 @@ internal static class Program
             AnnotationChooserSelection();
             RecognitionCardCorners();
             RecognitionStatusWidth();
+            RecognitionContrast();
+            ToolbarLayout();
+            PreferencesReflow();
             Console.WriteLine($"PASS: {_checks} plugin and scrolling-capture checks."); return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+    }
+
+    private static void PreferencesReflow()
+    {
+        Check(new AppSettings().InterfaceFontSize == 10, "default interface text is 10 pt (13.3 logical px)");
+        var settings = new AppSettings { InterfaceFont = "Segoe UI", InterfaceFontSize = 11 };
+        using var baseline = new AnnotationBar().CreateInterfaceFont();
+        using var translated = new TranslationPanel(1, "en", "zh-CN", typography: new InterfaceTypography("Segoe UI", 11, 1.5f));
+        using var result = new RecognitionResultForm("Result", settings);
+        Check(baseline.Unit == GraphicsUnit.Pixel && baseline.Size >= 13, "capture uses shared logical font size");
+        Check(translated.Font.Name == "Segoe UI" && Math.Abs(translated.Font.Size - 22) < .1,
+            "translation follows user font and Windows text scale independently of DPI");
+        Check(result.Font.Name == "Segoe UI" && result.Font.SizeInPoints >= 11,
+            "recognition result follows the configured font");
+        using var largeResult = new RecognitionResultForm("Result", new AppSettings { InterfaceFontSize = 24 });
+        largeResult.Show();
+        var labels = Descendants(largeResult).OfType<Label>().ToArray();
+        Check(labels.All(label => label.Height >= label.Font.Height), "large recognition labels have room for their text");
+        var resultCard = Descendants(largeResult).OfType<FluentCard>().Single();
+        var resultTitle = labels.MaxBy(label => label.Font.Size)!;
+        Check(resultCard.Top > resultTitle.Parent!.Top + resultTitle.Bottom, "the result card follows the scaled header");
+
+        foreach (var language in new[] { "zh-CN", "de", "fr" })
+        {
+            using var form = new PreferencesForm(new AppSettings { DisplayLanguage = language, InterfaceFontSize = 13 });
+            form.Show();
+            Application.DoEvents();
+            var row = Descendants(form).OfType<FluentSettingRow>().First();
+            var caption = row.Controls.OfType<Label>().First();
+            var field = row.Controls.OfType<Button>().First();
+            form.ClientSize = new Size((int)(760 * form.DeviceDpi / 96f), form.ClientSize.Height);
+            Application.DoEvents();
+            Check(row.Right <= row.Parent!.ClientSize.Width, $"narrow {language} preferences fit the viewport");
+            Check(field.Top >= caption.Bottom && field.Right <= row.Width, $"large {language} labels stack above the field");
+            Check(row.Parent.Controls.OfType<FluentSettingRow>().Where(other => other != row)
+                .All(other => !other.Bounds.IntersectsWith(row.Bounds)), "growing rows reserve vertical space");
+            form.ClientSize = new Size((int)(1160 * form.DeviceDpi / 96f), form.ClientSize.Height);
+            Application.DoEvents();
+            Check(row.Controls.Contains(field) && field.Left >= caption.Right && field.Top < caption.Bottom,
+                "wide preferences restore two columns without recreating the field");
+        }
+    }
+
+    private static void ToolbarLayout()
+    {
+        foreach (var scale in new[] { 1f, 1.5f, 2f })
+        {
+            var screen = new Size((int)(900 * scale), (int)(720 * scale));
+            var selection = new Rectangle(30, screen.Height - 210, 200, 180);
+            var bar = new AnnotationBar { Scale = scale, Tool = ToolKind.Text };
+            bar.Layout(selection, screen);
+            var swatches = bar.Items.Where(item => item.Id.Length > 5 && char.IsDigit(item.Id[5]) &&
+                item.Id.StartsWith("color", StringComparison.Ordinal)).ToArray();
+            Check(swatches.Length == 16 && swatches.Select(tile => tile.Rect.Top).Distinct().Count() == 2
+                && swatches.Select(tile => tile.Rect.Left).Distinct().Count() == 8,
+                "sixteen common colors fit into eight columns and two rows");
+            Check(bar.OptionsBounds.Height == (int)Math.Round(44 * scale), "the palette keeps the original options row height");
+            var first = swatches[0];
+            Check(first.Rect.Width == (int)Math.Round(22 * scale) && first.Rect.Height == (int)Math.Round(20 * scale),
+                "compact color tiles keep a 22 by 20 logical pixel target");
+            var current = bar.ItemBounds("colorcur");
+            Check(current.Width == current.Height && current.Height == 2 * first.Rect.Height && current.Right < first.Rect.Left,
+                "the square current color stands to the left and spans the height of two tiles");
+            Check(bar.HitTest(first.Rect.Location) == first.Id &&
+                bar.HitTest(new Point(first.Rect.Right, first.Rect.Top)) is null, "adjacent swatches are separated by an empty hit gap");
+            using (var image = new Bitmap(screen.Width, screen.Height))
+            {
+                using var graphics = Graphics.FromImage(image);
+                bar.Render(graphics);
+                var surface = AppTheme.Current.Card.ToArgb();
+                // The first hit-box row can overlap the antialiased toolbar outline at 100%.
+                var sampleInset = (int)Math.Round(scale);
+                var swatchEdge = image.GetPixel(first.Rect.Left + first.Rect.Width / 2, first.Rect.Top + sampleInset).ToArgb();
+                var currentEdge = image.GetPixel(current.Left + current.Width / 2, current.Top + sampleInset).ToArgb();
+                var last = swatches[^1].Rect;
+                var trailingEdge = image.GetPixel(last.Right - 1, last.Top + last.Height / 2).ToArgb();
+                Check(swatchEdge == surface && currentEdge == surface && trailingEdge == surface,
+                    $"the swatches have inner padding at {scale:P0}");
+                Check(image.GetPixel(first.Rect.Left + first.Rect.Width / 2, first.Rect.Top + first.Rect.Height / 2).ToArgb()
+                    == AnnotationBar.Palette[0].ToArgb(), "the swatch still displays its color");
+            }
+            Check(bar.Bounds.Bottom < selection.Top && bar.Bounds.Right <= screen.Width,
+                "near the bottom edge the toolbar fits above the selection on a narrow display");
+
+            screen.Width = (int)(420 * scale);
+            bar.Layout(selection, screen);
+            Check(bar.OptionsBounds.Height == (int)Math.Round(44 * scale) && bar.OptionsBounds.Right <= screen.Width,
+                "the inline palette uses fewer columns within the same height on a narrow display");
+
+            var compactScreen = new Size((int)(240 * scale), screen.Height);
+            bar.Layout(selection, compactScreen);
+            var compactCurrent = bar.ItemBounds("colorcur");
+            Check(!compactCurrent.IsEmpty && compactCurrent.Right <= compactScreen.Width && bar.ItemBounds("customcolor").IsEmpty,
+                "custom colors are reachable directly from the current color on a very narrow display");
+            bar.Layout(selection, screen);
+
+            bar.EnterAction = CaptureAction.Copy;
+            bar.Layout(selection, screen);
+            Check(bar.ItemBounds("copy").Width == 34 * scale && bar.EnterActionLabel("copy") is not null,
+                "Copy is icon-sized and exposes its configured Enter shortcut");
+            bar.EnterAction = CaptureAction.Pin;
+            bar.Layout(selection, screen);
+            Check(bar.ItemBounds("copy").Width == 34 * scale && bar.ItemBounds("pin").Width == 34 * scale
+                && bar.EnterActionLabel("pin") is not null && bar.EnterActionLabel("copy") is null,
+                "the Enter hint moves to Pin without widening the toolbar");
+            bar.EnterAction = CaptureAction.QuickSave;
+            bar.Layout(selection, screen);
+            Check(!bar.ItemBounds("quicksave").IsEmpty && bar.EnterActionLabel("copy") is null,
+                "Quick Save gets its own Enter action, distinct from Copy and Save As");
+        }
+    }
+
+    private static void RecognitionContrast()
+    {
+        static double Luminance(Color color)
+        {
+            static double Linear(byte n)
+            {
+                var value = n / 255d;
+                return value <= 0.04045 ? value / 12.92 : Math.Pow((value + 0.055) / 1.055, 2.4);
+            }
+            return .2126 * Linear(color.R) + .7152 * Linear(color.G) + .0722 * Linear(color.B);
+        }
+
+        static double Ratio(Color a, Color b)
+        {
+            var first = Luminance(a);
+            var second = Luminance(b);
+            return (Math.Max(first, second) + .05) / (Math.Min(first, second) + .05);
+        }
+
+        foreach (var dark in new[] { false, true })
+        {
+            using var theme = AppTheme.Override(dark);
+            foreach (var accent in new[] { AnnotationBar.DefaultAccent, Color.Gold, Color.DarkSlateBlue })
+            {
+                var bar = new AnnotationBar { Accent = accent, Status = "QR code", ResultCopyVisible = true };
+                var screen = new Size(900, 600);
+                bar.Layout(new Rectangle(100, 80, 500, 300), screen);
+                using var image = new Bitmap(screen.Width, screen.Height);
+                using var graphics = Graphics.FromImage(image);
+                bar.Render(graphics);
+                var button = bar.ItemBounds("resultcopy");
+                var surface = image.GetPixel(button.Left + 7, button.Top + button.Height / 2);
+                Check(Ratio(surface, AppTheme.Current.OnAccent) >= 4.5,
+                    $"rendered inline copy satisfies 4.5:1 with {accent.Name} in {(dark ? "dark" : "light")} mode");
+            }
+
+            using var form = new RecognitionResultForm("12345");
+            var copy = (Button)form.AcceptButton!;
+            Check(Ratio(copy.BackColor, copy.ForeColor) >= 4.5, "result copy is readable");
+            Check(Ratio(copy.FlatAppearance.MouseOverBackColor, copy.ForeColor) >= 4.5, "result copy remains readable while hovered");
+            Check(Ratio(copy.FlatAppearance.MouseDownBackColor, copy.ForeColor) >= 4.5, "result copy remains readable while pressed");
+        }
     }
 
     private static void RecognitionStatusWidth()
@@ -120,7 +349,7 @@ internal static class Program
                 shortMessage.Top - bar.OptionsBounds.Bottom == gap,
                 "the annotation options and QR hint have matching gaps between rows");
             Check(shortMessage.Height == translation.Height && bar.OptionsBounds.Height == translation.Height,
-                "QR and annotation options rows match the translation panel height");
+                "QR, translation and annotation options rows match in height");
             Check(shortMessage.Width < bar.MainBounds.Width && shortMessage.Left == bar.MainBounds.Left,
                 "a short QR hint fits its text and aligns with the toolbar");
             bar.Status = "No QR code or barcode found. Adjust the selection and try again.";
@@ -153,6 +382,701 @@ internal static class Program
         }
     }
 
+    private const System.Reflection.BindingFlags CaptureMembers =
+        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+
+    private static T HoverMotionValue<T>(CaptureForm capture, string name)
+    {
+        var motion = typeof(CaptureForm).GetField("_hoverOutline", CaptureMembers)!.GetValue(capture)!;
+        return (T)motion.GetType().GetProperty(name)!.GetValue(motion)!;
+    }
+
+    private static void SampleHoverMotion(CaptureForm capture, Rectangle target, long timestamp)
+    {
+        var type = typeof(CaptureForm);
+        var motion = type.GetMethod("PlanHoverOutline", CaptureMembers)!.Invoke(capture, [target, timestamp])!;
+        var frame = motion.GetType().GetMethod("FrameAt")!.Invoke(motion, [timestamp])!;
+        type.GetMethod("CommitHoverOutline", CaptureMembers)!.Invoke(capture, [motion, frame, timestamp]);
+    }
+
+    private static void CaptureFrameDeadlines()
+    {
+        var type = typeof(CaptureForm).Assembly.GetType("SnipLite.CaptureFrameScheduler");
+        Check(type is not null, "capture has a refresh-rate frame scheduler");
+        var next = type!.GetMethod("NextFrame", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        long Deadline(long previous, long period, long now) => (long)next.Invoke(null, [previous, period, now])!;
+        Check(Deadline(100, 16, 104) == 116, "a normal frame uses the next display period");
+        Check(Deadline(100, 8, 130) == 132, "a late high-refresh frame skips expired deadlines");
+        Check(Deadline(100, 8, 124) == 132, "the next requested deadline is strictly in the future");
+    }
+
+    private static void CaptureHoverPaintDamage()
+    {
+        var type = typeof(CaptureForm);
+        var damage = type.GetMethod("CreateHoverDamage", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+        Check(damage is not null, "hover can invalidate disjoint pieces of the screen");
+        var viewport = new Rectangle(0, 0, 800, 600);
+        var before = new Rectangle(20, 20, 550, 300);
+        var next = new Rectangle(25, 30, 550, 300);
+        using var changed = (Region)damage!.Invoke(null, [before, next, viewport, 3])!;
+        Check(changed.IsVisible(22, 100) && changed.IsVisible(571, 100)
+            && changed.IsVisible(26, 100) && !changed.IsVisible(280, 180),
+            "the changed coverage and borders repaint while the shared interior stays untouched");
+
+        using var separated = (Region)damage.Invoke(null, [new Rectangle(1, 1, 100, 100), new Rectangle(650, 430, 90, 120), viewport, 3])!;
+        Check(separated.IsVisible(0, 0) && separated.IsVisible(670, 440)
+            && !separated.IsVisible(400, 300) && !separated.IsVisible(-1, -1),
+            "a long hover jump leaves the screen between its two openings untouched");
+    }
+
+    private static void CaptureHoverAcrossFileRows()
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var screen = Screen.FromPoint(Cursor.Position).Bounds;
+        var settings = new AppSettings
+        {
+            ShowCrosshair = false, AutoMagnifier = false, DetectWindows = false, DetectElements = false, CopyAfterCapture = false
+        };
+        using var capture = new CaptureForm(screen, CaptureMode.Snip, settings);
+        capture.Show();
+        var type = typeof(CaptureForm);
+        var setTarget = type.GetMethod("SetHoverTarget", flags)!;
+        var mouseDown = type.GetMethod("OnMouseDown", flags)!;
+        var mouseUp = type.GetMethod("OnMouseUp", flags)!;
+        var mouseMove = type.GetMethod("OnMouseMove", flags)!;
+        var hover = type.GetField("_hoverTarget", flags)!;
+        var selection = type.GetField("_selection", flags)!;
+        var confirmed = type.GetField("_hasSelection", flags)!;
+        var first = new Rectangle(50, 60, 280, 24);
+        var second = new Rectangle(50, 88, 280, 24);
+        var folder = new Rectangle(40, 40, 286, 400);
+        using var frame = new Bitmap(680, 455);
+        using var drawing = Graphics.FromImage(frame);
+        using var paint = new PaintEventArgs(drawing, new Rectangle(Point.Empty, frame.Size));
+        var render = type.GetMethod("OnPaint", flags)!;
+        var tick = type.GetMethod("PresentCaptureFrame", flags)!;
+        void Present()
+        {
+            tick.Invoke(capture, null);
+            render.Invoke(capture, [paint]);
+        }
+        var drawingRegion = type.GetField("_hoverOutlineFrame", flags)!;
+        Rectangle VisibleOutline() => Rectangle.Round((RectangleF)drawingRegion.GetValue(capture)!);
+        using (var source = Graphics.FromImage((Bitmap)type.GetField("_screenshot", flags)!.GetValue(capture)!))
+        {
+            source.Clear(Color.White);
+            source.FillRectangle(Brushes.CornflowerBlue, 170, second.Top, 18, second.Height);
+        }
+        var pointer = type.GetField("_cursor", flags)!;
+        pointer.SetValue(capture, new Point(62, first.Bottom + 2));
+        setTarget.Invoke(capture, [first]);
+        Present();
+        setTarget.Invoke(capture, [folder]);
+        Check((Rectangle)hover.GetValue(capture)! == folder, "hover immediately reflects a parent hit in the gap");
+        render.Invoke(capture, [paint]);
+        Check(VisibleOutline() == first && frame.GetPixel(345, 74).ToArgb() != Color.White.ToArgb(),
+            "a gap that survives a paint keeps the parent area dim");
+        setTarget.Invoke(capture, [second]);
+        Check((Rectangle)hover.GetValue(capture)! == second, "the next file row immediately replaces the parent hit");
+        Present();
+        Check(UiTransition.Enabled
+            ? VisibleOutline().Top > first.Top && VisibleOutline().Top < second.Top
+            : VisibleOutline() == second, "the first paint already shows an intermediate frame toward the next row");
+        if (UiTransition.Enabled)
+        {
+
+            var frequency = System.Diagnostics.Stopwatch.Frequency;
+            var start = HoverMotionValue<long>(capture, "Started");
+            var half = start + frequency * 101 / 2000;
+            SampleHoverMotion(capture, second, half);
+            var intermediate = VisibleOutline();
+            Check(Math.Abs(intermediate.Top - (first.Top + 0.75 * (second.Top - first.Top))) <= 1
+                && intermediate.Size == second.Size,
+                "the 101 ms ease-out covers three quarters of the distance at half time");
+            setTarget.Invoke(capture, [folder]);
+            setTarget.Invoke(capture, [second]);
+            render.Invoke(capture, [paint]);
+            Check(HoverMotionValue<Rectangle>(capture, "Target") == second,
+                "a temporary parent hit between frames never becomes a paint destination");
+            var third = new Rectangle(50, 116, 280, 24);
+            var fourth = new Rectangle(50, 144, 280, 24);
+            var fast = half;
+            foreach (var row in new[] { third, fourth, new Rectangle(50, 172, 280, 24), new Rectangle(50, 200, 280, 24) })
+            {
+                var previous = VisibleOutline();
+                fast += frequency * 16 / 1000;
+                SampleHoverMotion(capture, row, fast);
+                var advance = (VisibleOutline().Top - previous.Top) / (double)(row.Top - previous.Top);
+                Check(advance >= 0.25 && advance < 0.5,
+                    "a fast retarget uses the elapsed frame time for a visible step toward the latest row");
+            }
+            var beforeReverse = VisibleOutline();
+            fast += frequency * 16 / 1000;
+            SampleHoverMotion(capture, first, fast);
+            Check(VisibleOutline().Top < beforeReverse.Top && VisibleOutline().Top > first.Top,
+                "reversing immediately draws an intermediate frame toward the new row");
+            SampleHoverMotion(capture, first, fast + frequency * 101 / 1000);
+            Check(VisibleOutline() == first, "the outline settles within 101 ms after the last retarget");
+
+            var resized = new Rectangle(first.X, second.Y, first.Width - 40, first.Height);
+            setTarget.Invoke(capture, [resized]);
+            Present();
+            var resizeStart = HoverMotionValue<long>(capture, "Started");
+            SampleHoverMotion(capture, resized, resizeStart + frequency * 101 / 2000);
+            Check(Math.Abs(VisibleOutline().Top - (first.Top + 0.75 * (resized.Top - first.Top))) <= 1
+                && Math.Abs(VisibleOutline().Width - (first.Width + 0.75 * (resized.Width - first.Width))) <= 1,
+                "position and size changes share the same easing curve");
+
+            setTarget.Invoke(capture, [second]);
+            render.Invoke(capture, [paint]);
+            var timer = (CaptureFrameScheduler)type.GetField("_captureFrames", flags)!.GetValue(capture)!;
+            Check(timer.Pending, "paint keeps a frame scheduled after retargeting");
+            var deadline = Environment.TickCount64 + 1500;
+            while ((VisibleOutline() != second || timer.Pending) && Environment.TickCount64 < deadline)
+            {
+                Application.DoEvents();
+                Thread.Sleep(5);
+            }
+            Check(VisibleOutline() == second && !timer.Pending, "the window paint loop settles at the latest target and stops the timer");
+        }
+
+        pointer.SetValue(capture, new Point(62, second.Bottom + 2));
+        setTarget.Invoke(capture, [folder]);
+        Check((Rectangle)type.GetField("_hoverPreviewTarget", flags)!.GetValue(capture)! == second,
+            "a point between rows keeps the current row preview");
+        pointer.SetValue(capture, new Point(second.Right + 2, second.Top + 5));
+        setTarget.Invoke(capture, [folder]);
+        Check((Rectangle)type.GetField("_hoverPreviewTarget", flags)!.GetValue(capture)! == second,
+            "a small horizontal gap uses the same parent preview guard");
+        pointer.SetValue(capture, new Point(45, second.Bottom + 52));
+        setTarget.Invoke(capture, [folder]);
+        Check((Rectangle)type.GetField("_hoverPreviewTarget", flags)!.GetValue(capture)! == folder,
+            "moving from a row gap into blank space immediately releases an unchanged parent hit");
+        pointer.SetValue(capture, new Point(65, 95));
+        setTarget.Invoke(capture, [second]);
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        SampleHoverMotion(capture, second, now);
+        SampleHoverMotion(capture, second, now + System.Diagnostics.Stopwatch.Frequency);
+
+        var window = new Rectangle(15, 15, 480, 420);
+        var step = type.GetField("_targetWheelSteps", flags)!;
+        var scroll = type.GetMethod("ApplyTargetWheel", flags)!;
+        type.GetField("_cursor", flags)!.SetValue(capture, new Point(65, 95));
+        type.GetField("_targetWheelTime", flags)!.SetValue(capture, Environment.TickCount64);
+        var candidates = (HashSet<Rectangle>)type.GetField("_targetCandidates", flags)!.GetValue(capture)!;
+        foreach (var target in new[] { second, folder, window })
+            candidates.Add(new Rectangle(target.X + screen.X, target.Y + screen.Y, target.Width, target.Height));
+        foreach (var (direction, target) in new[] { (1, folder), (1, window), (-1, folder), (-1, second) })
+        {
+            step.SetValue(capture, direction);
+            scroll.Invoke(capture, null);
+            Check((Rectangle)hover.GetValue(capture)! == target,
+                "sequential wheel notches traverse and reverse through slightly clipped ancestors");
+        }
+
+        var down = new MouseEventArgs(MouseButtons.Left, 1, 65, 95, 0);
+        var jitter = new MouseEventArgs(MouseButtons.Left, 0, 66, 96, 0);
+        render.Invoke(capture, [paint]);
+        var visible = VisibleOutline();
+        var outline = new Point(130, visible.Top - 1);
+        var interior = visible.Top + visible.Height / 2;
+        Check(frame.GetPixel(120, interior).ToArgb() == Color.White.ToArgb()
+            && frame.GetPixel(178, interior).ToArgb() == Color.CornflowerBlue.ToArgb()
+            && frame.GetPixel(345, interior).ToArgb() != Color.White.ToArgb(),
+            "the hover interior preserves screenshot pixels while its surroundings remain dimmed");
+        var beforePress = frame.GetPixel(outline.X, outline.Y);
+        var beforeInterior = frame.GetPixel(130, interior);
+        mouseDown.Invoke(capture, [down]);
+        render.Invoke(capture, [paint]);
+        Check(beforePress.ToArgb() == settings.Accent.ToArgb()
+            && frame.GetPixel(outline.X, outline.Y).ToArgb() == beforePress.ToArgb()
+            && frame.GetPixel(130, interior).ToArgb() == beforeInterior.ToArgb(),
+            "the selection outline and mask stay in place across mouse-down");
+        Check((Rectangle)selection.GetValue(capture)! == second && !(bool)confirmed.GetValue(capture)!,
+            "mouse press retains a pending target without confirming it");
+        mouseMove.Invoke(capture, [jitter]);
+        Check((Rectangle)selection.GetValue(capture)! == second, "small pointer motion keeps the pending target");
+        mouseUp.Invoke(capture, [jitter]);
+        Check((Rectangle)selection.GetValue(capture)! == second && (bool)confirmed.GetValue(capture)!,
+            "mouse release confirms the latest hovered file after small motion");
+
+        using var drag = new CaptureForm(screen, CaptureMode.Snip, settings);
+        drag.Show();
+        setTarget.Invoke(drag, [second]);
+        mouseDown.Invoke(drag, [down]);
+        var logicalThreshold = (int)(4 * drag.DeviceDpi / 96f);
+        mouseMove.Invoke(drag, [new MouseEventArgs(MouseButtons.Left, 0, 65 + logicalThreshold, 95, 0)]);
+        Check((Rectangle)selection.GetValue(drag)! == second, "motion at the drag threshold retains the pressed target");
+        var side = new MouseEventArgs(MouseButtons.Left, 0, 85, 95, 0);
+        mouseMove.Invoke(drag, [side]);
+        var end = new MouseEventArgs(MouseButtons.Left, 1, 96, 124, 0);
+        mouseUp.Invoke(drag, [end]);
+        Check((Rectangle)selection.GetValue(drag)! == Rectangle.FromLTRB(65, 95, 96, 124) && (bool)confirmed.GetValue(drag)!,
+            "movement past the threshold starts a new rectangle from the original press");
+        drag.Close();
+        capture.Close();
+    }
+
+    private static void CaptureHoverSkipsUndrawnLayers()
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var screen = Screen.FromPoint(Cursor.Position).Bounds;
+        using var capture = new CaptureForm(screen, CaptureMode.Snip, new AppSettings
+        {
+            ShowCrosshair = false, AutoMagnifier = false, DetectWindows = false, DetectElements = false
+        });
+        var type = typeof(CaptureForm);
+        var set = type.GetMethod("SetHoverTarget", flags)!;
+        var paint = type.GetMethod("OnPaint", flags)!;
+        var cursor = type.GetField("_cursor", flags)!;
+        var outlineFrame = type.GetField("_hoverOutlineFrame", flags)!;
+        var inner = new Rectangle(220, 180, 80, 40);
+        var third = new Rectangle(170, 130, 180, 140);
+        var second = new Rectangle(100, 70, 320, 260);
+        var outer = new Rectangle(30, 20, 500, 400);
+        using var image = new Bitmap(560, 450);
+        using var graphics = Graphics.FromImage(image);
+        using var full = new PaintEventArgs(graphics, new Rectangle(Point.Empty, image.Size));
+        using var partial = new PaintEventArgs(graphics, new Rectangle(0, 0, 2, 2));
+
+        void Move(Rectangle target)
+        {
+            // The pointer is in the newly exposed part of each enclosing layer.
+            cursor.SetValue(capture, new Point(target.Left + 2, target.Top + 2));
+            set.Invoke(capture, [target]);
+        }
+
+        Move(inner);
+        SampleHoverMotion(capture, inner, System.Diagnostics.Stopwatch.GetTimestamp());
+        paint.Invoke(capture, [full]);
+        foreach (var layer in new[] { third, second, outer })
+        {
+            Move(layer);
+            paint.Invoke(capture, [partial]);
+            Check(HoverMotionValue<Rectangle>(capture, "Target") == inner
+                && Rectangle.Round((RectangleF)outlineFrame.GetValue(capture)!) == inner,
+                "a passed layer leaves the displayed animation untouched until a paint can show it");
+        }
+        SampleHoverMotion(capture, outer, System.Diagnostics.Stopwatch.GetTimestamp());
+        paint.Invoke(capture, [full]);
+        Check(HoverMotionValue<Rectangle>(capture, "Target") == outer,
+            "the next complete paint aims directly at the final layer");
+        if (UiTransition.Enabled)
+        {
+            Check(HoverMotionValue<RectangleF>(capture, "From") == inner,
+                "the final layer animation starts at the last displayed rectangle");
+            SampleHoverMotion(capture, outer, HoverMotionValue<long>(capture, "Ends"));
+            Check(Rectangle.Round((RectangleF)outlineFrame.GetValue(capture)!) == outer,
+                "the outline finishes at the outer layer without revisiting the skipped layers");
+        }
+    }
+
+    private static void CaptureHoverExpandsGraduallyFromElement()
+    {
+        var screen = Screen.FromPoint(Cursor.Position).Bounds;
+        using var capture = new CaptureForm(screen, CaptureMode.Snip, new AppSettings
+        {
+            ShowCrosshair = false, AutoMagnifier = false, DetectWindows = false, DetectElements = false
+        });
+        var type = typeof(CaptureForm);
+        var set = type.GetMethod("SetHoverTarget", CaptureMembers)!;
+        var cursor = type.GetField("_cursor", CaptureMembers)!;
+        var frame = type.GetField("_hoverOutlineFrame", CaptureMembers)!;
+        var preview = type.GetField("_hoverPreviewTarget", CaptureMembers)!;
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        var ticks = System.Diagnostics.Stopwatch.Frequency;
+        var first = new Rectangle(60, 70, 330, 37);
+        var next = new Rectangle(60, 113, 330, 37);
+        var parent = new Rectangle(42, 30, 660, 780);
+        cursor.SetValue(capture, new Point(82, first.Top + 18));
+        set.Invoke(capture, [first]);
+        SampleHoverMotion(capture, first, now);
+        cursor.SetValue(capture, new Point(82, next.Top + 18));
+        set.Invoke(capture, [next]);
+        cursor.SetValue(capture, new Point(82, next.Bottom + 2));
+        set.Invoke(capture, [parent]);
+        Check((Rectangle)preview.GetValue(capture)! == next, "a brief gap holds the latest child even before its first paint");
+        SampleHoverMotion(capture, next, now + ticks / 50);
+
+        var dpi = capture.DeviceDpi / 96f;
+        cursor.SetValue(capture, new Point(82, next.Bottom + (int)Math.Ceiling(13 * dpi)));
+        type.GetField("_hoverHitResolved", CaptureMembers)!.SetValue(capture, true);
+        set.Invoke(capture, [parent]);
+        Check((Rectangle)preview.GetValue(capture)! == parent,
+            "a resolved parent hit beyond the narrow gap begins expanding without the coarse-hit delay");
+        var start = now + ticks / 25;
+        SampleHoverMotion(capture, parent, start);
+        if (!UiTransition.Enabled) return;
+
+        var firstStep = Rectangle.Round((RectangleF)frame.GetValue(capture)!);
+        Check(firstStep.Height > first.Height && firstStep.Height < parent.Height / 4,
+            "leaving the brief gap immediately presents a small step toward the parent");
+        SampleHoverMotion(capture, parent, start + ticks * 45 / 1000);
+        var middleHeight = Rectangle.Round((RectangleF)frame.GetValue(capture)!).Height;
+        Check(middleHeight > firstStep.Height && middleHeight < parent.Height,
+            "a large expansion still has visible intermediate geometry halfway through");
+        SampleHoverMotion(capture, parent, start + ticks * 101 / 1000);
+        Check(Rectangle.Round((RectangleF)frame.GetValue(capture)!) == parent,
+            "the expansion settles at the current parent within 101 ms");
+    }
+
+    private static void CaptureHoverAcrossWindows()
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var screen = Screen.FromPoint(Cursor.Position).Bounds;
+        using var capture = new CaptureForm(screen, CaptureMode.Snip, new AppSettings
+        {
+            ShowCrosshair = false, AutoMagnifier = false, DetectWindows = false, DetectElements = false
+        });
+        var type = typeof(CaptureForm);
+        var set = type.GetMethod("SetHoverTarget", flags)!;
+        var paint = type.GetMethod("OnPaint", flags)!;
+        var native = type.GetField("_nativeTarget", flags)!;
+        var preview = type.GetField("_hoverPreviewTarget", flags)!;
+        var frame = type.GetField("_hoverOutlineFrame", flags)!;
+        var foreground = new Rectangle(100, 140, 180, 100);
+        var background = new Rectangle(30, 60, 700, 400);
+        using var image = new Bitmap(800, 520);
+        using var graphics = Graphics.FromImage(image);
+        using var args = new PaintEventArgs(graphics, new Rectangle(Point.Empty, image.Size));
+
+        void Target(IntPtr window, Rectangle bounds)
+        {
+            native.SetValue(capture, new DesktopTargets.NativeHit(window, window, bounds, bounds));
+            set.Invoke(capture, [bounds]);
+            SampleHoverMotion(capture, bounds, System.Diagnostics.Stopwatch.GetTimestamp());
+            paint.Invoke(capture, [args]);
+        }
+
+        Target((IntPtr)1, foreground);
+        var workArea = Screen.FromPoint(Cursor.Position).WorkingArea;
+        workArea.Offset(-screen.X, -screen.Y);
+        native.SetValue(capture, new DesktopTargets.NativeHit((IntPtr)3, (IntPtr)3, workArea, workArea));
+        set.Invoke(capture, [workArea]);
+        var gapDeadline = type.GetField("_hoverParentReadyAt", flags)!;
+        var deadline = (long)gapDeadline.GetValue(capture)!;
+        Check(deadline > 0 && (Rectangle)preview.GetValue(capture)! == foreground,
+            "a transient desktop hit between windows holds the last window preview");
+        set.Invoke(capture, [workArea]);
+        Check((long)gapDeadline.GetValue(capture)! == deadline, "a repeated desktop hit keeps the original deadline");
+        Target((IntPtr)2, background);
+        Check((Rectangle)preview.GetValue(capture)! == background, "an enclosing window bypasses the same-window parent delay");
+        var visible = Rectangle.Round((RectangleF)frame.GetValue(capture)!);
+        Check(UiTransition.Enabled ? visible.Width > foreground.Width && visible.Width < background.Width : visible == background,
+            "switching windows produces an intermediate frame on the first paint");
+    }
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out Rectangle bounds, int size);
+
+    private static void CaptureNativeTargetSnapshot()
+    {
+        using var host = new Form { ClientSize = new Size(360, 240), TopMost = true };
+        var panel = new Panel { Bounds = new Rectangle(20, 20, 180, 120) };
+        var button = new Button { Bounds = new Rectangle(12, 15, 90, 32) };
+        panel.Controls.Add(button);
+        host.Controls.Add(panel);
+        host.Show();
+        Application.DoEvents();
+        Win32.SetWindowPos(host.Handle, Win32.HWND_TOPMOST, 0, 0, 0, 0, Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
+        var pointer = button.PointToScreen(new Point(8, 8));
+        var targets = new DesktopTargets();
+        var live = targets.NativeAt(pointer, true);
+        Check(live.Window == host.Handle && live.Child == button.Handle,
+            $"native detection reaches the nested WinForms control (expected {host.Handle:X}/{button.Handle:X}, got {live.Window:X}/{live.Child:X} at {pointer}. {targets.Describe(pointer)})");
+        if (DwmGetWindowAttribute(host.Handle, 9, out var edges, sizeof(int) * 4) == 0)
+        {
+            var visible = Rectangle.FromLTRB(edges.X, edges.Y, edges.Width, edges.Height);
+            if (visible.Width > 0 && visible.Height > 0)
+                Check(live.WindowBounds == visible, "automatic window selection aligns to the visible DWM frame");
+        }
+        Task.Run(() => targets.PrepareChildren(pointer, CancellationToken.None)).GetAwaiter().GetResult();
+        button.Left += 55;
+        var candidates = new HashSet<Rectangle>();
+        var prepared = targets.NativeAt(pointer, true, candidates);
+        Check(prepared == live && candidates.Contains(live.Bounds) && candidates.Contains(live.WindowBounds),
+            "the capture session uses its prepared native geometry and retains the wheel ancestry");
+    }
+
+    private static void CaptureTargetRecognition()
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var screen = Screen.FromPoint(Cursor.Position).Bounds;
+        using var capture = new CaptureForm(screen, CaptureMode.Snip, new AppSettings
+        {
+            DetectElements = true, AutoMagnifier = false, ShowCrosshair = false
+        });
+        var cursor = typeof(CaptureForm).GetField("_cursor", flags)!;
+        var currentPoint = typeof(CaptureForm).GetField("_targetCandidatePoint", flags)!;
+        var nativeTarget = typeof(CaptureForm).GetField("_nativeTarget", flags)!;
+        var selected = typeof(CaptureForm).GetField("_hoverTarget", flags)!;
+        var resolve = typeof(CaptureForm).GetMethod("ApplyResolvedTarget", flags)!;
+        var coarse = new Rectangle(20, 20, 220, 160);
+        var element = new Rectangle(60, 65, 50, 30);
+        var sample = new Point(62, 78);
+        Rectangle ToScreen(Rectangle bounds) => new(bounds.X + screen.X, bounds.Y + screen.Y, bounds.Width, bounds.Height);
+        Point ScreenPoint(Point point) => new(point.X + screen.X, point.Y + screen.Y);
+        var hit = new DesktopTargets.NativeHit((IntPtr)1, (IntPtr)2, ToScreen(coarse), ToScreen(coarse));
+        nativeTarget.SetValue(capture, hit);
+
+        void Run(Point current, DesktopTargets.NativeHit requestedTarget)
+        {
+            cursor.SetValue(capture, current);
+            currentPoint.SetValue(capture, ScreenPoint(current));
+            selected.SetValue(capture, coarse);
+            resolve.Invoke(capture, [ScreenPoint(sample), requestedTarget, ToScreen(element), new HashSet<Rectangle> { ToScreen(element) }]);
+        }
+
+        Run(new Point(66, 80), hit);
+        Check((Rectangle)selected.GetValue(capture)! == element, "slight mouse motion within the same control does not discard recognition");
+        Run(new Point(102, 78), hit);
+        Check((Rectangle)selected.GetValue(capture)! == element,
+            "a result still under the live pointer applies after crossing more than the old motion tolerance");
+        var known = typeof(CaptureForm).GetMethod("KnownTargetAt", flags)!;
+        Check((Rectangle)known.Invoke(capture, [hit, ScreenPoint(new Point(102, 78))])! == ToScreen(element),
+            "returning to a previously resolved element can reuse its bounds without a provider call");
+        Check(((Rectangle)known.Invoke(capture, [hit with { Child = (IntPtr)3 }, ScreenPoint(new Point(102, 78))])!).IsEmpty
+            && ((Rectangle)known.Invoke(capture, [hit, ScreenPoint(new Point(59, 78))])!).IsEmpty,
+            "known bounds never match another native control or the gap outside the element");
+
+        Run(new Point(59, 78), hit);
+        Check((Rectangle)selected.GetValue(capture)! == coarse, "recognition does not select a control after the pointer leaves it");
+        Run(new Point(66, 80), hit with { Child = (IntPtr)3 });
+        Check((Rectangle)selected.GetValue(capture)! == coarse, "late recognition from another native control cannot replace the current target");
+
+        var widerSibling = new Rectangle(60, 100, 95, 30);
+        var siblingPoint = new Point(65, 110);
+        cursor.SetValue(capture, siblingPoint);
+        currentPoint.SetValue(capture, ScreenPoint(siblingPoint));
+        selected.SetValue(capture, element);
+        resolve.Invoke(capture, [ScreenPoint(siblingPoint), hit, ToScreen(widerSibling), new HashSet<Rectangle> { ToScreen(widerSibling) }]);
+        Check((Rectangle)selected.GetValue(capture)! == widerSibling, "recognition can select a wider sibling when the pointer leaves the previous row");
+    }
+
+    private static void CaptureAutomationCachesSiblingBounds()
+    {
+        using var host = new Form { ClientSize = new Size(320, 200), TopMost = true };
+        var first = new Button { Text = "One", Bounds = new Rectangle(20, 20, 100, 36) };
+        var second = new Button { Text = "Two", Bounds = new Rectangle(20, 66, 100, 36) };
+        host.Controls.AddRange([first, second]);
+        host.Show();
+        Application.DoEvents();
+
+        using var cache = new NativeUiAutomation();
+        var a = first.RectangleToScreen(first.ClientRectangle);
+        var b = second.RectangleToScreen(second.ClientRectangle);
+        var firstPoint = new Point(a.X + 10, a.Y + 10);
+        var secondPoint = new Point(b.X + 10, b.Y + 10);
+        var window = host.RectangleToScreen(host.ClientRectangle);
+        var handle = host.Handle;
+        var task = Task.Run(() => cache.Bounds(handle, firstPoint, window, new HashSet<Rectangle>()));
+        var deadline = Environment.TickCount64 + 2000;
+        while (!task.IsCompleted && Environment.TickCount64 < deadline)
+        {
+            Application.DoEvents();
+            Thread.Sleep(1);
+        }
+
+        Check(task.IsCompletedSuccessfully && task.Result == a, "a native query resolves the first control");
+        var path = new HashSet<Rectangle>();
+        Check(cache.CachedBounds(handle, secondPoint, path, out _) == b && path.Contains(b),
+            "a sibling can be hit tested from cached geometry without a second provider call");
+    }
+
+    private static void MagnifierScreenEdges()
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var monitor = Screen.FromPoint(Cursor.Position).Bounds;
+        var screen = new Rectangle(monitor.Location, new Size(640, 480));
+        using var capture = new CaptureForm(screen, CaptureMode.Snip, new AppSettings
+        {
+            AutoMagnifier = false, DetectWindows = false, DetectElements = false, ShowCrosshair = false, MagnifierHints = true
+        });
+        var type = typeof(CaptureForm);
+        var frozen = (Bitmap)type.GetField("_screenshot", flags)!.GetValue(capture)!;
+        var cursor = type.GetField("_cursor", flags)!;
+        var draw = type.GetMethod("DrawMagnifier", flags)!;
+        var layout = type.GetMethod("MagnifierLayout", flags)!;
+        using var rendered = new Bitmap(screen.Width, screen.Height);
+        using var graphics = Graphics.FromImage(rendered);
+        var background = Color.Magenta;
+        var cases = new[]
+        {
+            (new Point(0, 0), Color.White), (new Point(screen.Width - 1, 0), Color.Black),
+            (new Point(0, screen.Height - 1), Color.Gray), (new Point(screen.Width - 1, screen.Height - 1), Color.CornflowerBlue)
+        };
+        foreach (var (point, sample) in cases)
+        {
+            graphics.Clear(background);
+            frozen.SetPixel(point.X, point.Y, sample);
+            cursor.SetValue(capture, point);
+            var geometry = (CaptureForm.MagnifierFrame)layout.Invoke(capture, [point])!;
+            draw.Invoke(capture, [graphics, geometry]);
+
+            var bounds = new Rectangle(Point.Empty, screen.Size);
+            Check(bounds.Contains(geometry.Lens) && bounds.Contains(geometry.Label)
+                && !geometry.Lens.Contains(point) && !geometry.Label.Contains(point),
+                "magnifier and readout stay on screen and clear the pointer in every corner");
+            var redraw = geometry.Bounds;
+            Check(redraw.Contains(geometry.Lens) && redraw.Contains(geometry.Label), "magnifier repaint covers the complete lens and readout");
+            Check(rendered.GetPixel(geometry.Lens.Left, geometry.Lens.Top).ToArgb() == background.ToArgb(),
+                "the lens leaves the screenshot visible through its rounded corner");
+            var color = (string)type.GetMethod("ColorValue", flags)!.Invoke(capture, [sample])!;
+            Check(rendered.GetPixel(geometry.Cell.X + geometry.Cell.Width / 2, geometry.Cell.Y + geometry.Cell.Height / 2).ToArgb()
+                    == sample.ToArgb() && geometry.Info.Contains(color, StringComparison.Ordinal),
+                "center pixel and readout preserve the frozen screenshot sample even at a screen corner");
+        }
+    }
+
+    private static void MagnifierFollowsPointerOverChild()
+    {
+        var screen = Screen.FromPoint(Cursor.Position).Bounds;
+        using var capture = new CaptureForm(screen, CaptureMode.Snip, new AppSettings
+        {
+            AutoMagnifier = true, ShowCrosshair = false, DetectWindows = false, DetectElements = false,
+            ExitCaptureOnDeactivate = false
+        });
+        var child = new Control { Bounds = new Rectangle(320, 190, 110, 90) };
+        capture.Controls.Add(child);
+        var cursor = Cursor.Position;
+        try
+        {
+            capture.Show();
+            capture.Activate();
+            Cursor.Position = new Point(screen.X + 70, screen.Y + 70);
+            PumpUntil(() => Bounds() == ExpectedBounds(new Point(70, 70)));
+            Check(Bounds() == ExpectedBounds(new Point(70, 70)), "the automatic magnifier appears at its initial sample");
+
+            typeof(CaptureForm).GetField("_recognitionBusy", CaptureMembers)!.SetValue(capture, true);
+            var next = new Point(620, 300);
+            Cursor.Position = capture.PointToScreen(next);
+            PumpUntil(() => Bounds() == ExpectedBounds(next));
+            Check(Bounds() == ExpectedBounds(next),
+                "the magnifier keeps tracking while the input handler takes the recognition path");
+
+            var childPoint = new Point(340, 210);
+            Cursor.Position = child.PointToScreen(new Point(20, 20));
+            PumpUntil(() => Bounds() == ExpectedBounds(childPoint));
+            Check(Bounds() == ExpectedBounds(childPoint),
+                "the magnifier reaches the latest physical cursor even if a child HWND receives the move");
+        }
+        finally
+        {
+            capture.Close();
+            Cursor.Position = cursor;
+        }
+
+        Rectangle Bounds() =>
+            (typeof(CaptureForm).GetField("_magnifierFrame", CaptureMembers)!.GetValue(capture) as CaptureForm.MagnifierFrame?)?.Bounds ?? Rectangle.Empty;
+        Rectangle ExpectedBounds(Point point) =>
+            ((CaptureForm.MagnifierFrame)typeof(CaptureForm).GetMethod("MagnifierLayout", CaptureMembers)!.Invoke(capture, [point])!).Bounds;
+        static void PumpUntil(Func<bool> ready)
+        {
+            var deadline = Environment.TickCount64 + 400;
+            while (!ready() && Environment.TickCount64 < deadline)
+            {
+                Application.DoEvents();
+                Thread.Sleep(2);
+            }
+        }
+    }
+
+    private static void CaptureMotionGeometry()
+    {
+        var desktop = new Size(1600, 1000);
+        foreach (var selection in new[] { new Rectangle(600, 700, 320, 240), new Rectangle(20, 20, 1560, 920) })
+        {
+            var bar = new AnnotationBar();
+            bar.Layout(selection, desktop);
+            var main = bar.MainBounds;
+            bar.Tool = ToolKind.Text;
+            bar.Layout(selection, desktop);
+            Check(bar.MainBounds == main && !bar.OptionsBounds.IsEmpty,
+                $"opening annotation options keeps the main toolbar at its anchor ({selection})");
+            bar.Tool = ToolKind.None;
+            bar.AttachedPanelHeight = AnnotationBar.SecondaryRowHeight;
+            bar.Layout(selection, desktop);
+            Check(bar.MainBounds == main && bar.AttachedPanelTop + bar.AttachedPanelHeight <= desktop.Height,
+                $"opening translation keeps the main toolbar at its anchor and the translation row on screen ({selection})");
+        }
+
+        var sample = Color.FromArgb(99, 110, 123);
+        using var image = new Bitmap(60, 60);
+        using var graphics = Graphics.FromImage(image);
+        graphics.Clear(sample);
+        var lens = new Rectangle(10, 10, 40, 40);
+        var pixel = new Rectangle(27, 27, 6, 6);
+        MagnifierReticle.Draw(graphics, lens, pixel, sample);
+        var line = MagnifierReticle.LineColor(sample).ToArgb();
+        Check(image.GetPixel(12, pixel.Top).ToArgb() == line && image.GetPixel(12, pixel.Bottom).ToArgb() == line,
+            "the two horizontal guides meet the edges of one sample cell");
+        Check(image.GetPixel(pixel.Left, 12).ToArgb() == line && image.GetPixel(pixel.Right, 12).ToArgb() == line,
+            "the two vertical guides meet the edges of one sample cell");
+        Check(image.GetPixel(30, 30).ToArgb() == sample.ToArgb() && image.GetPixel(12, 30).ToArgb() == sample.ToArgb(),
+            "the center sample has no additional reticle or center frame");
+
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var screen = Screen.FromPoint(Cursor.Position).Bounds;
+        using var capture = new CaptureForm(screen, CaptureMode.Snip, new AppSettings
+        {
+            AutoMagnifier = false, DetectWindows = false, DetectElements = false, ShowCrosshair = false,
+            CopyAfterCapture = false, MaskOpacity = 0
+        });
+        capture.Show();
+        var update = typeof(CaptureForm).GetMethod("SetHoverTarget", flags)!;
+        var outer = new Rectangle(20, 30, 300, 220);
+        update.Invoke(capture, [outer]);
+
+        var frozen = (Bitmap)typeof(CaptureForm).GetField("_screenshot", flags)!.GetValue(capture)!;
+        using (var background = Graphics.FromImage(frozen))
+        {
+            background.Clear(Color.Tomato);
+            background.FillRectangle(Brushes.CornflowerBlue, 90, 90, 25, 20);
+        }
+        using (var frame = new Bitmap(140, 140))
+        using (var drawing = Graphics.FromImage(frame))
+        {
+            drawing.Clear(Color.Fuchsia);
+            var changed = new Rectangle(85, 85, 30, 30);
+            using var paint = new PaintEventArgs(drawing, changed);
+            typeof(CaptureForm).GetMethod("OnPaint", flags)!.Invoke(capture, [paint]);
+            Check(frame.GetPixel(90, 90).ToArgb() == Color.CornflowerBlue.ToArgb()
+                && frame.GetPixel(89, 89).ToArgb() == Color.Tomato.ToArgb()
+                && frame.GetPixel(84, 84).ToArgb() == Color.Fuchsia.ToArgb(),
+                "a partial capture repaint copies only the corresponding frozen screenshot pixels");
+        }
+
+        capture.Close();
+    }
+
+    private static void PreferencesMotionLayout()
+    {
+        using var form = new PreferencesForm(new AppSettings { DisplayLanguage = "zh-CN", InterfaceFontSize = 14 }, PreferencesForm.ControlTab);
+        form.Show();
+        var navigation = form.Controls.OfType<FluentSettingsLayout.NavigationButton>().ToArray();
+        Check(navigation.Length == 9 && navigation.All(item => item.TabStop && item.CanFocus),
+            "every preferences category has a keyboard-focusable navigation item");
+        form.Width = form.MinimumSize.Width;
+        var page = form.Controls.OfType<Panel>().Single(panel => panel.AutoScroll);
+        var rows = page.Controls.OfType<FluentSettingRow>().ToArray();
+        Check(rows.Length > 4 && rows.All(row => row.Right <= page.ClientSize.Width && row.Controls.Cast<Control>()
+            .Where(child => child.Visible).All(child => child.Right <= row.ClientSize.Width && child.Bottom <= row.ClientSize.Height)),
+            "the settings rows fit a narrow window with a larger font");
+        page.AutoScrollPosition = new Point(0, 180);
+        var position = page.AutoScrollPosition;
+        form.SelectTab(0);
+        form.SelectTab(PreferencesForm.ControlTab);
+        Check(position.Y < 0 && page.AutoScrollPosition == position, "returning to a category restores its scroll position");
+        Check(page.Controls.OfType<FluentSettingRow>().SelectMany(row => row.Controls.OfType<HotkeyKeycaps>())
+            .Any(caps => caps.AccessibleName == "F1"), "the shortcut list uses accessible, shared keycaps");
+        var change = page.Controls.OfType<FluentSettingRow>().SelectMany(row => row.Controls.OfType<FluentButton>()).First();
+        Check(change.Focus(), "a shortcut editor button can receive keyboard focus");
+        form.SelectSubPage(0, 0);
+        form.SelectSubPage(PreferencesForm.ControlTab, 0);
+        var restored = page.Controls.OfType<FluentSettingRow>().SelectMany(row => row.Controls.OfType<FluentButton>()).First();
+        Check(restored.Focused, "switching away from page content and back restores the previously focused control");
+    }
+
     private static void TranslationLanguageScrolling()
     {
         using var form = new Form { ClientSize = new Size(700, 100) };
@@ -167,19 +1091,69 @@ internal static class Program
         var list = popup?.Items.OfType<ToolStripControlHost>().Select(host => host.Control).OfType<ListBox>().SingleOrDefault();
         Check(list is { ScrollAlwaysVisible: true } && list.Items.Count * list.ItemHeight > list.Height,
             "a long language list shows a vertical scrollbar");
+        Check(list!.Items.Cast<string>().Any(option => option.Contains("日本語", StringComparison.Ordinal)),
+            "translation language options include their native names");
+        var widestOption = list.Items.Cast<string>().Max(option => TextRenderer.MeasureText(option, list.Font,
+            new Size(int.MaxValue, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width);
+        var rowInsets = (int)Math.Round(26 * panel.DeviceDpi / 96f) + (int)Math.Round(5 * panel.DeviceDpi / 96f);
+        Check(list.GetItemRectangle(list.TopIndex).Width >= widestOption + rowInsets,
+            "the shared dropdown fits the longest localized option beside the scrollbar");
         var top = list!.TopIndex;
         SendLanguageListMessage(list.Handle, 0x020A, new IntPtr(-120 << 16), IntPtr.Zero);
         Check(list.TopIndex > top && panel.SourceLanguage == "en", "wheel scroll leaves the current language selected");
-        list.SelectedIndex = list.Items.Count - 1;
-        SendLanguageListMessage(list.Handle, 0x0100, new IntPtr((int)Keys.Enter), IntPtr.Zero);
+        SendLanguageListMessage(list.Handle, 0x0100, (IntPtr)Keys.End, IntPtr.Zero);
+        CloseChooser(list, Keys.Enter);
         Check(!popup!.Visible && panel.SourceLanguage == TranslationLanguages.All[^1].Code,
             "the last language remains reachable and Enter commits it");
 
         panel.ShowLanguages(false);
         Application.DoEvents();
         var target = (ListBox)((ToolStripControlHost)popup!.Items[0]).Control;
-        SendLanguageListMessage(target.Handle, 0x0100, new IntPtr((int)Keys.Escape), IntPtr.Zero);
+        CloseChooser(target, Keys.Escape);
         Check(!popup.Visible && panel.TargetLanguage == "zh-CN", "Escape keeps the selected target language");
+    }
+
+    private static void CancelledTranslatorSelection()
+    {
+        if (MicrosoftTranslatorCredentials.HasKey())
+        {
+            Console.WriteLine("SKIP: cancellation regression requires Microsoft Translator to be unconfigured.");
+            return;
+        }
+
+        var settings = new AppSettings { DisplayLanguage = "zh-CN" };
+        using var form = new PreferencesForm(settings);
+        form.Show();
+        var field = form.Controls.OfType<Panel>().SelectMany(panel => panel.Controls.OfType<FluentSettingRow>())
+            .SelectMany(row => row.Controls.OfType<FluentButton>())
+            .Single(button => button.AccessibleName == "翻译服务" && button.DropDown);
+        field.PerformClick();
+        Application.DoEvents();
+        var choices = (ListBox)Control.FromHandle(GetFocus())!;
+        var previous = choices.SelectedIndex;
+        var previousLabel = field.Text;
+        SendLanguageListMessage(choices.Handle, 0x0100, (IntPtr)Keys.End, IntPtr.Zero);
+        Check(TranslationProviders.Choices[choices.SelectedIndex].Kind == TranslationProviderKind.Microsoft,
+            "keyboard navigation highlights Microsoft Azure before confirmation");
+        var cancelled = false;
+        using var cancel = new System.Windows.Forms.Timer { Interval = 25 };
+        cancel.Tick += (_, _) =>
+        {
+            foreach (var dialog in Application.OpenForms.Cast<Form>().Where(open => open.Modal).ToArray())
+            {
+                cancelled = true;
+                dialog.DialogResult = DialogResult.Cancel;
+            }
+        };
+        cancel.Start();
+        CloseChooser(choices, Keys.Enter);
+        cancel.Stop();
+        field.PerformClick();
+        Application.DoEvents();
+        choices = (ListBox)Control.FromHandle(GetFocus())!;
+        Check(cancelled && settings.TranslationProvider == TranslationProviderKind.Bing
+            && choices.SelectedIndex == previous && field.Text == previousLabel,
+            "canceling Microsoft credentials keeps the displayed and saved provider in sync");
     }
 
     private static void PreferencesChooserSelection()
@@ -198,10 +1172,16 @@ internal static class Program
         var list = Control.FromHandle(GetFocus()) as ListBox;
         Check(list is { SelectedIndex: 12, ScrollAlwaysVisible: true } && list.TopIndex > 0,
             "the preferences picker focuses and scrolls to the saved choice on open");
+        var popup = (ContextMenuStrip)list!.Parent!;
+        var labelWidth = TextRenderer.MeasureText(options[^1], list.Font,
+            new Size(int.MaxValue, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width;
+        var reserved = (int)Math.Round(31 * button.DeviceDpi / 96f);
+        Check(popup.Width >= button.Width && list.GetItemRectangle(12).Width >= labelWidth + reserved,
+            $"the popup fits its field and full option text ({popup.Width}px popup, {button.Width}px field, {list.GetItemRectangle(12).Width}px row, {labelWidth}px text)");
         SendLanguageListMessage(list!.Handle, 0x0100, (IntPtr)Keys.End, IntPtr.Zero);
         Check(list.SelectedIndex == 23 && committed == -1 && button.Text == "Option 13",
             "keyboard navigation previews the last choice before confirmation");
-        SendLanguageListMessage(list.Handle, 0x0100, (IntPtr)Keys.Escape, IntPtr.Zero);
+        CloseChooser(list, Keys.Escape);
         Application.DoEvents();
         Check(button.Focused && committed == -1 && button.Text == "Option 13",
             "Escape restores focus and keeps the saved choice");
@@ -210,7 +1190,7 @@ internal static class Program
         Application.DoEvents();
         list = (ListBox)Control.FromHandle(GetFocus())!;
         SendLanguageListMessage(list.Handle, 0x0100, (IntPtr)Keys.End, IntPtr.Zero);
-        SendLanguageListMessage(list.Handle, 0x0100, (IntPtr)Keys.Enter, IntPtr.Zero);
+        CloseChooser(list, Keys.Enter);
         Application.DoEvents();
         Check(button.Focused && committed == 23 && button.Text == "Option 24",
             "Enter commits the previewed choice and returns focus to the chooser");
@@ -238,7 +1218,7 @@ internal static class Program
         Check(sizes.SelectedItem?.ToString() == $"{17.5:0.#} pt" && sizes.Top >= header.Bottom && popup.ClientRectangle.Contains(sizes.Bounds),
             "the font size popup shows the numeric field and preselects the current custom size without clipping the list");
         SendLanguageListMessage(sizes.Handle, 0x0100, (IntPtr)Keys.End, IntPtr.Zero);
-        SendLanguageListMessage(sizes.Handle, 0x0100, (IntPtr)Keys.Enter, IntPtr.Zero);
+        CloseChooser(sizes, Keys.Enter);
         Check(bar.FontSize == 72f, "the capture toolbar applies the confirmed font size");
         Application.DoEvents();
 
@@ -250,8 +1230,22 @@ internal static class Program
         var arrows = (ListBox)Control.FromHandle(GetFocus())!;
         Check(arrows.SelectedIndex == 2, "the arrow picker preselects the active shape");
         SendLanguageListMessage(arrows.Handle, 0x0100, (IntPtr)Keys.End, IntPtr.Zero);
-        SendLanguageListMessage(arrows.Handle, 0x0100, (IntPtr)Keys.Enter, IntPtr.Zero);
+        CloseChooser(arrows, Keys.Enter);
         Check(bar.ArrowStyle == ArrowStyle.TaperedOutline, "the capture toolbar applies the confirmed arrow style");
+        Application.DoEvents();
+    }
+
+    private static void CloseChooser(ListBox list, Keys key)
+    {
+        var popup = (ContextMenuStrip)list.Parent!;
+        SendLanguageListMessage(list.Handle, 0x0100, (IntPtr)key, IntPtr.Zero);
+        var deadline = Environment.TickCount64 + 1500;
+        while (popup.Visible && Environment.TickCount64 < deadline)
+        {
+            Application.DoEvents();
+            Thread.Sleep(10);
+        }
+        if (popup.Visible) throw new InvalidOperationException("The chooser did not close.");
         Application.DoEvents();
     }
 
@@ -263,10 +1257,10 @@ internal static class Program
 
     private static void TranslationPanelCorners()
     {
-        foreach (var dark in new[] { false, true })
+        foreach (var (dark, highContrast) in new[] { (false, false), (true, false), (false, true) })
         foreach (var scale in new[] { 1f, 1.5f })
         {
-            using var theme = AppTheme.Override(dark);
+            using var theme = AppTheme.Override(dark, highContrast: highContrast);
             var backdrop = Color.FromArgb(91, 120, 156);
             using var host = new Form { BackColor = Color.Black };
             host.Paint += (_, e) => e.Graphics.Clear(backdrop);
@@ -285,6 +1279,21 @@ internal static class Program
                     $"the screenshot shows through all translation panel corners (dark={dark}, scale={scale}, width={width})");
                 Check(image.GetPixel(image.Width / 2, image.Height - 3).ToArgb() == AppTheme.Current.Card.ToArgb(),
                     "the translation panel still fills its interior with the toolbar surface color");
+                panel.SetResult(new TranslationResult("Translated", "en"));
+                foreach (var action in panel.Controls.OfType<Button>()
+                    .Where(button => button.Tag is "重新翻译" or "复制识别文字"))
+                {
+                    typeof(Control).GetMethod("OnMouseEnter", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                        .Invoke(action, [EventArgs.Empty]);
+                    using var hover = new Bitmap(action.Width, action.Height);
+                    action.DrawToBitmap(hover, action.ClientRectangle);
+                    Check(hover.GetPixel(0, 0).ToArgb() == AppTheme.Current.Card.ToArgb()
+                        && hover.GetPixel(action.Width - 1, action.Height - 1).ToArgb() == AppTheme.Current.Card.ToArgb(),
+                        $"translation action hover corners match the toolbar (dark={dark}, scale={scale}, action={action.Tag})");
+                    Check(Enumerable.Range(0, hover.Width).Any(x =>
+                        hover.GetPixel(x, hover.Height / 2).ToArgb() == AppTheme.Current.Hover.ToArgb()),
+                        $"the translation action retains hover feedback (dark={dark}, scale={scale}, action={action.Tag})");
+                }
                 foreach (var chooser in panel.Controls.OfType<FluentButton>())
                 {
                     // Exercise the button's own paint buffer, which is composited separately on screen.
@@ -632,6 +1641,43 @@ internal static class Program
         Check(result.Match == new FrameMatch(MatchKind.Forward, displacement) &&
             result.Search.Rival is { Offset: 231 } && result.Search.Verification is 2 && result.Search.EdgeAgreement is 1,
             $"a distant rival found after nearby verification gets checked against the sparse content edges: {result}");
+    }
+
+    private static void ToolbarIcons()
+    {
+        const string scrollId = BundledScrollPlugin.CaptureCommand;
+        using var source = new Bitmap(24, 24);
+        using (var graphics = Graphics.FromImage(source)) graphics.Clear(Color.MediumPurple);
+        foreach (var dark in new[] { false, true })
+        {
+            using var palette = AppTheme.Override(dark);
+            var bar = new AnnotationBar
+            {
+                PluginButtons = [(scrollId, "Scrolling screenshot", source), ("test/plugin", "Custom", source)]
+            };
+            var screen = new Size(900, 540);
+            bar.Layout(new Rectangle(50, 50, 300, 250), screen);
+            using var image = new Bitmap(screen.Width, screen.Height);
+            using (var graphics = Graphics.FromImage(image)) bar.Render(graphics);
+            bool HasColor(string id, Color color)
+            {
+                var bounds = bar.ItemBounds(id);
+                return Enumerable.Range(bounds.Left, bounds.Width).Any(x =>
+                    Enumerable.Range(bounds.Top, bounds.Height).Any(y => image.GetPixel(x, y).ToArgb() == color.ToArgb()));
+            }
+            Check(HasColor(scrollId, Color.MediumPurple),
+                "the scrolling command uses its original plugin artwork");
+            Check(HasColor("test/plugin", Color.MediumPurple), "third-party plugin artwork retains its original color");
+        }
+
+        foreach (var dimension in new[] { 16, 20, 24 })
+        {
+            using var icon = AppIcon.Load(dimension);
+            using var bitmap = icon.ToBitmap();
+            Check(bitmap.Size == new Size(dimension, dimension), $"Windows loads the {dimension}px icon frame");
+            Check(bitmap.GetPixel(dimension / 2, dimension / 2).G > bitmap.GetPixel(dimension / 2, dimension / 2).B,
+                $"the green diagonal remains present at {dimension}px");
+        }
     }
 
     private static void IconAssets()
@@ -1774,6 +2820,123 @@ internal static class Program
         return Path.Combine(repo!.FullName, "src/SnipLite.ScrollCapture/bin/Release/net10.0-windows");
     }
 
+    private static void CaptureKeyboard()
+    {
+        var screen = Screen.PrimaryScreen!.Bounds;
+        var selection = new Rectangle(screen.Left + 120, screen.Top + 80, 320, 220);
+        var settings = new AppSettings { DisplayLanguage = "en-US", DetectElements = false, DetectWindows = false, ShowCrosshair = false };
+        using var form = new CaptureForm(screen, CaptureMode.Snip, settings, selection);
+        form.Show();
+        Application.DoEvents();
+        form.Update();
+        var toolbar = form.AccessibilityObject;
+        var buttons = Enumerable.Range(0, Math.Max(0, toolbar.GetChildCount())).Select(i => toolbar.GetChild(i)!).ToArray();
+        Check(buttons.Any(button => button.Role == AccessibleRole.PushButton), "capture exposes its toolbar actions to assistive technology");
+        Check(buttons.Length == AnnotationBar.BuiltInButtons.Length && buttons.All(button => !string.IsNullOrWhiteSpace(button.Name)),
+            "every visible command has an accessible name");
+        Check(buttons[8].State.HasFlag(AccessibleStates.Unavailable), "undo is disabled before any annotation");
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var handler = typeof(CaptureForm).GetMethod("ProcessCmdKey", flags)!;
+        bool Key(Keys key) => (bool)handler.Invoke(form, [Message.Create(form.Handle, 0x0100, IntPtr.Zero, IntPtr.Zero), key])!;
+        Check(Key(Keys.Tab) && toolbar.GetFocused()?.Name == buttons[0].Name, "Tab enters the toolbar");
+        Check(Key(Keys.Right) && toolbar.GetFocused()?.Name == buttons[1].Name, "Right focuses the next tool");
+        Check(Key(Keys.Space) && buttons[1].State.HasFlag(AccessibleStates.Selected), "Space activates the focused tool");
+        form.Update();
+        Check(toolbar.GetChildCount() > buttons.Length, "context options enter the accessibility tree");
+        var colorWell = Enumerable.Range(0, toolbar.GetChildCount()).Select(toolbar.GetChild)
+            .Single(child => child?.Name == UiText.T("选择颜色"))!;
+        Check((colorWell.State & (AccessibleStates.Collapsed | AccessibleStates.Expanded)) == 0,
+            "the current color is a direct picker action instead of an expandable palette");
+
+        Check(Key(Keys.Shift | Keys.Tab) && toolbar.GetFocused()?.Role != AccessibleRole.PushButton, "Shift+Tab returns to the canvas");
+        buttons[0].DoDefaultAction();
+        Check(buttons[0].State.HasFlag(AccessibleStates.Selected), "the accessible action uses the same command path");
+
+        Key(Keys.H);
+        var marker = new MarkerShape { Opacity = 30 };
+        var shapes = (List<Shape>)typeof(CaptureForm).GetField("_shapes", flags)!.GetValue(form)!;
+        shapes.Add(marker);
+        typeof(CaptureForm).GetMethod("SelectAnnotation", flags)!.Invoke(form, [marker]);
+        form.Update();
+        var slider = Enumerable.Range(0, toolbar.GetChildCount()).Select(toolbar.GetChild)
+            .Single(child => child?.Role == AccessibleRole.Slider)!;
+        slider.Select(AccessibleSelection.TakeFocus);
+        Check(Key(Keys.Right) && slider.Value == "31%" && marker.Opacity == 31,
+            "the keyboard slider applies the change to the selected marker");
+        Key(Keys.Control | Keys.Z);
+        Check(shapes.OfType<MarkerShape>().Single().Opacity == 30, "the keyboard slider change is undoable");
+
+        typeof(CaptureForm).GetMethod("EnsureTranslationPanel", flags)!.Invoke(form, null);
+        var panel = form.Controls.OfType<TranslationPanel>().Single();
+        panel.Show();
+        form.Update();
+        slider.Select(AccessibleSelection.TakeFocus);
+        Check(Key(Keys.Tab) && panel.ContainsFocus, "Tab moves from the toolbar to the translation panel");
+        var translationButton = panel.Controls.OfType<Button>().Single(button => button.Focused);
+        var invoked = false;
+        translationButton.Click += (_, _) => invoked = true;
+        Check(Key(Keys.Shift | Keys.Tab) && !panel.ContainsFocus, "Shift+Tab leaves the translation panel at its first action");
+        var last = panel.Controls.OfType<Button>().Where(button => button.CanSelect).MaxBy(button => button.TabIndex)!;
+        last.Focus();
+        Check(last.Focused && Key(Keys.Tab) && !panel.ContainsFocus, "Tab leaves the translation panel after its last action");
+
+        using var enterProbe = new Button { TabIndex = 100 };
+        enterProbe.Click += (_, _) => invoked = true;
+        panel.Controls.Add(enterProbe);
+        enterProbe.Focus();
+        Check(enterProbe.Focused && Key(Keys.Enter) && invoked && !form.IsDisposed,
+            "Enter invokes the focused translation action without confirming the capture");
+        form.Close();
+
+        using var ocr = new CaptureForm(screen, CaptureMode.Ocr, settings, selection);
+        ocr.Show();
+        Application.DoEvents();
+        ocr.Update();
+        var ocrBar = (AnnotationBar)typeof(CaptureForm).GetField("_bar", flags)!.GetValue(ocr)!;
+        Check(ocrBar.EnterActionLabel("copy") is null, "dedicated OCR does not advertise Enter as Copy");
+    }
+
+    private static void PreferencesNavigation()
+    {
+        using var form = new PreferencesForm(new AppSettings { DisplayLanguage = "en-US" });
+        form.Show();
+        Application.DoEvents();
+
+        var categories = form.Controls.OfType<FluentSettingsLayout.NavigationButton>().OrderBy(category => category.TabIndex).ToArray();
+        var labels = new[] { "常规", "界面", "截屏", "贴图", "输出", "控制", "插件", "更新", "关于" };
+        Check(categories.Length == labels.Length, "all nine preferences categories expose focusable controls");
+        Check(categories.Select(category => category.AccessibilityObject.Name)
+            .SequenceEqual(labels.Select(label => UiText.T(label, "en-US"))), "categories expose localized names in visual order");
+        Check(categories.All(category => category.TabStop && category.CanSelect), "every category can receive keyboard focus");
+        Check(categories[0].Checked && categories.Count(category => category.Checked) == 1, "General starts selected");
+        var advanced = form.SelectNextControl(categories[0], true, true, true, false);
+        Check(advanced && form.ActiveControl == categories[1],
+            $"Tab traversal advances to the next category (advanced={advanced}, active={form.ActiveControl?.GetType().Name}, next={form.GetNextControl(categories[0], true)?.Text})");
+        categories[1].AccessibilityObject.DoDefaultAction();
+        Check(categories[1].Checked && categories.Count(category => category.Checked) == 1,
+            "the accessible action selects the category exclusively");
+        Check(categories[1].AccessibilityObject.State.HasFlag(AccessibleStates.Checked), "selected category exposes its state");
+        form.SelectTab(PreferencesForm.PluginsTab);
+        Check(categories[6].Checked && categories.Count(category => category.Checked) == 1,
+            "programmatic navigation updates the accessible selection");
+
+        var settings = new AppSettings { ToolbarButtonOrder = ["rect", "unavailable", "ellipse", "arrow"] };
+        settings.HiddenToolbarButtons.Add("ellipse");
+        using var preview = new ToolbarLayoutPreview(settings, []) { Bounds = new Rectangle(200, 150, 500, 110) };
+        form.Controls.Add(preview);
+        preview.OrderChanged += order => settings.ToolbarButtonOrder = order;
+        Check(preview.TabStop, "toolbar order preview is reachable from the keyboard");
+        preview.Focus();
+        var onKeyDown = typeof(ToolbarLayoutPreview).GetMethod("OnKeyDown",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var moveRight = new KeyEventArgs(Keys.Control | Keys.Right);
+        onKeyDown.Invoke(preview, [moveRight]);
+        Check(moveRight.Handled && Array.IndexOf(settings.ToolbarButtonOrder, "arrow") < Array.IndexOf(settings.ToolbarButtonOrder, "rect"),
+            "Ctrl+Right moves the focused item past the next visible item");
+        Check(settings.ToolbarButtonOrder.Contains("unavailable") && settings.ToolbarButtonOrder.Contains("ellipse"),
+            "keyboard reordering retains hidden and unavailable commands");
+    }
+
     private static void PreferencesIntegration()
     {
         var directory = Path.Combine(Path.GetDirectoryName(ScrollPluginRoot())!, "preferences-checks");
@@ -1819,12 +2982,11 @@ internal static class Program
                 {
                     form.ClientSize = size; Application.DoEvents();
                     Check(controls.SequenceEqual(Descendants(form)), "new preference pages retain controls during resize");
-                    using var bitmap = new Bitmap(form.ClientSize.Width, form.ClientSize.Height);
-                    using var graphics = Graphics.FromImage(bitmap);
-                    typeof(PreferencesForm).GetMethod("LayoutTabs", flags)!.Invoke(form, new object[] { graphics });
-                    var tabs = (List<(Rectangle Rect, int Index)>)typeof(PreferencesForm).GetField("_tabRects", flags)!.GetValue(form)!;
-                    Check(tabs.Count == 9 && tabs.All(t => t.Rect.Bottom < form.ClientSize.Height - (int)(34 * scale)), "all nine navigation tabs fit");
-                    Check(!tabs.Any(a => tabs.Any(b => a.Index != b.Index && a.Rect.IntersectsWith(b.Rect))), "plugin navigation does not overlap");
+                    var tabs = form.Controls.OfType<FluentSettingsLayout.NavigationButton>().ToArray();
+                    Check(tabs.Length == 9 && tabs.All(t => t.Bottom < form.ClientSize.Height - (int)(34 * scale)), "all nine navigation tabs fit");
+                    Check(!tabs.Any(a => tabs.Any(b => a != b && a.Bounds.IntersectsWith(b.Bounds))), "plugin navigation does not overlap");
+                    var scroller = form.Controls.OfType<Panel>().Single(panel => panel.AutoScroll);
+                    Check(!scroller.HorizontalScroll.Visible, $"the preferences page reflows without horizontal scrolling ({tab}, {language.Code}, {scroller.ClientSize}, {scroller.DisplayRectangle}; {string.Join(", ", scroller.Controls.Cast<Control>().OrderByDescending(control => control.Right).Take(3).Select(control => $"{control.GetType().Name} {control.Bounds} {control.Text}"))})");
                     if (tab == 0 && language.Code == "zh-CN")
                     {
                         var preview = controls.OfType<ToolbarLayoutPreview>().Single();
@@ -1943,7 +3105,7 @@ internal static class Program
 
         FluentSettingRow Row(string label) => Descendants(form).OfType<FluentSettingRow>()
             .Single(row => row.Controls.OfType<Label>().Any(control => control.Text == label));
-        Check(Row(title).Controls.OfType<Label>().Any(label => label.Text == HotkeyDefinitions.Format(original)), "existing plugin binding is shown in global shortcuts");
+        Check(Row(title).Controls.OfType<HotkeyKeycaps>().Any(caps => caps.Text == HotkeyDefinitions.Format(original)), "existing plugin binding is shown in global shortcuts");
         Check(Row(title).Top > Row(UiText.T(HotkeyDefinitions.Items.Last().Label)).Top, "plugin shortcuts follow built-in rows");
 
         var processKey = typeof(HotkeyBox).GetMethod("ProcessCmdKey", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
@@ -1956,7 +3118,14 @@ internal static class Program
                 try
                 {
                     var box = Descendants(dialog).OfType<HotkeyBox>().Single();
+                    Check(dialog.Region is { } shape && !shape.IsVisible(0, 0)
+                        && shape.IsVisible(dialog.ClientSize.Width / 2, dialog.ClientSize.Height / 2),
+                        "the shortcut dialog uses a rounded window outline");
+                    Check(Descendants(dialog).OfType<HotkeyKeycaps>().Single() == box && box.Focused,
+                        "one focused keycap control displays and records the shortcut");
                     processKey.Invoke(box, new object[] { new Message(), binding });
+                    Check(box.AccessibleName == HotkeyDefinitions.Format(binding == Keys.Delete ? Keys.None : binding),
+                        "recorded or cleared shortcuts update the focused display");
                     Descendants(dialog).OfType<FluentButton>().Single(button => button.Text == UiText.T("确认")).PerformClick();
                     if (validationMessage is not null)
                     {
@@ -1980,7 +3149,7 @@ internal static class Program
         Edit(title, replacement);
         using (var reopened = new PluginManager(new FakeHost(), () => true, preferences))
             Check(reopened.Hotkey(command.Id) == replacement, "saving from preferences persists the plugin binding");
-        Check(Row(title).Controls.OfType<Label>().Any(label => label.Text == HotkeyDefinitions.Format(replacement)), "saved plugin hotkey updates its settings row");
+        Check(Row(title).Controls.OfType<HotkeyKeycaps>().Any(caps => caps.Text == HotkeyDefinitions.Format(replacement)), "saved plugin hotkey updates its settings row");
         Edit(title, Keys.Delete);
         Check(manager.Hotkey(command.Id) == Keys.None, "Delete clears the plugin shortcut");
 
@@ -1989,7 +3158,67 @@ internal static class Program
         Check(!Descendants(form).OfType<Label>().Any(label => label.Text == title), "disabling the plugin removes its shortcut row");
         manager.SetEnabled(plugin, true);
         Application.DoEvents();
-        Check(Row(title).Controls.OfType<Label>().Any(label => label.Text == HotkeyDefinitions.Format(Keys.None)), "enabling the plugin adds its shortcut row");
+        Check(Row(title).Controls.OfType<HotkeyKeycaps>().Any(caps => caps.Text == HotkeyDefinitions.Format(Keys.None)), "enabling the plugin adds its shortcut row");
+    }
+
+    private static void BundledScrollSmoke()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "SnipLite-BundledSmoke-" + Guid.NewGuid().ToString("N"));
+        using var target = new ScrollDemo();
+        var host = new PluginHostServices(new AppSettings(), (_, _) => { });
+        using var manager = new PluginManager(host, () => true,
+            Path.Combine(directory, "plugins.json"), Path.Combine(directory, "plugins"));
+        manager.DiscoverBundled(Path.Combine(directory, "bundled"));
+        var command = manager.Commands.Single(command => command.Id == BundledScrollPlugin.CaptureCommand);
+        Check(manager.Records.Single().Loaded && manager.Records.Single().Bundled, "the host loads its embedded scrolling plugin");
+
+        Exception? failure = null;
+        var finished = false;
+        var previewShown = false;
+        const System.Reflection.BindingFlags fields = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        using var timer = new System.Windows.Forms.Timer { Interval = 50 };
+        var deadline = System.Diagnostics.Stopwatch.StartNew();
+        timer.Tick += (_, _) =>
+        {
+            try
+            {
+                if (Application.OpenForms.OfType<PluginImagePreview>().FirstOrDefault() is { Visible: true } preview)
+                {
+                    previewShown = true;
+                    timer.Stop();
+                    preview.Close();
+                }
+                else if (!finished && Application.OpenForms.Cast<Form>()
+                    .FirstOrDefault(form => form.GetType().Name == nameof(ScrollCaptureForm)) is { } capture
+                    && capture.GetType().GetField("_finish", fields)?.GetValue(capture) is Button { Enabled: true } finish)
+                {
+                    finished = true;
+                    finish.PerformClick();
+                }
+                else if (deadline.Elapsed > TimeSpan.FromSeconds(12))
+                    throw new TimeoutException("The bundled plugin did not open the host image preview.");
+            }
+            catch (Exception error)
+            {
+                failure = error;
+                timer.Stop();
+                manager.Cancel();
+            }
+        };
+        target.Shown += async (_, _) =>
+        {
+            try
+            {
+                var selection = target.RectangleToScreen(new Rectangle(40, 64, 360, 280));
+                timer.Start();
+                await manager.ExecuteFromSelectionAsync(command.Id, selection, host);
+            }
+            catch (Exception error) { failure = error; }
+            finally { target.Close(); }
+        };
+        Application.Run(target);
+        if (failure is not null) throw failure;
+        Check(finished && previewShown, "the bundled plugin captures from a host selection and opens the host image preview");
     }
 
     private static void BundledPlugin()

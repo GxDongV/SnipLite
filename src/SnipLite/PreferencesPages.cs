@@ -72,9 +72,20 @@ internal sealed partial class PreferencesForm
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
             typeof(AppSettings).GetProperty(family)!.SetValue(_s, dialog.Font.Name);
             typeof(AppSettings).GetProperty(size)!.SetValue(_s, dialog.Font.SizeInPoints);
-            if (family == nameof(_s.InterfaceFont)) ApplyInterfaceFont();
+            if (family == nameof(_s.InterfaceFont))
+            {
+                ApplyInterfaceFont();
+                Persist();
+                ShowTab(_selected);
+                return;
+            }
             button.Text = $"{dialog.Font.Name}, {dialog.Font.SizeInPoints:0.#}";
             Persist();
+            if (family == nameof(_s.InterfaceFont))
+            {
+                ApplyInterfaceFont();
+                ShowTab(_selected);
+            }
         };
         Row(label, button);
     }
@@ -102,24 +113,12 @@ internal sealed partial class PreferencesForm
         var translationLabels = TranslationProviders.Choices.Select(choice => choice.Label).ToArray();
         int CurrentServiceIndex() => Math.Max(0, Array.IndexOf(translationServices, _s.TranslationProvider));
         Value(nameof(_s.TranslationProvider));
-        Button translationService = null!;
-        translationService = MakeChooser(translationLabels, CurrentServiceIndex(), index =>
+        var translationService = MakeChooser(translationLabels, CurrentServiceIndex, index =>
         {
             var requested = translationServices[index];
-            if (requested != TranslationProviderKind.Microsoft || MicrosoftTranslatorCredentials.HasKey())
-            {
+            if (requested != TranslationProviderKind.Microsoft || MicrosoftTranslatorCredentials.HasKey()
+                || ConfigureMicrosoftTranslator(requireKey: true) == true)
                 Set(nameof(_s.TranslationProvider), requested);
-                return;
-            }
-
-            translationService.Text = UiText.T(translationLabels[CurrentServiceIndex()]);
-            // The dropdown must finish closing before a modal dialog opens.
-            BeginInvoke(() =>
-            {
-                if (translationService.IsDisposed || ConfigureMicrosoftTranslator(requireKey: true) != true) return;
-                Set(nameof(_s.TranslationProvider), requested);
-                if (!translationService.IsDisposed) translationService.Text = UiText.T(translationLabels[index]);
-            });
         });
         var configureTranslator = new FluentButton();
         StyleButton(configureTranslator, "配置微软密钥");
@@ -127,7 +126,7 @@ internal sealed partial class PreferencesForm
         {
             if (ConfigureMicrosoftTranslator() != false || _s.TranslationProvider != TranslationProviderKind.Microsoft) return;
             Set(nameof(_s.TranslationProvider), TranslationProviderKind.Bing);
-            if (!translationService.IsDisposed) translationService.Text = UiText.T(translationLabels[0]);
+            if (!translationService.IsDisposed) translationService.Text = UiText.T(translationLabels[CurrentServiceIndex()]);
         };
         Row("翻译服务", translationService, configureTranslator);
         Section("启动与运行", () => { });
@@ -439,11 +438,14 @@ internal sealed partial class PreferencesForm
 
     private void HotkeyRow(string id, string label, Func<Keys> read, Action<Keys> save, string? iconId = null, Image? icon = null)
     {
-        var current = MakeStatic("");
+        var current = new HotkeyKeycaps();
+        var errorText = (Label)MakeStatic("");
+        errorText.ForeColor = Muted;
         void UpdateBinding()
         {
-            var binding = HotkeyDefinitions.Format(read());
-            current.Text = _s.HotkeyErrors.TryGetValue(id, out var error) ? $"{binding} · {UiText.T(error)}" : binding;
+            current.SetBinding(read());
+            errorText.Text = _s.HotkeyErrors.TryGetValue(id, out var error) ? UiText.T(error) : "";
+            errorText.Visible = errorText.Text.Length > 0;
         }
         _hotkeyRowUpdates.Add(UpdateBinding);
         UpdateBinding();
@@ -451,12 +453,13 @@ internal sealed partial class PreferencesForm
         var change = new FluentButton();
         StyleButton(change, "更改");
         change.Click += (_, _) => EditHotkey(id, UiText.T(label), read(), save);
-        SettingRow(label, iconId, icon, change, current);
+        SettingRow(label, iconId, icon, change, current, errorText);
     }
 
     private void RefreshHotkeyRows()
     {
         foreach (var update in _hotkeyRowUpdates) update();
+        ReflowPage();
     }
 
     private bool IsHotkeyInUse(string id, Keys binding) =>
@@ -468,28 +471,54 @@ internal sealed partial class PreferencesForm
         HotkeyEditing?.Invoke(true);
         try
         {
-            using var dialog = new Form
+            using var dialog = new FluentDialog
             {
-                Text = label, StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
-                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ShowInTaskbar = false,
-                MinimizeBox = false, MaximizeBox = false, Font = Font
+                Text = label, Font = Font
             };
+            var width = Px(340);
             var panel = new FlowLayoutPanel
             {
                 AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false,
-                Padding = new Padding(Px(12))
+                Padding = new Padding(Px(20)), Margin = Padding.Empty
             };
-            var box = new HotkeyBox { Binding = binding, Width = Px(310) };
-            var status = new Label { AutoSize = true, MaximumSize = new Size(Px(480), 0), Text = UiText.T("按下新快捷键，或按 Delete 清除。") };
-            var buttons = new FlowLayoutPanel { AutoSize = true };
+            var title = new Label
+            {
+                Text = label, Font = _sectionFont, AutoSize = true, MaximumSize = new Size(width, 0),
+                Margin = new Padding(0, 0, 0, Px(14))
+            };
+            dialog.EnableTitleDrag(title);
+            var prompt = UiText.T("按下新快捷键，或按 Delete 清除。");
+            var status = new Label
+            {
+                AutoSize = true, MaximumSize = new Size(width, 0), Font = _hintFont, ForeColor = Muted,
+                Text = prompt, Margin = new Padding(0, Px(8), 0, Px(18)), AccessibleRole = AccessibleRole.StaticText
+            };
+            var box = new HotkeyBox
+            {
+                Binding = binding, Size = new Size(width, Math.Max(Px(54), Font.Height + Px(22))),
+                Margin = Padding.Empty, AccessibleDescription = prompt
+            };
+            var buttons = new FlowLayoutPanel
+            {
+                Width = width, Height = Px(ControlH), FlowDirection = FlowDirection.RightToLeft,
+                WrapContents = false, Margin = Padding.Empty
+            };
             var confirm = new FluentButton { Enabled = false };
             var cancel = new FluentButton { DialogResult = DialogResult.Cancel };
             StyleButton(confirm, "确认");
             StyleButton(cancel, "取消");
+            confirm.Margin = Padding.Empty;
+            cancel.Margin = new Padding(0, 0, Px(8), 0);
+            box.GotFocus += (_, _) =>
+            {
+                if (box.Binding == binding) status.Text = UiText.T("按下新快捷键，或按 Delete 清除。");
+            };
             box.BindingChanged += candidate =>
             {
-                confirm.Enabled = candidate != binding;
-                status.Text = UiText.T(confirm.Enabled ? "点击确认以保存更改。" : "当前绑定未改变。");
+                var conflict = candidate != binding && candidate != Keys.None && IsHotkeyInUse(id, candidate);
+                confirm.Enabled = candidate != binding && !conflict;
+                status.Text = UiText.T(conflict ? "与其他功能重复，请重新输入。" :
+                    confirm.Enabled ? "点击确认以保存更改。" : "当前绑定未改变。");
             };
             confirm.Click += (_, _) =>
             {
@@ -516,12 +545,14 @@ internal sealed partial class PreferencesForm
                     status.Text = ex.Message;
                 }
             };
-            buttons.Controls.AddRange(new Control[] { confirm, cancel });
-            panel.Controls.AddRange(new Control[] { box, status, buttons });
+            buttons.Controls.AddRange([confirm, cancel]);
+            panel.Controls.AddRange([title, box, status, buttons]);
             dialog.Controls.Add(panel);
+            dialog.AcceptButton = confirm;
             dialog.CancelButton = cancel;
             dialog.ActiveControl = box;
             AppTheme.Apply(dialog);
+            status.ForeColor = Muted;
             dialog.ShowDialog(this);
         }
         finally

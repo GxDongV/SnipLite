@@ -46,6 +46,13 @@ public interface IPluginSettingsUi
     CheckBox CreateSettingsToggle(bool value);
 }
 
+/// <summary>Optional access to the host's shared interface icons.</summary>
+public interface IPluginIconUi
+{
+    /// <summary>Draws a supported icon and returns false for an unknown identifier.</summary>
+    bool TryDrawIcon(Graphics graphics, string icon, RectangleF bounds, Color color);
+}
+
 public sealed record PluginCommand(string Id, PluginText Title, Func<CancellationToken, Task> ExecuteAsync)
 {
     /// <summary>Optional command that stays in the active F1 screenshot editor.</summary>

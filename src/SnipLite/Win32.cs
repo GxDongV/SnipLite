@@ -39,6 +39,21 @@ internal static class Win32
     [DllImport("user32.dll")]
     public static extern bool SetCursorPos(int x, int y);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT(Rectangle bounds)
+    {
+        public int Left = bounds.Left;
+        public int Top = bounds.Top;
+        public int Right = bounds.Right;
+        public int Bottom = bounds.Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool InvalidateRect(IntPtr window, in RECT bounds, bool erase);
+
+    internal static void InvalidateWithoutErasing(IntPtr window, Rectangle bounds) =>
+        InvalidateRect(window, new RECT(bounds), erase: false);
+
     public static Point CursorPosition()
     {
         GetCursorPos(out var p);

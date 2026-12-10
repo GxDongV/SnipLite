@@ -23,8 +23,10 @@ internal sealed partial class AppSettings
     public HashSet<string> HiddenToolbarButtons { get; set; } = new(StringComparer.Ordinal);
     public string[] ToolbarButtonOrder { get; set; } = [];
     public string LogLevel { get; set; } = "Normal";
-    public string InterfaceFont { get; set; } = "Microsoft YaHei UI";
-    public float InterfaceFontSize { get; set; } = 9;
+    internal const string DefaultInterfaceFont = "Microsoft YaHei UI";
+    internal const float DefaultInterfaceFontSize = 10;
+    public string InterfaceFont { get; set; } = DefaultInterfaceFont;
+    public float InterfaceFontSize { get; set; } = DefaultInterfaceFontSize;
     public string TrayIconStyle { get; set; } = "Auto";
     public string CustomTrayIcon { get; set; } = "";
     public bool ColorHex { get; set; }
@@ -61,6 +63,8 @@ internal sealed partial class AppSettings
     public bool MiddleClickExit { get; set; } = true;
     public CaptureAction EnterAction { get; set; } = CaptureAction.Copy;
     public bool EnterExit { get; set; } = true;
+    internal CaptureAction ToolbarEnterAction =>
+        !EnterExit && EnterAction is CaptureAction.Copy or CaptureAction.Pin ? CaptureAction.None : EnterAction;
     public bool CopyAndExitAfterCapture { get; set; }
     public bool PinShadow { get; set; } = true;
     public int PinShadowColor { get; set; } = Color.Black.ToArgb();

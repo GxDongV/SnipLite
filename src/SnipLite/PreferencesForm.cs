@@ -13,14 +13,14 @@ internal sealed partial class PreferencesForm : Form
     private const int SidebarW = 182;
     private const int FooterH = 56;         // footer zone below the page
     private const int PagePad = 6;
-    private const int LabelW = 244;
+    private int LabelW => Math.Clamp(ContentWidth() * 38 / Math.Max(1, Px(100)), 150, 244);
     private const int ControlGap = 12;
-    private const int RowH = 58;
+    private const int RowH = 54;
     private const int CheckH = 54;
     private const int CaptionH = 24;        // group caption
     private const int SectionGap = 22;      // between groups
     private const int HintH = 24;           // hint line
-    private const int ControlH = 32;
+    private int ControlH => Math.Max(32, (int)Math.Ceiling(Font.Height / _ui) + 8);
 
     private static Color Page => AppTheme.Current.Window;
     private static Color Chrome => AppTheme.Current.Window;
@@ -36,10 +36,14 @@ internal sealed partial class PreferencesForm : Form
     internal const int PluginsTab = 8;
     internal const int ControlTab = 5;
     private static readonly int[] NavigationOrder = { 0, 1, 2, 3, 4, 5, PluginsTab, 6, 7 };
-    private readonly List<(Rectangle Rect, int Index)> _tabRects = new();
+    private readonly FluentSettingsLayout.NavigationButton[] _navigation = new FluentSettingsLayout.NavigationButton[TabIcons.Length];
+    private readonly Dictionary<(int Page, int Subpage), (Point Scroll, int[] Focus)> _pagePositions = new();
+    private (int Page, int Subpage)? _shownPage;
 
     private readonly AppSettings _s;
     private Font? _interfaceFont;
+    private Font? _sectionFont;
+    private Font? _hintFont;
     private readonly Plugins.PluginManager? _plugins;
     public event Action? PluginRestartRequested;
     public event Action? AdministratorRestartReady;
@@ -50,11 +54,11 @@ internal sealed partial class PreferencesForm : Form
     private readonly Panel _page = new BufferedPage();
     private readonly Panel _layoutHeader = new BufferedPage { Visible = false };
     private readonly Button _reset = new FluentButton();
+    private readonly Dictionary<Control, Action<int>> _reflow = new();
 
     private float _ui = 1f;
     private int _selected;
     private int _startTab;
-    private int _hoverTab = -1;
     private bool _captions;
     private int _groups;
 
@@ -96,6 +100,16 @@ internal sealed partial class PreferencesForm : Form
         StyleButton(_reset, "恢复默认");
         _reset.Click += (_, _) => ResetAll();
 
+        for (var position = 0; position < NavigationOrder.Length; position++)
+        {
+            var index = NavigationOrder[position];
+            var button = new FluentSettingsLayout.NavigationButton(TabIcons[index]) { TabIndex = position };
+            button.Click += (_, _) => SelectTab(index);
+            Controls.Add(_navigation[index] = button);
+        }
+        _page.TabIndex = NavigationOrder.Length + 1;
+        _layoutHeader.TabIndex = NavigationOrder.Length;
+        _reset.TabIndex = NavigationOrder.Length + 2;
         Controls.Add(_page);
         Controls.Add(_layoutHeader);
         Controls.Add(_reset);
@@ -143,15 +157,26 @@ internal sealed partial class PreferencesForm : Form
         try { base.Dispose(disposing); }
         finally
         {
-            if (disposing) { _interfaceFont?.Dispose(); _interfaceFont = null; }
+            if (disposing)
+            {
+                _interfaceFont?.Dispose();
+                _sectionFont?.Dispose();
+                _hintFont?.Dispose();
+            }
         }
     }
 
     private void ApplyInterfaceFont()
     {
         var previous = _interfaceFont;
-        Font = _interfaceFont = _s.CreateInterfaceFont();
+        var section = _sectionFont;
+        var hint = _hintFont;
+        Font = _interfaceFont = InterfaceTypography.FromSettings(_s).CreateSettingsFont();
+        _sectionFont = new Font(Font, Font.FontFamily.IsStyleAvailable(FontStyle.Bold) ? FontStyle.Bold : FontStyle.Regular);
+        _hintFont = new Font(Font.FontFamily, Math.Max(7, Font.SizeInPoints - 1.5f));
         previous?.Dispose();
+        section?.Dispose();
+        hint?.Dispose();
     }
 
     // ---------------------------------------------------------------- layout
@@ -172,9 +197,7 @@ internal sealed partial class PreferencesForm : Form
         _ui = DeviceDpi / 96f;
         StyleButton(_reset, UiText.T("恢复默认", _s.DisplayLanguage));
 
-        var area = Screen.FromControl(this).WorkingArea;
-        ClientSize = new Size(Math.Min(Px(WinW), area.Width - Px(32)), Math.Min(Px(WinH), area.Height - Px(64)));
-        MinimumSize = SizeFromClientSize(new Size(Math.Min(Px(760), ClientSize.Width), Math.Min(Px(520), ClientSize.Height)));
+        FluentSettingsLayout.SizeWindow(this, new Size(WinW, WinH), new Size(760, 520), initial: true);
         PlaceChrome();
 
         _ready = true;
@@ -193,6 +216,15 @@ internal sealed partial class PreferencesForm : Form
 
     private void PlaceChrome()
     {
+        var navTop = Math.Min(Px(105), Math.Max(Px(70), ClientSize.Height - Px(400)));
+        var navStep = Math.Clamp((ClientSize.Height - navTop - Px(45)) / _navigation.Length, 1, Px(40));
+        for (var position = 0; position < NavigationOrder.Length; position++)
+        {
+            var index = NavigationOrder[position];
+            var y = navTop + position * navStep;
+            if (index is 6 or 7) y = Math.Max(y, ClientSize.Height - Px(128 - (index - 6) * 40));
+            _navigation[index].Bounds = new Rectangle(Px(10), y, Px(SidebarW - 20), Math.Max(1, navStep - Px(4)));
+        }
         var page = PageRect();
         _layoutHeader.Visible = IsLayoutPage;
         if (IsLayoutPage)
@@ -209,7 +241,7 @@ internal sealed partial class PreferencesForm : Form
             ClientSize.Width - Px(28) - _reset.Width,
             footer + Px(8),
             _reset.Width,
-            Px(32));
+            Math.Max(Px(32), Font.Height + Px(8)));
     }
 
     protected override void OnResize(EventArgs e)
@@ -219,14 +251,26 @@ internal sealed partial class PreferencesForm : Form
         if (!_ready) return;
 
         PlaceChrome();
+        ReflowPage();
+        Invalidate();
+    }
+
+    private void ReflowPage()
+    {
         // Resize existing controls in place so focus, edits, and pending updates survive.
         _page.SuspendLayout();
+        var delta = 0;
+        var width = ContentWidth();
         foreach (Control control in _page.Controls)
-            if (control is FluentSettingRow || control is Label { AutoSize: false })
-                control.Width = ContentWidth();
+        {
+            control.Top += delta;
+            if (!_reflow.TryGetValue(control, out var layout)) continue;
+            var height = control.Height;
+            layout(width);
+            delta += control.Height - height;
+        }
+        _page.AutoScrollMinSize = new Size(0, Math.Max(0, _page.AutoScrollMinSize.Height + delta));
         _page.ResumeLayout();
-        _tabRects.Clear();
-        Invalidate();
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -269,86 +313,12 @@ internal sealed partial class PreferencesForm : Form
         TextRenderer.DrawText(g, UiText.T(_tabs[_selected], _s.DisplayLanguage), headingFont,
             new Rectangle(PageRect().X + Px(PagePad), Px(20), PageRect().Width, Px(44)), Ink, TextFormatFlags.VerticalCenter);
 
-        if (_tabRects.Count == 0) LayoutTabs(g);
-
-        foreach (var (rect, index) in _tabRects)
-        {
-            FluentSettingsLayout.DrawNavigationItem(g, rect, UiText.T(_tabs[index], _s.DisplayLanguage),
-                TabIcons[index], Font, _ui, index == _selected, index == _hoverTab);
-        }
         TextRenderer.DrawText(g, AppInfo.Version, Font, new Rectangle(Px(24), ClientSize.Height - Px(34), Px(130), Px(20)), Hint);
         var footerY = ClientSize.Height - Px(FooterH) + Px(13);
         FluentIcons.Draw(g, "check", new Rectangle(PageRect().X + Px(6), footerY, Px(17), Px(17)), palette.Accent);
         var themeText = palette.HighContrast ? "跟随 Windows · 高对比度" : palette.Dark ? "跟随 Windows · 深色" : "跟随 Windows · 浅色";
         TextRenderer.DrawText(g, UiText.T(themeText, _s.DisplayLanguage), Font,
             new Rectangle(PageRect().X + Px(30), footerY - Px(2), Px(260), Px(23)), Muted, TextFormatFlags.VerticalCenter);
-    }
-
-    private void LayoutTabs(Graphics g)
-    {
-        _tabRects.Clear();
-
-        for (var i = 0; i < _tabs.Length; i++)
-        {
-            var y = i < 6 ? Px(105 + i * 40) : i == PluginsTab ? Px(345) : ClientSize.Height - Px(128 - (i - 6) * 40);
-            _tabRects.Add((new Rectangle(Px(10), y, Px(SidebarW - 20), Px(36)), i));
-        }
-    }
-
-    // ------------------------------------------------------------ hit testing
-
-    protected override void OnMouseMove(MouseEventArgs e)
-    {
-        base.OnMouseMove(e);
-
-        var hover = _tabRects.FindIndex(t => t.Rect.Contains(e.Location));
-
-        if (hover == _hoverTab) return;
-
-        var previous = _hoverTab;
-        _hoverTab = hover;
-        Cursor = hover >= 0 ? Cursors.Hand : Cursors.Default;
-        InvalidateTab(previous);
-        InvalidateTab(hover);
-    }
-
-    protected override void OnMouseLeave(EventArgs e)
-    {
-        base.OnMouseLeave(e);
-
-        if (_hoverTab < 0) return;
-
-        var previous = _hoverTab;
-        _hoverTab = -1;
-        InvalidateTab(previous);
-    }
-
-    private void InvalidateTab(int index)
-    {
-        if (index < 0 || index >= _tabRects.Count) return;
-        var rect = _tabRects[index].Rect; rect.Inflate(2, 2); rect.Height++;
-        Invalidate(rect);
-    }
-    protected override void OnFontChanged(EventArgs e)
-    {
-        base.OnFontChanged(e);
-        if (!_ready) return;
-        _tabRects.Clear(); Invalidate();
-    }
-
-    protected override void OnMouseDown(MouseEventArgs e)
-    {
-        base.OnMouseDown(e);
-
-        if (e.Button != MouseButtons.Left) return;
-
-        foreach (var (rect, index) in _tabRects)
-        {
-            if (!rect.Contains(e.Location)) continue;
-
-            if (index != _selected) ShowTab(index);
-            return;
-        }
     }
 
     /// <summary>Switch pages from outside (the tray "帮助" entry opens 关于).</summary>
@@ -364,6 +334,30 @@ internal sealed partial class PreferencesForm : Form
         if (index != _selected) ShowTab(index);
     }
     internal void SelectSubPage(int tab, int sub) { _subPages[tab] = sub; ShowTab(tab); }
+
+    private int[] FocusPath()
+    {
+        Control parent = _layoutHeader.ContainsFocus ? _layoutHeader : _page;
+        if (!parent.ContainsFocus) return [];
+        var path = new List<int> { parent == _layoutHeader ? 1 : 0 };
+        while (parent.Controls.Cast<Control>().FirstOrDefault(child => child.ContainsFocus) is { } focused)
+        {
+            path.Add(parent.Controls.IndexOf(focused));
+            parent = focused;
+        }
+        return path.ToArray();
+    }
+
+    private bool RestoreFocus(int[] path)
+    {
+        Control target = path[0] == 1 ? _layoutHeader : _page;
+        foreach (var index in path.Skip(1))
+        {
+            if (index >= target.Controls.Count) return false;
+            target = target.Controls[index];
+        }
+        return target.CanSelect && target.Focus();
+    }
     internal void RefreshPlugins()
     {
         if (!_ready || IsDisposed || !IsHandleCreated) return;
@@ -379,9 +373,7 @@ internal sealed partial class PreferencesForm : Form
                 RefreshHotkeyRows();
                 return;
             }
-            var scroll = _page.AutoScrollPosition;
             ShowTab(_selected);
-            _page.AutoScrollPosition = new Point(-scroll.X, -scroll.Y);
         });
     }
 
@@ -391,10 +383,24 @@ internal sealed partial class PreferencesForm : Form
     {
         if (!_ready) return;
 
+        var restoreFocus = _page.ContainsFocus || _layoutHeader.ContainsFocus;
+        if (_shownPage is { } previous)
+        {
+            var position = _page.AutoScrollPosition;
+            var focus = FocusPath();
+            if (focus.Length == 0 && _pagePositions.TryGetValue(previous, out var saved)) focus = saved.Focus;
+            _pagePositions[previous] = (new Point(-position.X, -position.Y), focus);
+        }
         _selected = index;
-        _tabRects.Clear();
+        _shownPage = (index, _subPages[index]);
+        for (var i = 0; i < _navigation.Length; i++)
+        {
+            _navigation[i].Text = _navigation[i].AccessibleName = UiText.T(_tabs[i], _s.DisplayLanguage);
+            _navigation[i].Selected = i == index;
+        }
         _sectionProperties.Clear();
         _hotkeyRowUpdates.Clear();
+        _reflow.Clear();
         _page.AutoScrollPosition = Point.Empty;
 
         _page.SuspendLayout();
@@ -427,7 +433,6 @@ internal sealed partial class PreferencesForm : Form
             default: BuildAbout(); break;
         }
 
-        _page.AutoScrollMinSize = new Size(0, _y + Px(PagePad));
         _page.ResumeLayout();
         _layoutHeader.ResumeLayout();
         UiText.Apply(_page, _s.DisplayLanguage);
@@ -437,8 +442,16 @@ internal sealed partial class PreferencesForm : Form
             UiText.Apply(_layoutHeader, _s.DisplayLanguage);
             AppTheme.Apply(_layoutHeader);
         }
+        ReflowPage();
         _reset.Visible = index <= 5;
-        ActiveControl = null;
+        var hasPosition = _pagePositions.TryGetValue(_shownPage.Value, out var state);
+        if (restoreFocus && !(hasPosition && state.Focus.Length > 0 && RestoreFocus(state.Focus)))
+        {
+            if (!_layoutHeader.SelectNextControl(null, true, true, true, false)
+                && !_page.SelectNextControl(null, true, true, true, false))
+                _navigation[index].Focus();
+        }
+        if (hasPosition) _page.AutoScrollPosition = state.Scroll;
         Invalidate();
     }
 
@@ -542,8 +555,7 @@ internal sealed partial class PreferencesForm : Form
 
     /// <summary>Width of the page's content column.</summary>
     // Keep two-column forms readable. Layout's single-column switches fit the viewport.
-    private int ContentWidth() => (IsLayoutPage ? PageRect().Width : Math.Max(PageRect().Width, Px(WinW - SidebarW - 44)))
-        - Px(PagePad * 2) - SystemInformation.VerticalScrollBarWidth;
+    private int ContentWidth() => Math.Max(1, PageRect().Width - Px(PagePad * 2) - SystemInformation.VerticalScrollBarWidth);
 
     /// <summary>Width left for a field that starts in the control column.</summary>
     private int FillWidth() => ContentWidth() - Px(LabelW + ControlGap + 16);
@@ -558,17 +570,20 @@ internal sealed partial class PreferencesForm : Form
 
         if (_captions)
         {
-            _page.Controls.Add(new Label
+            var heading = new Label
             {
                 Text = title,
+                Font = _sectionFont,
                 AutoSize = false,
-                Bounds = new Rectangle(_labelX, _y, ContentWidth(), Px(18)),
+                Bounds = new Rectangle(_labelX, _y, ContentWidth(), Math.Max(Px(20), _sectionFont!.Height)),
                 ForeColor = Muted,
                 BackColor = Page,
                 TextAlign = ContentAlignment.MiddleLeft
-            });
+            };
+            _page.Controls.Add(heading);
+            _reflow.Add(heading, width => heading.Width = width);
 
-            _y += Px(CaptionH);
+            _y += Math.Max(Px(CaptionH), _sectionFont!.Height + Px(4));
         }
 
         content();
@@ -652,30 +667,34 @@ internal sealed partial class PreferencesForm : Form
     }
     private FluentSettingRow Row(string label, params Control[] controls) => SettingRow(label, null, null, controls);
 
-    private FluentSettingRow SettingRow(string label, string? iconId, Image? icon, params Control[] controls)
+    private FluentSettingRow SettingRow(string label, string? iconId, Image? icon, params Control[] controls) =>
+        AddSettingRow(label, iconId, icon, false, controls);
+
+    private FluentSettingRow AddSettingRow(string label, string? iconId, Image? icon, bool fillFirst, Control[] controls)
     {
-        var height = Math.Max(Px(RowH), controls.Select(c => c.Height + Px(22)).DefaultIfEmpty(0).Max());
-        var card = NewSettingRow(height);
+        var card = NewSettingRow(Px(RowH));
+        Label? title = null;
         if (label.Length > 0)
         {
             AddRowIcon(card, label, iconId, icon);
-            card.Controls.Add(new Label { Text = label, AutoSize = false, AutoEllipsis = true, Bounds = new Rectangle(Px(48), Px(6), Px(LabelW - 52), height - Px(12)),
-                TextAlign = ContentAlignment.MiddleLeft, ForeColor = Ink, BackColor = Color.Transparent });
+            title = new Label { Text = label, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Ink, BackColor = Color.Transparent };
+            card.Controls.Add(title);
         }
-        var x = Px(LabelW + ControlGap);
-        foreach (var original in controls)
+        var fields = new (Control Control, int Width)[controls.Length];
+        for (var i = 0; i < controls.Length; i++)
         {
+            var original = controls[i];
             if (string.IsNullOrEmpty(original.AccessibleName)) original.AccessibleName = label;
             var control = original is TextBoxBase or NumericUpDown ? new FluentInputFrame(original) { Height = Px(ControlH) } : original;
-            control.Location = new Point(x, Math.Max(0, (height - control.Height) / 2));
-            if (control.Width > card.Width - x - Px(14)) control.Width = Math.Max(Px(40), card.Width - x - Px(14));
             if (string.IsNullOrEmpty(control.AccessibleName)) control.AccessibleName = label;
             card.Controls.Add(control);
-            if (controls.Length == 1 && original is TextBoxBase or LinkLabel { AutoSize: false })
-                control.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            x += control.Width + Px(ControlGap);
+            fields[i] = (control, control.Width);
         }
-        _y += height + Px(6);
+        var stretch = fillFirst || controls.Length == 1 && controls[0] is (TextBoxBase or LinkLabel { AutoSize: false });
+        void Layout(int width) => FluentSettingsLayout.LayoutRow(card, title, fields, width, Px(LabelW + ControlGap), _ui, stretch);
+        _reflow[card] = Layout;
+        Layout(ContentWidth());
+        _y += card.Height + Px(6);
         return card;
     }
 
@@ -683,6 +702,7 @@ internal sealed partial class PreferencesForm : Form
     {
         var row = new FluentSettingRow { Bounds = new Rectangle(_labelX, _y, ContentWidth(), height) };
         _page.Controls.Add(row);
+        _reflow.Add(row, width => row.Width = width);
         return row;
     }
 
@@ -702,26 +722,7 @@ internal sealed partial class PreferencesForm : Form
     /// <summary>A row whose first control stretches to fill the remaining width.</summary>
     private void RowFill(string label, Control fill, params Control[] trailing)
     {
-        var used = 0;
-
-        foreach (var control in trailing)
-            used += control.Width + Px(ControlGap);
-
-        fill.Width = Math.Max(Px(120), FillWidth() - used);
-
-        var all = new Control[trailing.Length + 1];
-        all[0] = fill;
-        trailing.CopyTo(all, 1);
-
-        var row = Row(label, all);
-        Control RowControl(Control control)
-        {
-            while (control.Parent != row) control = control.Parent!;
-            return control;
-        }
-        RowControl(fill).Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-        foreach (var control in trailing)
-            RowControl(control).Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        AddSettingRow(label, null, null, true, [fill, .. trailing]);
     }
 
     private void Check(string text, bool value, Action<bool> onChange, string? iconId = null, Image? pluginIcon = null)
@@ -762,20 +763,21 @@ internal sealed partial class PreferencesForm : Form
     {
         _y += Px(4);
         text = UiText.T(text, _s.DisplayLanguage);
-        var height = Math.Max(Px(22), TextRenderer.MeasureText(text, Font,
-            new Size(ContentWidth(), int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + Px(4));
-
-        _page.Controls.Add(new Label
+        var hint = new Label
         {
             Text = text,
+            Font = _hintFont,
             AutoSize = false,
-            Bounds = new Rectangle(_labelX, _y, ContentWidth(), height),
+            Location = new Point(_labelX, _y),
             TextAlign = ContentAlignment.MiddleLeft,
             ForeColor = Hint,
             BackColor = Page
-        });
-
-        _y += height + Px(2);
+        };
+        _page.Controls.Add(hint);
+        void Layout(int width) => hint.Size = new Size(width, Math.Max(Px(22), FluentSettingsLayout.TextHeight(hint, width) + Px(4)));
+        _reflow.Add(hint, Layout);
+        Layout(ContentWidth());
+        _y += hint.Height + Px(2);
     }
 
     private static Control MakeStatic(string text) => new Label
@@ -789,12 +791,16 @@ internal sealed partial class PreferencesForm : Form
 
     /// <summary>A themed selection field shared with the capture toolbar.</summary>
     private Button MakeChooser(string[] options, int selected, Action<int> onChange)
+        => StyleChooser(FluentChooser.Create(options, selected, onChange, IsLanguageList(options)));
+
+    private Button MakeChooser(string[] options, Func<int> selected, Action<int> onChange)
+        => StyleChooser(FluentChooser.Create(options, selected, onChange, IsLanguageList(options)));
+
+    private static bool IsLanguageList(string[] options) => options.SequenceEqual(new[] { UiText.T("跟随系统") }
+        .Concat(Localization.LanguageService.Languages.Select(l => l.NativeName)));
+
+    private Button StyleChooser(Button button)
     {
-        // Language names stay in their native scripts so users can always find their language.
-        var nativeLanguages = options.SequenceEqual(new[] { UiText.T("跟随系统") }
-            .Concat(Localization.LanguageService.Languages.Select(l => l.NativeName)));
-        if (!nativeLanguages) options = options.Select(option => UiText.T(option, _s.DisplayLanguage)).ToArray();
-        var button = FluentChooser.Create(options, selected, onChange, nativeLanguages);
         button.Size = new Size(Px(190), Px(ControlH));
         return button;
     }

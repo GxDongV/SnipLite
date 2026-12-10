@@ -1,10 +1,20 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace SnipLite;
 
 internal sealed class DesktopTargets
 {
+    internal readonly record struct NativeHit(IntPtr Window, IntPtr Child, Rectangle WindowBounds, Rectangle Bounds);
+    private readonly record struct ChildCandidate(IntPtr Handle, Rectangle Bounds);
+    private const int MaxChildDepth = 32;
+    private const uint NextSibling = 2;
+    private const uint FirstChild = 5;
+    private const int ExtendedFrameBounds = 9;
+
     private readonly List<(IntPtr Handle, Rectangle Bounds)> _windows = new();
+    private readonly ConcurrentDictionary<IntPtr, Dictionary<IntPtr, ChildCandidate[]>> _preparedChildren = new();
     public DesktopTargets()
     {
         EnumWindows((handle, _) =>
@@ -15,49 +25,69 @@ internal sealed class DesktopTargets
             // They must not hide the real application in the snapshot's Z-order.
             if ((GetWindowLongPtr(handle, -20).ToInt64() & 0x20) != 0) return true;
             if (DwmGetWindowAttribute(handle, 14, out int cloaked, sizeof(int)) == 0 && cloaked != 0) return true;
-            if (!GetWindowRect(handle, out var rect)) return true;
+            // DWM supplies the visible frame in screen pixels without the invisible resize border.
+            if ((DwmGetWindowAttribute(handle, ExtendedFrameBounds, out RECT rect, Marshal.SizeOf<RECT>()) != 0
+                || rect.Right <= rect.Left || rect.Bottom <= rect.Top) && !GetWindowRect(handle, out rect))
+                return true;
             var bounds = Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
             if (bounds.Width > 1 && bounds.Height > 1) _windows.Add((handle, bounds));
             return true;
         }, IntPtr.Zero);
     }
-    public Rectangle At(Point point, bool elements, bool includeAutomation = true, ISet<Rectangle>? candidates = null)
+
+    internal void PrepareChildren(Point pointer, CancellationToken cancellationToken)
     {
-        var window = _windows.FirstOrDefault(window => window.Bounds.Contains(point));
-        if (window.Handle == IntPtr.Zero) return Rectangle.Empty;
-        if (!elements) return window.Bounds;
-        var native = NativeChildBounds(window.Handle, point, window.Bounds, out _, candidates);
-        if (!includeAutomation) return native;
-        var best = AccessibleAt(point, candidates);
-        var automation = AutomationAt(point, candidates);
-        return !automation.IsEmpty && (long)automation.Width * automation.Height < (long)best.Width * best.Height ? automation : best;
+        var timer = Stopwatch.StartNew();
+        var remaining = 4096;
+        bool HasBudget() => !cancellationToken.IsCancellationRequested && remaining > 0 && timer.ElapsedMilliseconds < 250;
+
+        // Make the window beneath the initial pointer available first, then prepare the rest in Z-order.
+        foreach (var (window, bounds) in _windows.OrderByDescending(window => window.Bounds.Contains(pointer)))
+        {
+            if (!HasBudget()) return;
+            var snapshot = new Dictionary<IntPtr, ChildCandidate[]>();
+            if (ReadChildren(window, bounds, 0)) _preparedChildren.TryAdd(window, snapshot);
+
+            bool ReadChildren(IntPtr parent, Rectangle parentBounds, int depth)
+            {
+                if (depth >= MaxChildDepth) return true;
+                var children = new List<ChildCandidate>();
+                for (var child = Win32.GetWindow(parent, FirstChild); child != IntPtr.Zero;
+                    child = Win32.GetWindow(child, NextSibling))
+                {
+                    if (!HasBudget()) return false;
+                    remaining--;
+                    if (!IsWindowVisible(child) || !GetWindowRect(child, out var rect)) continue;
+                    var bounds = Rectangle.Intersect(parentBounds, Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom));
+                    if (bounds.Width <= 1 || bounds.Height <= 1) continue;
+                    children.Add(new ChildCandidate(child, bounds));
+                    if (!ReadChildren(child, bounds, depth + 1)) return false;
+                }
+                if (children.Count > 0) snapshot[parent] = children.ToArray();
+                return true;
+            }
+        }
     }
-    public Rectangle AccessibleAt(Point point, ISet<Rectangle>? candidates = null)
+
+    public NativeHit NativeAt(Point point, bool elements, ISet<Rectangle>? candidates = null)
     {
         var window = _windows.FirstOrDefault(window => window.Bounds.Contains(point));
-        if (window.Handle == IntPtr.Zero) return Rectangle.Empty;
-        var native = NativeChildBounds(window.Handle, point, window.Bounds, out var childHandle);
-        var best = native.IsEmpty ? window.Bounds : native;
+        if (window.Handle == IntPtr.Zero) return default;
+        if (!elements) return new NativeHit(window.Handle, window.Handle, window.Bounds, window.Bounds);
+        _preparedChildren.TryGetValue(window.Handle, out var snapshot);
+        var bounds = NativeChildBounds(window.Handle, point, window.Bounds, out var child, candidates, snapshot);
+        return new NativeHit(window.Handle, child, window.Bounds, bounds);
+    }
+
+    public static Rectangle AccessibleAt(NativeHit hit, Point point, ISet<Rectangle> candidates)
+    {
         // Some providers expose hit testing only from their own native content
         // HWND. Query it as well as the top-level window, without hitting the overlay.
-        best = AccessibleBounds(childHandle, point, window.Bounds, best, candidates);
-        if (childHandle != window.Handle) best = AccessibleBounds(window.Handle, point, window.Bounds, best, candidates);
+        var best = AccessibleBounds(hit.Child, point, hit.WindowBounds, hit.Bounds, candidates);
+        if (hit.Child != hit.Window) best = AccessibleBounds(hit.Window, point, hit.WindowBounds, best, candidates);
         return best;
     }
-    public Rectangle AutomationAt(Point point, ISet<Rectangle>? candidates = null)
-    {
-        var window = _windows.FirstOrDefault(window => window.Bounds.Contains(point));
-        if (window.Handle == IntPtr.Zero) return Rectangle.Empty;
-        var best = NativeChildBounds(window.Handle, point, window.Bounds, out var childHandle);
-        var automation = NativeUiAutomation.Bounds(childHandle, point, window.Bounds, candidates);
-        if (!automation.IsEmpty && (long)automation.Width * automation.Height < (long)best.Width * best.Height) best = automation;
-        if (childHandle != window.Handle)
-        {
-            automation = NativeUiAutomation.Bounds(window.Handle, point, window.Bounds, candidates);
-            if (!automation.IsEmpty && (long)automation.Width * automation.Height < (long)best.Width * best.Height) best = automation;
-        }
-        return best;
-    }
+
     internal string Describe(Point point) => string.Join("; ", _windows.Where(window => window.Bounds.Contains(point)).Take(6).Select(window =>
     {
         var name = new System.Text.StringBuilder(128); GetClassName(window.Handle, name, name.Capacity);
@@ -103,26 +133,35 @@ internal sealed class DesktopTargets
         return best;
     }
     private static Rectangle NativeChildBounds(IntPtr root, Point point, Rectangle window, out IntPtr childHandle,
-        ISet<Rectangle>? candidates = null)
+        ISet<Rectangle>? candidates, Dictionary<IntPtr, ChildCandidate[]>? snapshot)
     {
         childHandle = root;
         var current = root; var best = window;
         candidates?.Add(window);
-        for (var depth = 0; depth < 32; depth++)
+        for (var depth = 0; depth < MaxChildDepth; depth++)
         {
-            var local = new POINT { X = point.X, Y = point.Y };
-            if (!ScreenToClient(current, ref local)) break;
-            // Disabled controls still make valid screenshot targets. Transparent
-            // containers may own visible children, so descend through them too.
-            var child = ChildWindowFromPointEx(current, local, 0x0001);
-            if (child == IntPtr.Zero || child == current) break;
-            if (!GetWindowRect(child, out var r)) break;
-            var candidate = Rectangle.Intersect(window, Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom));
-            if (!candidate.Contains(point) || candidate.Width <= 1 || candidate.Height <= 1) break;
-            candidates?.Add(candidate);
-            best = candidate; current = child; childHandle = child;
+            var child = snapshot is null
+                ? LiveChild(current, point, best)
+                : snapshot.TryGetValue(current, out var children)
+                    ? Array.Find(children, candidate => candidate.Bounds.Contains(point))
+                    : default;
+            if (child.Handle == IntPtr.Zero) break;
+            candidates?.Add(child.Bounds);
+            best = child.Bounds;
+            current = childHandle = child.Handle;
         }
         return best;
+    }
+
+    private static ChildCandidate LiveChild(IntPtr parent, Point point, Rectangle parentBounds)
+    {
+        var local = new POINT { X = point.X, Y = point.Y };
+        if (!ScreenToClient(parent, ref local)) return default;
+        // Disabled controls and transparent containers are also valid capture targets.
+        var child = ChildWindowFromPointEx(parent, local, 0x0001);
+        if (child == IntPtr.Zero || child == parent || !GetWindowRect(child, out var rect)) return default;
+        var bounds = Rectangle.Intersect(parentBounds, Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom));
+        return bounds.Width > 1 && bounds.Height > 1 && bounds.Contains(point) ? new ChildCandidate(child, bounds) : default;
     }
     private delegate bool EnumProc(IntPtr window, IntPtr parameter);
     [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
@@ -137,6 +176,7 @@ internal sealed class DesktopTargets
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out RECT rect);
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out RECT value, int size);
     [DllImport("oleacc.dll")] private static extern int AccessibleObjectFromWindow(IntPtr window, uint objectId, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out Accessibility.IAccessible? accessible);
 }
 

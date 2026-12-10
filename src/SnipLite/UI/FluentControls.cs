@@ -116,6 +116,9 @@ internal sealed class FluentInputFrame : UserControl
 internal sealed class FluentButton : Button
 {
     private bool _hover;
+    private bool _pressed;
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal bool AccentAction { get; set; }
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal bool DropDown { get; set; }
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -129,18 +132,31 @@ internal sealed class FluentButton : Button
     }
     protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if (AccentAction && e.Button == MouseButtons.Left) { _pressed = true; Invalidate(); }
+        base.OnMouseDown(e);
+    }
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        if (_pressed) { _pressed = false; Invalidate(); }
+        base.OnMouseCaptureChanged(e);
+    }
     protected override void OnPaint(PaintEventArgs e)
     {
         var p = AppTheme.Current; var s = DeviceDpi / 96f; var g = e.Graphics;
         g.Clear(BackdropColor?.Invoke() ?? Parent?.BackColor ?? p.Window);
         g.PixelOffsetMode = PixelOffsetMode.Half;
-        var surface = Selected ? p.AccentSoft : _hover ? p.Hover : BackColor;
+        var surface = AccentAction && _hover && !Selected
+            ? (_pressed ? FlatAppearance.MouseDownBackColor : FlatAppearance.MouseOverBackColor)
+            : FluentDrawing.ButtonSurface(BackColor, Selected, _hover, _hover && MouseButtons == MouseButtons.Left);
         var border = Selected ? p.Accent : p.Border;
         var text = DropDown ? FluentChooser.DrawField(g, ClientRectangle, s, surface, border)
             : Rectangle.Inflate(ClientRectangle, -(int)(9 * s), 0);
         if (!DropDown) FluentDrawing.Surface(g, ClientRectangle, 5 * s, surface, border);
         var alignment = TextAlign == ContentAlignment.MiddleLeft ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter;
-        TextRenderer.DrawText(g, Text, Font, text, Enabled ? Selected ? p.Accent : ForeColor : p.Disabled,
+        var foreground = p.HighContrast && surface == p.Hover ? p.OnAccent : Selected ? p.Accent : ForeColor;
+        TextRenderer.DrawText(g, Text, Font, text, Enabled ? foreground : p.Disabled,
             alignment | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, -4, -4), p.Text, surface);
     }
@@ -204,10 +220,19 @@ internal sealed class FluentToolbar : FlowLayoutPanel
 internal sealed class FluentToolbarButton : Button
 {
     private bool _hover;
+    private bool _pressed;
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal string IconId { get; set; } = "";
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-    internal bool Selected { get; set; }
+    internal bool Selected
+    {
+        get;
+        set { field = value; Invalidate(); }
+    }
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal Func<Color>? BackdropColor { get; init; }
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal Color Accent { get; init; } = AnnotationBar.DefaultAccent;
     public FluentToolbarButton()
     {
         AutoSize = false; FlatStyle = FlatStyle.Flat; UseVisualStyleBackColor = false;
@@ -217,20 +242,35 @@ internal sealed class FluentToolbarButton : Button
     protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
     protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button == MouseButtons.Left) { _pressed = true; Invalidate(); }
+    }
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        _pressed = false;
+        Invalidate();
+        base.OnMouseUp(e);
+    }
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        base.OnMouseCaptureChanged(e);
+        if (!Capture && _pressed) { _pressed = false; Invalidate(); }
+    }
     protected override void OnPaint(PaintEventArgs e)
     {
         var p = AppTheme.Current; var scale = DeviceDpi / 96f; var g = e.Graphics;
-        var background = Parent?.BackColor ?? p.Window;
-        g.Clear(background); g.SmoothingMode = SmoothingMode.AntiAlias;
-        if (Selected || _hover && Enabled)
-            FluentDrawing.Surface(g, RectangleF.Inflate(ClientRectangle, -2 * scale, -2 * scale), 5 * scale,
-                Selected ? p.AccentSoft : p.Hover);
-        var color = !Enabled ? p.Disabled : Selected ? p.Accent : p.Text;
+        g.Clear(BackdropColor?.Invoke() ?? Parent?.BackColor ?? p.Window);
+        var highlighted = Enabled && (Selected || _hover);
+        FluentDrawing.ToolbarButton(g, ClientRectangle, scale, Enabled && Selected, Enabled && _hover,
+            Enabled && _hover && _pressed, Focused && ShowFocusCues);
+        var color = !Enabled ? p.Disabled : p.HighContrast && highlighted ? p.OnAccent
+            : Selected ? AppTheme.AdaptAccent(Accent) : p.Text;
         if (IconId.Length > 0)
             FluentIcons.Draw(g, IconId, new RectangleF((Width - 20 * scale) / 2, (Height - 20 * scale) / 2, 20 * scale, 20 * scale), color);
         else TextRenderer.DrawText(g, Text, Font, ClientRectangle, color,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-        if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, -3, -3), color, background);
     }
 }
 

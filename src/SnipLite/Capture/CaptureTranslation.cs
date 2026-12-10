@@ -19,7 +19,7 @@ internal sealed partial class CaptureForm
     {
         if (_translationPanel is not null) return;
         _translationPanel = new TranslationPanel(Ui, _settings.TranslationSourceLanguage, _settings.TranslationTargetLanguage,
-            _settings.Accent, _settings.TranslationProvider) { Visible = false };
+            _settings.Accent, _settings.TranslationProvider, _bar.Typography) { Visible = false };
         _translationPanel.ProviderRequested += SwitchTranslationProvider;
         _translationPanel.LanguagesChanged += swapped =>
         {

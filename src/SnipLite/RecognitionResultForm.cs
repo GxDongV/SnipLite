@@ -18,12 +18,16 @@ internal sealed class RecognitionResultForm : Form
     private readonly Label _count;
     private readonly Panel _icon;
     private readonly string _result;
+    private readonly Font _interfaceFont;
+    private readonly Font _titleFont;
+    private bool? _copySucceeded;
 
-    public RecognitionResultForm(string result)
+    public RecognitionResultForm(string result, AppSettings? settings = null)
     {
         _result = result;
         Text = UiText.T("识别结果");
-        Font = new Font("Microsoft YaHei UI", 9.5f);
+        Font = _interfaceFont = InterfaceTypography.FromSettings(settings).CreateFont();
+        _titleFont = new Font(Font.FontFamily, Font.Size * 1.45f, FontStyle.Bold);
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Color.White;
         ForeColor = Ink;
@@ -40,7 +44,7 @@ internal sealed class RecognitionResultForm : Form
         _header = new Panel { BackColor = Color.White };
         _icon = new Panel { BackColor = Color.FromArgb(234, 245, 255) };
         _icon.Paint += DrawQrIcon;
-        _title = new Label { Text = UiText.T("识别成功"), Font = new Font(Font.FontFamily, 15f, FontStyle.Bold) };
+        _title = new Label { Text = UiText.T("识别成功"), Font = _titleFont };
         _subtitle = new Label { Text = UiText.T("二维码 / 条码内容"), ForeColor = Muted };
         _header.Controls.AddRange(new Control[] { _icon, _title, _subtitle });
 
@@ -76,11 +80,15 @@ internal sealed class RecognitionResultForm : Form
     private void ApplyTheme()
     {
         AppTheme.Apply(this);
-        BackColor = _header.BackColor = AppTheme.Current.Window;
-        _card.BackColor = _content.BackColor = AppTheme.Current.Card;
-        _icon.BackColor = AppTheme.Current.AccentSoft;
-        _subtitle.ForeColor = _kind.ForeColor = _count.ForeColor = _status.ForeColor = Muted;
-        _copy.BackColor = Accent; _copy.ForeColor = AppTheme.Current.OnAccent;
+        var palette = AppTheme.Current;
+        BackColor = _header.BackColor = palette.Window;
+        _card.BackColor = _content.BackColor = palette.Card;
+        _icon.BackColor = palette.AccentSoft;
+        _subtitle.ForeColor = _kind.ForeColor = _count.ForeColor = Muted;
+        (_copy.BackColor, _copy.ForeColor) = AppTheme.AccentButtonColors(palette.Accent);
+        _copy.FlatAppearance.MouseOverBackColor = palette.AccentHover;
+        _copy.FlatAppearance.MouseDownBackColor = palette.AccentPressed;
+        UpdateCopyFeedback();
         AppTheme.ApplyWindow(this);
     }
 
@@ -88,7 +96,11 @@ internal sealed class RecognitionResultForm : Form
     protected override void Dispose(bool disposing)
     {
         if (disposing) AppTheme.Changed -= ApplyTheme;
-        base.Dispose(disposing);
+        try { base.Dispose(disposing); }
+        finally
+        {
+            if (disposing) { _titleFont.Dispose(); _interfaceFont.Dispose(); }
+        }
     }
 
     private int Px(int value) => (int)Math.Round(value * DeviceDpi / 96f);
@@ -111,40 +123,47 @@ internal sealed class RecognitionResultForm : Form
         base.OnLayout(e);
         if (_header is null || _status is null) return;
         var pad = Px(24);
-        var width = ClientSize.Width - pad * 2;
-        _header.SetBounds(pad, Px(22), width, Px(56));
+        var width = Math.Max(Px(40), ClientSize.Width - pad * 2);
+        var titleHeight = Math.Max(Px(32), _title.Font.Height + Px(2));
+        var subtitleHeight = Math.Max(Px(20), _subtitle.Font.Height + Px(2));
+        _header.SetBounds(pad, Px(22), width, titleHeight + subtitleHeight + Px(4));
         _icon.SetBounds(0, Px(2), Px(48), Px(48));
-        _title.SetBounds(Px(64), 0, width - Px(64), Px(32));
-        _subtitle.SetBounds(Px(64), Px(36), width - Px(64), Px(20));
+        _title.SetBounds(Px(64), 0, Math.Max(1, width - Px(64)), titleHeight);
+        _subtitle.SetBounds(Px(64), titleHeight + Px(4), Math.Max(1, width - Px(64)), subtitleHeight);
 
-        var footer = ClientSize.Height - Px(60);
-        _card.SetBounds(pad, Px(96), width, Math.Max(Px(70), footer - Px(116)));
-        _kind.SetBounds(Px(16), Px(14), width / 2, Px(22));
-        _count.SetBounds(width / 2, Px(14), width / 2 - Px(16), Px(22));
-        _content.SetBounds(Px(16), Px(46), width - Px(32), Math.Max(Px(22), _card.Height - Px(62)));
+        var buttonHeight = Math.Max(Px(36), Font.Height + Px(10));
+        var footer = ClientSize.Height - pad - buttonHeight;
+        var copyWidth = Math.Min(width / 2, Math.Max(Px(112), Math.Max(
+            TextRenderer.MeasureText(UiText.T("复制内容"), Font).Width, TextRenderer.MeasureText(UiText.T("已复制"), Font).Width) + Px(18)));
+        var closeWidth = Math.Min(width / 3, Math.Max(Px(76), TextRenderer.MeasureText(_close.Text, Font).Width + Px(18)));
+        var statusWidth = width - copyWidth - closeWidth - Px(24);
+        var statusInline = statusWidth >= TextRenderer.MeasureText(UiText.T("已复制到剪贴板"), Font).Width;
+        var statusHeight = Math.Max(Px(24), Font.Height + Px(4));
+        var cardTop = _header.Bottom + Px(18);
+        var cardBottom = footer - (statusInline ? Px(20) : statusHeight + Px(12));
+        _card.SetBounds(pad, cardTop, width, Math.Max(Px(70), cardBottom - cardTop));
+        var metadataHeight = Math.Max(Px(22), Font.Height + Px(4));
+        _kind.SetBounds(Px(16), Px(14), width / 2, metadataHeight);
+        _count.SetBounds(width / 2, Px(14), Math.Max(1, width / 2 - Px(16)), metadataHeight);
+        var contentTop = _kind.Bottom + Px(10);
+        _content.SetBounds(Px(16), contentTop, Math.Max(1, width - Px(32)), Math.Max(Px(22), _card.Height - contentTop - Px(16)));
         var textHeight = TextRenderer.MeasureText(_result, _content.Font,
             new Size(Math.Max(1, _content.Width - SystemInformation.VerticalScrollBarWidth), int.MaxValue),
             TextFormatFlags.TextBoxControl | TextFormatFlags.WordBreak | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Height;
         _content.ScrollBars = textHeight > _content.Height ? ScrollBars.Vertical : ScrollBars.None;
 
-        _copy.SetBounds(ClientSize.Width - pad - Px(112), footer, Px(112), Px(36));
-        _close.SetBounds(_copy.Left - Px(88), footer, Px(76), Px(36));
-        _status.SetBounds(pad, footer, Math.Max(0, _close.Left - pad - Px(12)), Px(36));
+        _copy.SetBounds(ClientSize.Width - pad - copyWidth, footer, copyWidth, buttonHeight);
+        _close.SetBounds(_copy.Left - closeWidth - Px(12), footer, closeWidth, buttonHeight);
+        _status.SetBounds(pad, statusInline ? footer : footer - statusHeight - Px(6),
+            statusInline ? Math.Max(1, statusWidth) : width, statusInline ? buttonHeight : statusHeight);
     }
 
     private static Button ActionButton(string text, bool primary)
     {
         var button = new FluentButton
         {
-            Text = text, FlatStyle = FlatStyle.Flat,
-            BackColor = primary ? Accent : Color.White,
-            ForeColor = primary ? Color.White : Ink,
-            UseVisualStyleBackColor = false, Cursor = Cursors.Hand
+            Text = text, AccentAction = primary, Cursor = Cursors.Hand
         };
-        button.FlatAppearance.BorderSize = primary ? 0 : 1;
-        button.FlatAppearance.BorderColor = Color.FromArgb(221, 227, 234);
-        button.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(0, 113, 200) : Color.FromArgb(247, 249, 252);
-        button.FlatAppearance.MouseDownBackColor = primary ? Color.FromArgb(0, 98, 180) : Color.FromArgb(237, 241, 246);
         return button;
     }
 
@@ -153,15 +172,25 @@ internal sealed class RecognitionResultForm : Form
         try
         {
             Clipboard.SetText(_result);
-            _copy.Text = UiText.T("已复制");
-            _status.Text = UiText.T("已复制到剪贴板");
-            _status.ForeColor = Color.FromArgb(30, 132, 88);
+            _copySucceeded = true;
         }
         catch
         {
-            _status.Text = UiText.T("复制失败，请重试");
-            _status.ForeColor = Color.FromArgb(190, 62, 57);
+            _copySucceeded = false;
         }
+        UpdateCopyFeedback();
+    }
+
+    private void UpdateCopyFeedback()
+    {
+        var palette = AppTheme.Current;
+        _copy.Text = UiText.T(_copySucceeded == true ? "已复制" : "复制内容");
+        (_status.Text, _status.ForeColor) = _copySucceeded switch
+        {
+            true => (UiText.T("已复制到剪贴板"), palette.SuccessText),
+            false => (UiText.T("复制失败，请重试"), palette.ErrorText),
+            null => (UiText.T("Esc 关闭"), palette.Muted)
+        };
     }
 
     private void DrawQrIcon(object? sender, PaintEventArgs e)
