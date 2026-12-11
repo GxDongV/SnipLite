@@ -1,4 +1,3 @@
-using System.Drawing.Imaging;
 using SnipLite.Plugin.Abstractions;
 
 namespace SnipLite.Plugins;
@@ -60,7 +59,7 @@ internal sealed class PluginHostServices(AppSettings settings, Action<PluginImag
     {
         if (physicalBounds.Width < 32 || physicalBounds.Height < 32 || (long)physicalBounds.Width * physicalBounds.Height > 16_000_000 ||
             !SystemInformation.VirtualScreen.Contains(physicalBounds)) throw new ArgumentOutOfRangeException(nameof(physicalBounds), "Capture region must fit on the desktop and within 16 megapixels.");
-        return ScreenCapture.Capture(physicalBounds, PixelFormat.Format32bppArgb);
+        return ScreenCapture.Capture(physicalBounds);
     }
 
     public Task PreviewImageAsync(PluginImage image, CancellationToken cancellationToken)

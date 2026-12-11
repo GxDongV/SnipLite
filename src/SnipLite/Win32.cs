@@ -69,11 +69,11 @@ internal static class Win32
     [DllImport("user32.dll")] private static extern IntPtr CopyIcon(IntPtr icon);
     [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
 
-    public static void DrawCursor(Graphics graphics, Point screenOrigin)
+    public static void DrawCursor(nint dc, Point screenOrigin)
     {
         var cursor = new CURSORINFO { Size = Marshal.SizeOf<CURSORINFO>() };
         if (!GetCursorInfo(ref cursor) || cursor.Flags != 1) return;
-        DrawCursorIcon(graphics, cursor.Icon, new Point(cursor.Position.X, cursor.Position.Y), screenOrigin);
+        DrawCursorIcon(dc, cursor.Icon, new Point(cursor.Position.X, cursor.Position.Y), screenOrigin);
     }
 
     internal static CursorSnapshot? CaptureCursor()
@@ -84,18 +84,13 @@ internal static class Win32
         return icon == IntPtr.Zero ? null : new CursorSnapshot(icon, new Point(cursor.Position.X, cursor.Position.Y));
     }
 
-    private static void DrawCursorIcon(Graphics graphics, IntPtr cursor, Point position, Point screenOrigin)
+    private static void DrawCursorIcon(nint dc, IntPtr cursor, Point position, Point screenOrigin)
     {
         if (!GetIconInfo(cursor, out var icon)) return;
         try
         {
-            var dc = graphics.GetHdc();
-            try
-            {
-                DrawIconEx(dc, position.X - screenOrigin.X - (int)icon.XHotspot,
-                    position.Y - screenOrigin.Y - (int)icon.YHotspot, cursor, 0, 0, 0, IntPtr.Zero, 3);
-            }
-            finally { graphics.ReleaseHdc(dc); }
+            DrawIconEx(dc, position.X - screenOrigin.X - (int)icon.XHotspot,
+                position.Y - screenOrigin.Y - (int)icon.YHotspot, cursor, 0, 0, 0, IntPtr.Zero, 3);
         }
         finally
         {
@@ -108,7 +103,12 @@ internal static class Win32
     {
         private IntPtr _icon = icon;
 
-        internal void Draw(Graphics graphics, Point screenOrigin) => DrawCursorIcon(graphics, _icon, position, screenOrigin);
+        internal void Draw(Graphics graphics, Point screenOrigin)
+        {
+            var dc = graphics.GetHdc();
+            try { DrawCursorIcon(dc, _icon, position, screenOrigin); }
+            finally { graphics.ReleaseHdc(dc); }
+        }
 
         public void Dispose()
         {

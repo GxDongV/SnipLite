@@ -26,6 +26,12 @@ internal static class Program
         if (args.Contains("--demo")) { Application.Run(new ScrollDemo()); return 0; }
         try
         {
+            if (args.Contains("--capture-colors"))
+            {
+                CaptureColors();
+                Console.WriteLine($"PASS: {_checks} screen capture color checks.");
+                return 0;
+            }
             if (args.Contains("--bundled-scroll-smoke"))
             {
                 BundledScrollSmoke();
@@ -140,6 +146,7 @@ internal static class Program
                 Console.WriteLine($"PASS: {_checks} scrolling alignment and UI checks.");
                 return 0;
             }
+            CaptureColors();
             Algorithms();
             FixedEdgeMatching();
             IconAssets();
@@ -398,6 +405,49 @@ internal static class Program
         var frame = motion.GetType().GetMethod("FrameAt")!.Invoke(motion, [timestamp])!;
         type.GetMethod("CommitHoverOutline", CaptureMembers)!.Invoke(capture, [motion, frame, timestamp]);
     }
+
+    private static void CaptureColors()
+    {
+        using var source = new Bitmap(6, 4, PixelFormat.Format32bppRgb);
+        var original = new[] { Color.Black, Color.FromArgb(13, 11, 12), Color.FromArgb(14, 11, 12), Color.White };
+        for (var x = 0; x < original.Length; x++) source.SetPixel(x + 1, 2, original[x]);
+        var bitmap = source.GetHbitmap();
+        var dc = CreateCompatibleDC(0);
+        try
+        {
+            Check(dc != 0, "create a native source DC");
+            var previous = SelectObject(dc, bitmap);
+            Check(previous != 0 && previous != -1, "select the native source bitmap");
+            try
+            {
+                using var captured = ScreenCapture.CaptureFromDc(dc, new Rectangle(1, 2, 4, 1));
+                using var png = new MemoryStream();
+                captured.Save(png, ImageFormat.Png);
+                png.Position = 0;
+                using var saved = new Bitmap(png);
+                for (var x = 0; x < original.Length; x++)
+                    Check(saved.GetPixel(x, 0).ToArgb() == original[x].ToArgb(), $"screen capture preserves {original[x]} in PNG");
+            }
+            finally { SelectObject(dc, previous); }
+        }
+        finally
+        {
+            if (dc != 0) DeleteDC(dc);
+            DeleteObject(bitmap);
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+    private static extern nint CreateCompatibleDC(nint dc);
+
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+    private static extern nint SelectObject(nint dc, nint value);
+
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+    private static extern bool DeleteDC(nint dc);
+
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(nint value);
 
     private static void CaptureFrameDeadlines()
     {

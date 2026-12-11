@@ -175,7 +175,7 @@ internal sealed partial class CaptureForm : Form
         }
 
         var captureCursor = settings.CaptureCursor && !settings.DisableCursorCapture;
-        _screenshot = ScreenCapture.Capture(_virtual, PixelFormat.Format32bppPArgb,
+        _screenshot = ScreenCapture.Capture(_virtual,
             includeCursor: captureCursor && showFrozenCursor);
         if (captureCursor && !showFrozenCursor) _outputCursor = Win32.CaptureCursor();
 
