@@ -77,6 +77,7 @@ internal sealed partial class CaptureForm : Form
     private HoverOutlineMotion _hoverOutline;
     private RectangleF _hoverOutlineFrame;
     private bool _paintingCaptureFrame;
+    private (Rectangle Bounds, string Label, int Padding)? _frameBadge;
     private RectangleF[]? _capturePaintClips;
     private long _hoverPresentedAt;
     private readonly CaptureFrameScheduler _captureFrames;
@@ -393,11 +394,9 @@ internal sealed partial class CaptureForm : Form
             }
         }
 
-        var region = _regionGesture != RegionGesture.PressedTarget && _selection.Width > 0 && _selection.Height > 0;
-        var hoverBounds = Rectangle.Round(_hoverOutlineFrame);
+        var opening = VisibleRegion;
         if (!_recordingLive) using (var dim = new SolidBrush(Color.FromArgb(Math.Clamp(_settings.MaskOpacity, 0, 200), Color.FromArgb(_settings.CaptureMaskColor))))
         {
-            var opening = region ? _selection : hoverBounds;
             if (!opening.IsEmpty)
             {
                 // four bands instead of a Region: same pixels, a fraction of the cost
@@ -420,7 +419,7 @@ internal sealed partial class CaptureForm : Form
             }
         }
 
-        if (region)
+        if (HasVisibleSelection)
         {
             var state = g.Save();
             g.SetClip(_selection, CombineMode.Intersect);
@@ -480,8 +479,8 @@ internal sealed partial class CaptureForm : Form
                 g.DrawLine(cross, _cursor.X, 0, _cursor.X, _virtual.Height);
                 g.DrawLine(cross, 0, _cursor.Y, _virtual.Width, _cursor.Y);
             }
-            if (!hoverBounds.IsEmpty)
-                DrawRegionOutline(g, hoverBounds);
+            if (!opening.IsEmpty)
+                DrawRegionOutline(g, opening);
             if (_settings.CaptureShortcutHints)
             {
                 var box = new Rectangle((int)(20 * Ui), _virtual.Height - (int)(42 * Ui), (int)(600 * Ui), (int)(28 * Ui));
@@ -606,35 +605,49 @@ internal sealed partial class CaptureForm : Form
         }
     }
 
-    private void DrawSelectionBadge(Graphics g)
-    {
-        _selectionSizeBadge = Rectangle.Empty;
-        var hasRegion = _selection.Width > 0 && _selection.Height > 0;
-        var r = hasRegion ? _selection : new Rectangle(_initialSizeViewport.Location,
-            CaptureRegionForm.DefaultRegionSize(_initialSizeViewport.Size));
-        if (_settings.HideOnePixelHint && r.Width <= 1 && r.Height <= 1) return;
+    private bool HasVisibleSelection => _regionGesture != RegionGesture.PressedTarget && _selection.Width > 0 && _selection.Height > 0;
+    private Rectangle VisibleRegion => HasVisibleSelection ? _selection : Rectangle.Round(_hoverOutlineFrame);
+    private bool CanPreviewTarget => !_hasSelection && !IsPickingRegion && !_sizeBadgePressed && !_sizeEditorOpen;
 
-        var label = $"{r.Width} × {r.Height}";
+    private (Rectangle Bounds, string Label, int Padding) LayoutSelectionBadge(Graphics g)
+    {
+        var r = VisibleRegion;
+        var dimensions = r.IsEmpty ? CaptureRegionForm.DefaultRegionSize(_initialSizeViewport.Size) : r.Size;
+        if (_settings.HideOnePixelHint && dimensions.Width <= 1 && dimensions.Height <= 1)
+            return (Rectangle.Empty, "", 0);
+
+        var label = $"{dimensions.Width} × {dimensions.Height}";
         var size = g.MeasureString(label, _badgeFont);
         var padding = (int)Math.Ceiling(6 * Ui);
+        var badgeSize = new Size((int)Math.Ceiling(size.Width) + padding * 2, (int)Math.Ceiling(size.Height) + padding);
+        var gap = (int)Math.Ceiling(10 * Ui);
+        if (r.IsEmpty)
+            return (new Rectangle(_initialSizeViewport.Left + gap, _initialSizeViewport.Top + gap, badgeSize.Width, badgeSize.Height), label, padding);
+
         var screenSelection = r; screenSelection.Offset(_virtual.Location);
         var viewport = Screen.FromRectangle(screenSelection).Bounds;
         viewport.Offset(-_virtual.X, -_virtual.Y);
         viewport = Rectangle.Intersect(viewport, new Rectangle(Point.Empty, _virtual.Size));
         var obstacle = _barVisible ? _bar.Bounds : Rectangle.Empty;
         if (TranslationVisible) obstacle = Rectangle.Union(obstacle, _translationPanel!.Bounds);
-        var badgeSize = new Size((int)Math.Ceiling(size.Width) + padding * 2, (int)Math.Ceiling(size.Height) + padding);
-        var gap = (int)Math.Ceiling(10 * Ui);
-        var box = hasRegion
-            ? SelectionBadgeBounds(r, badgeSize, viewport, obstacle, gap)
-            : new Rectangle(_initialSizeViewport.Left + gap, _initialSizeViewport.Top + gap, badgeSize.Width, badgeSize.Height);
-        if (!IsPickingRegion) _selectionSizeBadge = box;
+        return (SelectionBadgeBounds(r, badgeSize, viewport, obstacle, gap), label, padding);
+    }
+
+    private void DrawSelectionBadge(Graphics g)
+    {
+        var (box, label, padding) = _frameBadge ?? LayoutSelectionBadge(g);
+        _selectionSizeBadge = IsPickingRegion ? Rectangle.Empty : box;
+        if (box.IsEmpty) return;
 
         using var text = new SolidBrush(AppTheme.Current.Text);
         var border = SelectionSizeHit(_cursor) ? _settings.Accent : AppTheme.Current.Border;
         FluentDrawing.Surface(g, box, 6 * Ui, AppTheme.Current.Card, border);
         g.DrawString(label, _badgeFont, text, box.X + padding, box.Y + padding / 2);
     }
+
+    // GDI+ antialiasing can paint one pixel beyond the badge's hit rectangle.
+    private static Rectangle BadgePaintBounds(Rectangle box) =>
+        box.IsEmpty ? Rectangle.Empty : Rectangle.Inflate(box, 1, 1);
 
     internal static Rectangle SelectionBadgeBounds(Rectangle selection, Size size, Rectangle viewport, Rectangle obstacle, int gap)
     {
@@ -909,7 +922,7 @@ internal sealed partial class CaptureForm : Form
             DragAnnotation(_cursor, (ModifierKeys & Keys.Shift) != 0);
             return;
         }
-        if (SelectionSizeHit(previous) != SelectionSizeHit(_cursor)) Invalidate(_selectionSizeBadge);
+        if (SelectionSizeHit(previous) != SelectionSizeHit(_cursor)) Invalidate(BadgePaintBounds(_selectionSizeBadge));
 
         if (_selectingEditorText && _ime is not null)
         {
@@ -998,6 +1011,7 @@ internal sealed partial class CaptureForm : Form
                 BeginInvoke(EditSelectionSize);
             }
             Capture = false;
+            if (CanPreviewTarget) ScheduleCaptureFrame();
             return;
         }
         if (_selectingEditorText)
@@ -1083,12 +1097,13 @@ internal sealed partial class CaptureForm : Form
         {
             if (_pluginPanel is not null || _finished || IsDisposed) return;
             _toolTip.Hide(this);
-            var size = _hasSelection ? _selection.Size : CaptureRegionForm.DefaultRegionSize(_initialSizeViewport.Size);
+            var region = VisibleRegion;
+            var size = region.IsEmpty ? CaptureRegionForm.DefaultRegionSize(_initialSizeViewport.Size) : region.Size;
             using var dialog = new CaptureRegionForm(_settings, size, _virtual.Size) { TopMost = TopMost };
             if (dialog.ShowDialog(this) != DialogResult.OK || _finished || IsDisposed) return;
 
             size = dialog.RegionSize;
-            var origin = _hasSelection ? _selection.Location : new Point(
+            var origin = !region.IsEmpty ? region.Location : new Point(
                 _initialSizeViewport.Left + (_initialSizeViewport.Width - size.Width) / 2,
                 _initialSizeViewport.Top + (_initialSizeViewport.Height - size.Height) / 2);
             var bounds = new Rectangle(Math.Clamp(origin.X, 0, _virtual.Width - size.Width),
@@ -1106,6 +1121,7 @@ internal sealed partial class CaptureForm : Form
         finally
         {
             _sizeEditorOpen = false;
+            if (!_finished && !IsDisposed && CanPreviewTarget) ScheduleCaptureFrame();
             RestoreEditorFocus();
         }
     }
@@ -1115,7 +1131,11 @@ internal sealed partial class CaptureForm : Form
         base.OnMouseCaptureChanged(e);
         if (Capture) return;
         if (_annotationDrag is not null) FinishAnnotationDrag(cancel: true);
-        _sizeBadgePressed = false;
+        if (_sizeBadgePressed)
+        {
+            _sizeBadgePressed = false;
+            if (!_finished && CanPreviewTarget) ScheduleCaptureFrame();
+        }
         if (IsPickingRegion)
         {
             _regionGesture = RegionGesture.Idle;
@@ -1791,12 +1811,16 @@ internal sealed partial class CaptureForm : Form
         return Rectangle.Intersect(Rectangle.Inflate(bounds, margin, margin), new Rectangle(Point.Empty, _virtual.Size));
     }
 
-    private static Region CreateHoverDamage(Rectangle previous, Rectangle next, Rectangle viewport, int margin)
+    internal static Region CreateHoverDamage(Rectangle previous, Rectangle next, Rectangle viewport, int margin,
+        Rectangle previousBadge, Rectangle nextBadge)
     {
         var damage = new Region(previous);
         damage.Xor(next);
         AddBorder(previous);
         AddBorder(next);
+        // A badge can sit entirely outside the outline's damage region.
+        damage.Union(BadgePaintBounds(previousBadge));
+        damage.Union(BadgePaintBounds(nextBadge));
         damage.Intersect(viewport);
         return damage;
 
@@ -1833,12 +1857,12 @@ internal sealed partial class CaptureForm : Form
 
         var now = Stopwatch.GetTimestamp();
         var pendingTarget = _hoverPreviewTarget != _hoverOutline.Target || _hoverPreviewWindow != _hoverOutline.Window;
-        if (_magnifierFramePending || !_hasSelection && !IsPickingRegion
+        if (_magnifierFramePending || CanPreviewTarget
             && (pendingTarget || !_hoverOutline.IsComplete(_hoverPresentedAt)))
         {
             _captureFrames.Schedule(_nextCaptureFrameAt != 0 ? _nextCaptureFrameAt : now);
         }
-        else if (!_hasSelection && !IsPickingRegion && _hoverParentReadyAt != 0)
+        else if (CanPreviewTarget && _hoverParentReadyAt != 0)
         {
             var remainingMs = Math.Max(0, _hoverParentReadyAt - Environment.TickCount64);
             _captureFrames.Schedule(Math.Max(_nextCaptureFrameAt, now + remainingMs * Stopwatch.Frequency / 1000));
@@ -1855,8 +1879,9 @@ internal sealed partial class CaptureForm : Form
         var timestamp = Stopwatch.GetTimestamp();
         using var damage = new Region(Rectangle.Empty);
         var repaint = _magnifierFramePending && PresentMagnifier(damage);
+        (Rectangle Bounds, string Label, int Padding)? badge = null;
 
-        if (!_hasSelection && !IsPickingRegion)
+        if (CanPreviewTarget)
         {
             if (_hoverParentReadyAt != 0 && Environment.TickCount64 >= _hoverParentReadyAt)
             {
@@ -1872,8 +1897,10 @@ internal sealed partial class CaptureForm : Form
             CommitHoverOutline(motion, frame, timestamp);
             if (opening != previous)
             {
+                using var graphics = CreateGraphics();
+                badge = LayoutSelectionBadge(graphics);
                 using var outlineDamage = CreateHoverDamage(previous, opening, new Rectangle(Point.Empty, _virtual.Size),
-                    _settings.CaptureBorderWidth + 2);
+                    _settings.CaptureBorderWidth + 2, _selectionSizeBadge, badge.Value.Bounds);
                 damage.Union(outlineDamage);
                 repaint = true;
             }
@@ -1882,12 +1909,17 @@ internal sealed partial class CaptureForm : Form
         if (repaint)
         {
             _paintingCaptureFrame = true;
+            _frameBadge = badge;
             try
             {
                 Invalidate(damage);
                 Update();
             }
-            finally { _paintingCaptureFrame = false; }
+            finally
+            {
+                _frameBadge = null;
+                _paintingCaptureFrame = false;
+            }
         }
 
         var previousDeadline = _nextCaptureFrameAt == 0 ? timestamp : Math.Min(_nextCaptureFrameAt, timestamp);

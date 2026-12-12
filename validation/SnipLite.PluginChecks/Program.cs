@@ -26,6 +26,13 @@ internal static class Program
         if (args.Contains("--demo")) { Application.Run(new ScrollDemo()); return 0; }
         try
         {
+            if (args.Contains("--scroll-progress"))
+            {
+                ProgressPreviewPaint();
+                ScrollReviewSession();
+                Console.WriteLine($"PASS: {_checks} scrolling preview checks.");
+                return 0;
+            }
             if (args.Contains("--capture-colors"))
             {
                 CaptureColors();
@@ -99,10 +106,18 @@ internal static class Program
                 Console.WriteLine($"PASS: {_checks} magnifier checks.");
                 return 0;
             }
+            if (args.Contains("--capture-badge"))
+            {
+                CaptureHoverPaintDamage();
+                CaptureHoverSizeBadge();
+                Console.WriteLine($"PASS: {_checks} hover badge checks.");
+                return 0;
+            }
             if (args.Contains("--ui-motion"))
             {
                 CaptureFrameDeadlines();
                 CaptureHoverPaintDamage();
+                CaptureHoverSizeBadge();
                 MagnifierScreenEdges();
                 CaptureHoverAcrossFileRows();
                 CaptureHoverAcrossWindows();
@@ -462,21 +477,84 @@ internal static class Program
 
     private static void CaptureHoverPaintDamage()
     {
-        var type = typeof(CaptureForm);
-        var damage = type.GetMethod("CreateHoverDamage", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
-        Check(damage is not null, "hover can invalidate disjoint pieces of the screen");
         var viewport = new Rectangle(0, 0, 800, 600);
         var before = new Rectangle(20, 20, 550, 300);
         var next = new Rectangle(25, 30, 550, 300);
-        using var changed = (Region)damage!.Invoke(null, [before, next, viewport, 3])!;
+        using var changed = CaptureForm.CreateHoverDamage(before, next, viewport, 3, Rectangle.Empty, Rectangle.Empty);
         Check(changed.IsVisible(22, 100) && changed.IsVisible(571, 100)
             && changed.IsVisible(26, 100) && !changed.IsVisible(280, 180),
             "the changed coverage and borders repaint while the shared interior stays untouched");
 
-        using var separated = (Region)damage.Invoke(null, [new Rectangle(1, 1, 100, 100), new Rectangle(650, 430, 90, 120), viewport, 3])!;
+        using var separated = CaptureForm.CreateHoverDamage(new Rectangle(1, 1, 100, 100), new Rectangle(650, 430, 90, 120),
+            viewport, 3, new Rectangle(120, 10, 98, 25), new Rectangle(650, 395, 82, 25));
+        Check(separated.IsVisible(218, 34) && separated.IsVisible(650, 420),
+            "a hover jump repaints the antialiased edges of the old and new size badges");
         Check(separated.IsVisible(0, 0) && separated.IsVisible(670, 440)
             && !separated.IsVisible(400, 300) && !separated.IsVisible(-1, -1),
             "a long hover jump leaves the screen between its two openings untouched");
+    }
+
+    private static void CaptureHoverSizeBadge()
+    {
+        var screen = Screen.FromPoint(Cursor.Position).Bounds;
+        using var capture = new CaptureForm(screen, CaptureMode.Snip, new AppSettings
+        {
+            ShowCrosshair = false, AutoMagnifier = false, DetectWindows = false, DetectElements = false
+        });
+        capture.ClientSize = screen.Size;
+        _ = capture.Handle;
+        var type = typeof(CaptureForm);
+        var setTarget = type.GetMethod("SetHoverTarget", CaptureMembers)!;
+        var present = type.GetMethod("PresentCaptureFrame", CaptureMembers)!;
+        var selection = type.GetField("_selection", CaptureMembers)!;
+        var badge = type.GetField("_selectionSizeBadge", CaptureMembers)!;
+        var draw = type.GetMethod("DrawSelectionBadge", CaptureMembers)!;
+        using var image = new Bitmap(800, 500);
+        using var graphics = Graphics.FromImage(image);
+        Rectangle PaintBadge()
+        {
+            graphics.Clear(Color.Black);
+            draw.Invoke(capture, [graphics]);
+            return (Rectangle)badge.GetValue(capture)!;
+        }
+        var initial = PaintBadge();
+        foreach (var target in new[] { new Rectangle(150, 180, 78, 42), new Rectangle(360, 310, 320, 120), Rectangle.Empty })
+        {
+            setTarget.Invoke(capture, [target]);
+            present.Invoke(capture, null);
+            var visible = Rectangle.Round((RectangleF)type.GetField("_hoverOutlineFrame", CaptureMembers)!.GetValue(capture)!);
+            var current = PaintBadge();
+            Check(visible.IsEmpty ? current == initial : current.Left == visible.Left && current.Bottom < visible.Top,
+                "the size badge follows the displayed hover frame and returns to the default position when it clears");
+            Check((Rectangle)selection.GetValue(capture)! == Rectangle.Empty, "previewing a size does not select a region");
+            if (visible.IsEmpty) continue;
+            using var preview = image.Clone(current, image.PixelFormat);
+
+            // Keep the previous frame and erase only what a hover update would repaint.
+            using var damage = CaptureForm.CreateHoverDamage(visible, Rectangle.Empty, new Rectangle(Point.Empty, image.Size),
+                3, current, initial);
+            graphics.FillRegion(Brushes.Black, damage);
+            var around = Rectangle.Intersect(Rectangle.Inflate(current, 3, 3), new Rectangle(Point.Empty, image.Size));
+            Check(Enumerable.Range(around.Top, around.Height).All(y => Enumerable.Range(around.Left, around.Width).All(x =>
+                image.GetPixel(x, y).ToArgb() == Color.Black.ToArgb())),
+                "moving the hover badge leaves no residual pixels along its edges");
+
+            selection.SetValue(capture, visible);
+            Check(PaintBadge() == current, "hover and manual selection have the same badge bounds");
+            Check(Enumerable.Range(0, current.Height).All(y => Enumerable.Range(0, current.Width).All(x =>
+                preview.GetPixel(x, y) == image.GetPixel(current.X + x, current.Y + y))),
+                "the hover label displays the exact same dimensions as a manual selection of the displayed frame");
+            selection.SetValue(capture, Rectangle.Empty);
+        }
+
+        var pressed = type.GetField("_sizeBadgePressed", CaptureMembers)!;
+        pressed.SetValue(capture, true);
+        setTarget.Invoke(capture, [new Rectangle(160, 200, 80, 65)]);
+        present.Invoke(capture, null);
+        Check(PaintBadge() == initial, "a late hit cannot move a pressed size badge before mouse-up");
+        pressed.SetValue(capture, false);
+        present.Invoke(capture, null);
+        Check(PaintBadge() != initial, "preview updates resume after the size badge is released");
     }
 
     private static void CaptureHoverAcrossFileRows()
@@ -2613,6 +2691,89 @@ internal static class Program
     private static extern int DwmFlush();
 
 
+    private static void ScrollReviewSession()
+    {
+        using var source = new Bitmap(160, 500);
+        var random = new Random(71);
+        for (var y = 0; y < source.Height; y++)
+        for (var x = 0; x < source.Width; x++)
+            source.SetPixel(x, y, Color.FromArgb(random.Next(256), random.Next(256), random.Next(256)));
+        var region = new Rectangle(0, 0, 160, 120);
+        using var host = new RecoveryHost(source);
+        using var session = new ScrollCaptureForm(host, region, CancellationToken.None, host.Target, autoScroll: false);
+        using var first = host.CaptureRegion(region);
+        var store = new ScrollImageStore(first);
+        var type = typeof(ScrollCaptureForm);
+        type.GetField("_store", CaptureMembers)!.SetValue(session, store);
+        void Tick()
+        {
+            var task = (Task)type.GetMethod("SampleAsync", CaptureMembers)!.Invoke(session, null)!;
+            var deadline = Environment.TickCount64 + 5000;
+            while (!task.IsCompleted && Environment.TickCount64 < deadline) { Application.DoEvents(); Thread.Sleep(1); }
+            Check(task.IsCompleted, "capture or review frame completes");
+            task.GetAwaiter().GetResult();
+        }
+        foreach (var offset in new[] { 40, 80, 120 })
+        {
+            host.Offset = offset;
+            Tick();
+        }
+        Check(store.Tail == 120 && store.ViewTop == 120, "viewport follows appended frames");
+        host.Offset = 80;
+        Tick();
+        Check(store.ViewTop == 80 && store.Tail == 120, "manual reverse moves the viewport without appending");
+        host.Offset = 120;
+        Tick();
+        Check(store.ViewTop == 120, "returning to the tail restores the active viewport");
+        using var outline = new CaptureOutline(region, Color.Blue);
+        type.GetField("_outline", CaptureMembers)!.SetValue(session, outline);
+        using var preview = (ScrollProgressPreview)type.GetMethod("CreateProgress", CaptureMembers)!.Invoke(session, null)!;
+        _ = preview.Handle;
+        preview.ClientSize = new Size(194, 410);
+        preview.UpdateImage(store, null);
+        var bounds = preview.ImageBounds;
+        var clickX = bounds.Left + bounds.Width / 2;
+        var clickY = bounds.Top + bounds.Height / 2;
+        void Mouse(string method, int row) => typeof(ScrollProgressPreview).GetMethod(method, CaptureMembers)!
+            .Invoke(preview, [new MouseEventArgs(MouseButtons.Left, 1, clickX, row, 0)]);
+        void Leave() => typeof(ScrollProgressPreview).GetMethod("OnMouseLeave", CaptureMembers)!.Invoke(preview, [EventArgs.Empty]);
+        Mouse("OnMouseDown", clickY);
+        Mouse("OnMouseUp", clickY);
+        var captures = host.Captures;
+        Tick();
+        using var rendered = new Bitmap(outline.Width, outline.Height);
+        outline.DrawToBitmap(rendered, outline.ClientRectangle);
+        Check(host.Captures == captures && rendered.GetPixel(33, 93) == source.GetPixel(30, 150),
+            "review renders the requested rows in the capture frame without sampling the desktop");
+        Leave();
+        Check(store.ViewTop == 120 && outline.Region is { } rim && !rim.IsVisible(33, 93),
+            "leaving the thumbnail uncovers the original page before sampling");
+        type.GetField("_outline", CaptureMembers)!.SetValue(session, null);
+        host.Offset = 160;
+        Tick();
+        Check(host.Captures == captures + 1 && store.Tail == 160, "scrolling after review appends the next original frame");
+        type.GetField("_paused", CaptureMembers)!.SetValue(session, true);
+        preview.UpdateImage(store, null);
+        Mouse("OnMouseDown", clickY);
+        Mouse("OnMouseUp", clickY);
+        Leave();
+        Tick();
+        Check(host.Captures == captures + 1 && store.ViewTop == store.Tail, "leaving review preserves an explicit pause");
+
+        type.GetField("_paused", CaptureMembers)!.SetValue(session, false);
+        Descendants(session).OfType<ScrollToggle>().Single().Checked = true;
+        type.GetField("_outline", CaptureMembers)!.SetValue(session, outline);
+        Mouse("OnMouseDown", preview.ImageBounds.Top - 4);
+        Leave();
+        Tick();
+        Check(host.Captures == captures + 1 && host.Target.Steps == 0 && outline.Region is null,
+            "a grip dragged outside the thumbnail keeps reviewing until release");
+        Mouse("OnMouseUp", -5);
+        Check(outline.Region is not null, "releasing a grip outside restores the original page");
+        for (var i = 0; i < 4; i++) Tick();
+        Check(host.Target.Steps == 1, "automatic capture resumes scrolling the original target after review");
+    }
+
     private static void ProgressPreviewPaint()
     {
         var artifacts = Path.Combine(Path.GetDirectoryName(ScrollPluginRoot())!, "scroll-ui-checks");
@@ -2650,18 +2811,46 @@ internal static class Program
         preview.UpdateImage(store, first);
         Check(store.Append(next, new FrameSample(next), 200, new Padding(0, 0, 0, 25)), "paint fixture appends new content with a fixed footer");
         preview.UpdateImage(store, next);
-        Check(preview.ShowsTail && preview.CapturedHeight == 780 && preview.LatestHeight == 200,
-            "the progress window follows the tail if the entire capture exceeds its viewport");
+        var bounds = preview.ImageBounds;
+        Check(preview.ClientRectangle.Contains(bounds) && preview.CapturedHeight == 780 && preview.LatestHeight == 200 &&
+            Math.Abs(bounds.Width / (double)bounds.Height - 270d / 780) < .01,
+            "the progress window includes the first row even for tall captures");
         using var bitmap = new Bitmap(preview.Width, preview.Height);
         preview.DrawToBitmap(bitmap, preview.ClientRectangle);
-        var accent = ScrollPalette.For(preview).Accent;
         var markX = preview.ClientSize.Width / 2;
-        var footerY = preview.ClientSize.Height - Px(65) + Px(36) - Px(4);
-        var joinY = footerY + Px(4) - (int)Math.Round(25 * (preview.ClientSize.Width - Px(18)) / 270f) - 1;
-        Check(bitmap.GetPixel(markX, footerY).ToArgb() == Color.SlateGray.ToArgb(), "the live preview displays the most recent footer once at the end");
-        Check(Enumerable.Range(joinY - 2, 5).Any(y => bitmap.GetPixel(markX, y).ToArgb() == accent.ToArgb()),
-            "the latest content boundary is painted above the fixed footer");
+        var head = bitmap.GetPixel(markX, bounds.Top + Px(12));
+        var tail = bitmap.GetPixel(markX, bounds.Top + bounds.Height / 2);
+        Check(tail.B - tail.R > head.B - head.R + 20 && store.ViewTop == 200,
+            "the light blue viewport follows the active frame");
+        Check(bitmap.GetPixel(markX, bounds.Bottom - Px(5)).R < 150, "fixed footer is visible below the final strip");
         bitmap.Save(Path.Combine(artifacts, "scroll-progress-zh-CN.png"));
+        void Mouse(string method, int y) => typeof(ScrollProgressPreview).GetMethod(method, CaptureMembers)!
+            .Invoke(preview, [new MouseEventArgs(MouseButtons.Left, 1, markX, y, 0)]);
+        var requested = false;
+        preview.ReviewRequested += () => requested = true;
+        Mouse("OnMouseDown", bounds.Top + Px(12));
+        Mouse("OnMouseUp", bounds.Top + Px(12));
+        Check(requested && store.ViewTop == 0, "clicking near the top reviews the first frame");
+        preview.DrawToBitmap(bitmap, preview.ClientRectangle);
+        Check(bitmap.GetPixel(markX, bounds.Top + Px(12)).R < head.R - 20, "the blue viewport moves with navigation");
+        var distance = bounds.Height / 5;
+        Mouse("OnMouseDown", bounds.Top - Px(4));
+        Mouse("OnMouseMove", bounds.Top - Px(4) + distance);
+        Mouse("OnMouseUp", bounds.Top - Px(4) + distance);
+        Mouse("OnMouseDown", bounds.Bottom + Px(4));
+        Mouse("OnMouseUp", bounds.Bottom + Px(4) - distance);
+        Check(Math.Abs(store.KeepTop - 156) < 3 && Math.Abs(store.KeepBottom - 624) < 3,
+            "dragging both grips selects the middle three fifths of the original pixels");
+        using var result = store.Build();
+        Check(result.Height == store.KeepBottom - store.KeepTop && result.Width == 270 &&
+            result.GetPixel(10, 0) == first.GetPixel(10, store.KeepTop) &&
+            result.GetPixel(10, result.Height - 1) == next.GetPixel(10, store.KeepBottom - 201),
+            "export uses the selected rows across a strip boundary without tint or scaling");
+        using var footer = store.ReadRows(755, 780);
+        Check(footer.GetPixel(20, 0).ToArgb() == Color.SlateGray.ToArgb(), "review can read a footer-only slice");
+        Check(store.Undo() && store.KeepBottom == 580 && store.ViewTop == 0, "undo clamps the viewport and trim");
+        preview.UpdateImage(store, null);
+        Check(preview.CapturedHeight == 580, "undo refreshes the overview");
     }
 
     private static void PreviewForeground()

@@ -15,6 +15,11 @@ internal sealed class ScrollImageStore : IDisposable
     private long _cacheBytes;
     public int Width { get; }
     public int Height { get; private set; }
+    public int KeepTop { get; private set; }
+    public int KeepBottom { get; private set; }
+    public int ViewTop { get; private set; }
+    public int FrameHeight => LastSample.Height;
+    public int Tail => Height - FrameHeight;
     public int Count => _strips.Count;
     public Padding FixedEdges { get; private set; }
     public FrameSample LastSample => _lastSample;
@@ -71,7 +76,9 @@ internal sealed class ScrollImageStore : IDisposable
             var bytes = new FileInfo(path).Length + sample.Gray.Length;
             if (_cacheBytes + bytes > MaxCacheBytes) { File.Delete(path); return false; }
             File.WriteAllBytes(path + ".sample", sample.Gray);
+            if (KeepBottom == Height) KeepBottom += height;
             _strips.Add((path, height, sample.Height, bytes)); Height += height; _cacheBytes += bytes; _lastSample = sample;
+            ViewTop = Tail;
             return true;
         }
         catch { File.Delete(path); File.Delete(path + ".sample"); throw; }
@@ -84,26 +91,45 @@ internal sealed class ScrollImageStore : IDisposable
         var sample = new FrameSample(Width, previous.FrameHeight, File.ReadAllBytes(previous.Path + ".sample"));
         File.Delete(last.Path); File.Delete(last.Path + ".sample");
         _strips.RemoveAt(_strips.Count - 1); Height -= last.Height; _cacheBytes -= last.Bytes; _lastSample = sample;
+        ViewTop = Tail;
+        KeepBottom = Math.Min(Height, KeepBottom);
+        if (KeepTop >= KeepBottom) KeepTop = 0;
         if (Count == 1) FixedEdges = Padding.Empty;
         return true;
     }
 
-    public Bitmap Build(CancellationToken token = default)
+    internal void MoveView(int top) => ViewTop = Math.Clamp(top, 0, Tail);
+
+    internal void Trim(bool fromTop, int row)
     {
-        var result = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
+        if (fromTop) KeepTop = Math.Clamp(row, 0, KeepBottom - 1);
+        else KeepBottom = Math.Clamp(row, KeepTop + 1, Height);
+    }
+
+    public Bitmap Build(CancellationToken token = default) => ReadRows(KeepTop, KeepBottom, token);
+
+    internal Bitmap ReadRows(int top, int bottom, CancellationToken token = default)
+    {
+        if (top < 0 || bottom > Height || top >= bottom) throw new ArgumentOutOfRangeException(nameof(top));
+        var result = new Bitmap(Width, bottom - top, PixelFormat.Format32bppArgb);
         try
         {
             using var graphics = Graphics.FromImage(result);
             graphics.Clear(Color.White);
             graphics.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
-            var y = 0;
-            for (var index = 0; index < Count; index++)
+            var y = -top;
+            for (var index = 0; index < Count && y < result.Height; index++)
             {
                 token.ThrowIfCancellationRequested();
                 var strip = _strips[index];
-                using var image = new Bitmap(strip.Path);
                 var first = index == 0;
                 var height = first ? strip.Height - FixedEdges.Bottom : strip.Height;
+                if (y + height <= 0 && index < Count - 1)
+                {
+                    y += height;
+                    continue;
+                }
+                using var image = new Bitmap(strip.Path);
                 var clip = first ? new Rectangle(0, y, Width, height) :
                     new Rectangle(FixedEdges.Left, y, Width - FixedEdges.Horizontal, height);
                 graphics.SetClip(clip);
