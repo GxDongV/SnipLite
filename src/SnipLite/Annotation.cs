@@ -261,7 +261,9 @@ internal sealed class PenShape : Shape
             LineJoin = LineJoin.Round
         };
 
-        g.DrawLines(pen, Points.ToArray());
+        using var path = new GraphicsPath();
+        StrokePath.AddTo(path, Points);
+        g.DrawPath(pen, path);
     }
 }
 
@@ -386,6 +388,12 @@ internal abstract class StrokeAreaShape : Shape
         if (Points[^1] != p) Points.Add(p);
     }
     public override Shape Clone() { var copy = (StrokeAreaShape)base.Clone(); copy.Points = new(Points); return copy; }
+    internal void AddCenterline(GraphicsPath path)
+    {
+        if (this is MarkerShape) StrokePath.AddTo(path, Points);
+        else path.AddLines(CollectionsMarshal.AsSpan(Points));
+    }
+
     public GraphicsPath AreaPath()
     {
         var path = new GraphicsPath();
@@ -397,7 +405,7 @@ internal abstract class StrokeAreaShape : Shape
         }
         else
         {
-            path.AddLines(Points.ToArray());
+            AddCenterline(path);
             using var pen = new Pen(System.Drawing.Color.Black, Width) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
             path.Widen(pen);
         }

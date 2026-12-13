@@ -10,12 +10,20 @@ namespace SnipLite;
 /// composition string is taken away from the control and handed to the overlay,
 /// which draws the glyphs, the caret and the composition inline.
 /// </summary>
-internal sealed class ImeSink : TextBox
+internal sealed class ImeSink(Func<int, Rectangle> characterBounds) : TextBox
 {
     private const int WM_IME_STARTCOMPOSITION = 0x010D;
     private const int WM_IME_ENDCOMPOSITION = 0x010E;
     private const int WM_IME_COMPOSITION = 0x010F;
     private const int WM_IME_SETCONTEXT = 0x0281;
+    private const int WM_IME_NOTIFY = 0x0282;
+    private const int WM_IME_REQUEST = 0x0288;
+    private const int IMR_QUERYCHARPOSITION = 6;
+    private const int IMN_OPENCANDIDATE = 5;
+    private const int WM_SETFOCUS = 7;
+    private const int WM_INPUTLANGCHANGE = 0x0051;
+    private const int CFS_POINT = 2;
+    private const int CFS_EXCLUDE = 0x80;
 
     private const int ISC_SHOWUICOMPOSITIONWINDOW = unchecked((int)0x80000000);
 
@@ -32,6 +40,103 @@ internal sealed class ImeSink : TextBox
     [DllImport("imm32.dll", CharSet = CharSet.Unicode)]
     private static extern int ImmGetCompositionStringW(IntPtr himc, int index, byte[]? buffer, int length);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CompositionForm
+    {
+        public int Style;
+        public Point Position;
+        public Win32.RECT Area;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CandidateForm
+    {
+        public int Index, Style;
+        public Point Position;
+        public Win32.RECT Area;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CharacterPosition
+    {
+        public int Size, Offset;
+        public Point Position;
+        public int LineHeight;
+        public Win32.RECT Document;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool SetCaretPos(int x, int y);
+
+    [DllImport("imm32.dll")]
+    private static extern bool ImmSetCompositionWindow(nint context, in CompositionForm form);
+
+    [DllImport("imm32.dll")]
+    private static extern bool ImmSetCandidateWindow(nint context, in CandidateForm form);
+
+    private Rectangle _caret;
+    private Rectangle _document;
+    private bool _positioning;
+
+    internal void UpdatePosition(Rectangle caret, Rectangle document)
+    {
+        var changed = _caret != caret || _document != document;
+        _caret = caret;
+        _document = document;
+        Location = caret.Location;
+        PositionIme(changed);
+    }
+
+    private void PositionIme(bool updateWindows, int candidates = 1)
+    {
+        if (_positioning || _caret.IsEmpty || !Focused) return;
+        _positioning = true;
+        try
+        {
+            // A native EDIT too small for a line parks its caret at (-20000, -20000).
+            SetCaretPos(0, 0);
+            if (!updateWindows) return;
+            var window = Handle;
+            var context = ImmGetContext(window);
+            if (context == 0) return;
+            try
+            {
+                // IMM window forms are relative to the child at the painted caret.
+                var line = new Rectangle(Point.Empty, _caret.Size);
+                ImmSetCompositionWindow(context, new CompositionForm { Style = CFS_POINT });
+                var candidate = new CandidateForm
+                {
+                    Style = CFS_EXCLUDE,
+                    Position = new Point(0, line.Bottom),
+                    Area = new Win32.RECT(line)
+                };
+                for (var i = 0; i < 4; i++)
+                {
+                    if ((candidates & (1 << i)) == 0) continue;
+                    candidate.Index = i;
+                    ImmSetCandidateWindow(context, candidate);
+                }
+            }
+            finally { ImmReleaseContext(window, context); }
+        }
+        finally { _positioning = false; }
+    }
+
+    private bool QueryCharacter(nint address)
+    {
+        if (address == 0 || Parent is not { } editor || _caret.IsEmpty ||
+            Marshal.ReadInt32(address) < Marshal.SizeOf<CharacterPosition>()) return false;
+        var query = Marshal.PtrToStructure<CharacterPosition>(address);
+        if ((uint)query.Offset > Composition.Length) return false;
+        var bounds = query.Offset == CompositionCaret ? _caret : characterBounds(query.Offset);
+        // IMR_QUERYCHARPOSITION, unlike IMM window forms, requires screen pixels.
+        query.Position = editor.PointToScreen(bounds.Location);
+        query.LineHeight = bounds.Height;
+        query.Document = new Win32.RECT(editor.RectangleToScreen(_document));
+        Marshal.StructureToPtr(query, address, false);
+        return true;
+    }
+
     /// <summary>Text currently being composed by the IME (may be empty).</summary>
     public string Composition { get; private set; } = string.Empty;
 
@@ -44,12 +149,19 @@ internal sealed class ImeSink : TextBox
     {
         switch (m.Msg)
         {
+            case WM_IME_REQUEST when m.WParam == IMR_QUERYCHARPOSITION:
+                m.Result = QueryCharacter(m.LParam) ? 1 : 0;
+                return;
+
+            case WM_IME_NOTIFY when m.WParam == IMN_OPENCANDIDATE:
+                PositionIme(true, m.LParam == 0 ? 1 : (int)m.LParam);
+                break;
+
             case WM_IME_SETCONTEXT:
                 // Keep the IME from painting its own composition window; the
                 // overlay renders the string inline at the caret instead.
                 m.LParam = (IntPtr)(m.LParam.ToInt64() & ~(long)ISC_SHOWUICOMPOSITIONWINDOW);
-                base.WndProc(ref m);
-                return;
+                break;
 
             case WM_IME_STARTCOMPOSITION:
             case WM_IME_ENDCOMPOSITION:
@@ -66,7 +178,7 @@ internal sealed class ImeSink : TextBox
                     break;
                 }
 
-                if ((flags & GCS_COMPSTR) != 0)
+                if ((flags & (GCS_COMPSTR | GCS_CURSORPOS)) != 0)
                 {
                     var (text, caret) = ReadComposition();
 
@@ -83,6 +195,11 @@ internal sealed class ImeSink : TextBox
         }
 
         base.WndProc(ref m);
+        if (m.Msg is WM_SETFOCUS or WM_INPUTLANGCHANGE or WM_IME_STARTCOMPOSITION or WM_IME_ENDCOMPOSITION
+            || m.Msg == WM_IME_SETCONTEXT && m.WParam != 0)
+            PositionIme(true);
+        else if (m.Msg == WM_IME_COMPOSITION)
+            PositionIme(false);
     }
 
     private void SetComposition(string text, int caret)
@@ -109,9 +226,9 @@ internal sealed class ImeSink : TextBox
                 return (string.Empty, 0);
 
             var text = Encoding.Unicode.GetString(buffer).TrimEnd('\0');
-            var caret = ImmGetCompositionStringW(himc, GCS_CURSORPOS, null, 0) & 0xFFFF;
+            var caret = ImmGetCompositionStringW(himc, GCS_CURSORPOS, null, 0);
 
-            return (text, caret);
+            return (text, Math.Clamp(caret, 0, text.Length));
         }
         finally
         {

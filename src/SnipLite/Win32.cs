@@ -40,7 +40,7 @@ internal static class Win32
     public static extern bool SetCursorPos(int x, int y);
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct RECT(Rectangle bounds)
+    internal struct RECT(Rectangle bounds)
     {
         public int Left = bounds.Left;
         public int Top = bounds.Top;

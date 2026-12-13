@@ -108,6 +108,8 @@ internal sealed partial class CaptureForm : Form
     private CaptureCrosshair? _crosshair;
 
     private Shape? _current;
+    private readonly StrokeSampler _strokeSampler = new();
+    private bool PreviewStroke => !_recordingLive && StrokeSampler.Supports(_current);
     private Point _anchor;
     private Point _cursor;
     private Rectangle _selection;
@@ -424,9 +426,17 @@ internal sealed partial class CaptureForm : Form
             if (_hasSelection)
             {
                 DrawTranslationOverlay(g, Point.Empty);
-                if (_shapes.Count > 0 || _current is not null)
-                    DrawCaptureAnnotations(g, Crop, Crop.Location);
-                else if (_recordingLive)
+                if (_shapes.Count > 0 || _current is not null && !PreviewStroke)
+                    DrawCaptureAnnotations(g, Crop, Crop.Location, dirty);
+                if (PreviewStroke)
+                {
+                    // Repaint the transient stroke over the cached, committed annotations.
+                    var strokeState = g.Save();
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    _current!.Render(g, _screenshot);
+                    g.Restore(strokeState);
+                }
+                else if (_recordingLive && _shapes.Count == 0 && _current is null)
                     lock (_liveGate) _liveHasAnnotations = false;
                 DrawTextPreview(g);
                 DrawOcrSelection(g);
@@ -437,7 +447,7 @@ internal sealed partial class CaptureForm : Form
             DrawSelection(g, !_recordingLive && _settings.CaptureAnchors && _hasSelection && !_ocrMode && !_recognitionBusy);
             DrawAnnotationSelection(g);
 
-            if (_hasSelection && (!_recordingLive || !_selection.Contains(e.ClipRectangle) || _bar.Bounds.IntersectsWith(e.ClipRectangle)))
+            if (_hasSelection && (!(_recordingLive || PreviewStroke) || !_selection.Contains(dirty) || _bar.Bounds.IntersectsWith(dirty)))
             {
                 _bar.CanUndo = CanRestore(_undo);
                 _bar.CanRedo = CanRestore(_redo);
@@ -835,8 +845,14 @@ internal sealed partial class CaptureForm : Form
                 _anchor = p;
                 _current = _bar.StartShape(p, Ui);
                 _dragMode = 1;
+                if (StrokeSampler.Supports(_current)) _strokeSampler.Begin(PointToScreen(e.Location));
                 Capture = true;
-                InvalidateAnnotations();
+                if (!PreviewStroke) InvalidateAnnotations();
+                else if (_current is MarkerShape marker)
+                {
+                    var radius = (int)Math.Ceiling(marker.Width / 2) + 2;
+                    Invalidate(Rectangle.Inflate(new Rectangle(p, new Size(1, 1)), radius, radius));
+                }
                 return;
             }
 
@@ -944,7 +960,17 @@ internal sealed partial class CaptureForm : Form
 
         if (_current != null && _dragMode == 1)
         {
-            _current.DragTo(AnnotationDragPoint(_cursor, (ModifierKeys & Keys.Shift) != 0));
+            if (StrokeSampler.Supports(_current))
+            {
+                var damage = _strokeSampler.Append(_current, this, location, Clamp, finish: false);
+                if (PreviewStroke)
+                {
+                    var dirty = Rectangle.Intersect(damage, Crop);
+                    if (dirty.Width > 0 && dirty.Height > 0) Invalidate(dirty);
+                    return;
+                }
+            }
+            else _current.DragTo(AnnotationDragPoint(_cursor, (ModifierKeys & Keys.Shift) != 0));
             _annotationDirty = true;
             if (_recordingLive) Invalidate(_selection); else Repaint();
         }
@@ -1024,7 +1050,9 @@ internal sealed partial class CaptureForm : Form
         }
         if (_current != null && _dragMode == 1 && e.Button == MouseButtons.Left)
         {
-            _current.DragTo(AnnotationDragPoint(Clamp(e.Location), (ModifierKeys & Keys.Shift) != 0));
+            if (StrokeSampler.Supports(_current))
+                _strokeSampler.Append(_current, this, e.Location, Clamp, finish: true);
+            else _current.DragTo(AnnotationDragPoint(Clamp(e.Location), (ModifierKeys & Keys.Shift) != 0));
             if (!_current.IsEmpty)
             {
                 SaveUndo();
@@ -1580,7 +1608,7 @@ internal sealed partial class CaptureForm : Form
         if (_annotationDirty)
         {
             AnnotationRenderer.RenderLayer(_annotationLayer, crop, _liveSource ?? _screenshot,
-                _shapes.Where(shape => !ReferenceEquals(shape, _editingText)), _current, _liveSource is null ? Point.Empty : crop.Location);
+                _shapes.Where(shape => !ReferenceEquals(shape, _editingText)), PreviewStroke ? null : _current, _liveSource is null ? Point.Empty : crop.Location);
             _annotationDirty = false;
         }
         return _annotationLayer;

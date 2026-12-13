@@ -115,7 +115,8 @@ internal sealed partial class CaptureForm
                 hit = current;
         }
         if (hit is null && !_selection.Contains(point)) return false;
-        SelectAnnotation(hit);
+        if (hit is not null || _selectedAnnotation is not null || _activeText is not null)
+            SelectAnnotation(hit);
         if (hit is null) return false;
         StartAnnotationDrag(hit, point, -1, clone);
         return true;

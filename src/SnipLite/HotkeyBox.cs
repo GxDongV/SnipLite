@@ -25,6 +25,15 @@ internal class HotkeyKeycaps : Control
     private const TextFormatFlags TextFlags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine
         | TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding;
 
+    private bool _error;
+
+    internal void SetError(bool error)
+    {
+        if (_error == error) return;
+        _error = error;
+        Invalidate();
+    }
+
     public HotkeyKeycaps()
     {
         AutoSize = true;
@@ -64,7 +73,8 @@ internal class HotkeyKeycaps : Control
         else
         {
             e.Graphics.Clear(Parent?.BackColor ?? palette.Card);
-            FluentDrawing.Surface(e.Graphics, ClientRectangle, Px(8), palette.Field, Focused ? palette.Accent : palette.Border);
+            e.Graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+            FluentDrawing.InputSurface(e.Graphics, ClientRectangle, DeviceDpi / 96f, Focused, ClientRectangle.Contains(PointToClient(Cursor.Position)), _error);
         }
         var x = AutoSize ? 0 : Math.Max(Px(8), (Width - GetPreferredSize(Size.Empty).Width) / 2);
         var y = (Height - CapHeight) / 2;
@@ -93,6 +103,8 @@ internal sealed class HotkeyBox : HotkeyKeycaps
         Cursor = Cursors.Hand;
     }
 
+    protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Invalidate(); }
     protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
     protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
     protected override void OnMouseDown(MouseEventArgs e)

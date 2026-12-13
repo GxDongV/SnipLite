@@ -96,6 +96,21 @@ internal static partial class Program
         CompareDrag(170, 80);
         Mouse("OnMouseUp", 170, 80);
 
+        foreach (var tool in new[] { "pen", "marker" })
+        {
+            tools.Items[tool]!.PerformClick();
+            Mouse("OnMouseDown", 120, 95);
+            Paint(view.ClientRectangle);
+            CompareDrag(155, 160);
+            CompareDrag(260, 180);
+            CompareDrag(180, 105);
+            for (var i = 1; i <= 16; i++) Mouse("OnMouseMove", 180 - i * 2, 105);
+            CompareDrag(145, 107);
+            CompareDrag(140, 107);
+            CompareDrag(135, 107);
+            Mouse("OnMouseUp", 135, 107);
+        }
+
         // Content can change with the same viewport size and destination bounds.
         using var replacement = new Bitmap(input.Image.Width, input.Image.Height);
         using (var g = Graphics.FromImage(replacement)) g.Clear(Color.Gold);

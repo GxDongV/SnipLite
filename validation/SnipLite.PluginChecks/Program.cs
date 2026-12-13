@@ -110,6 +110,24 @@ internal static partial class Program
                 Console.WriteLine($"PASS: {_checks} bundled scroll capture checks.");
                 return 0;
             }
+            if (args.Contains("--hotkey-dialog"))
+            {
+                HotkeyDialog();
+                Console.WriteLine($"PASS: {_checks} hotkey dialog checks.");
+                return 0;
+            }
+            if (args.Contains("--stroke-sampling"))
+            {
+                StrokeSampling();
+                Console.WriteLine($"PASS: {_checks} freehand stroke checks.");
+                return 0;
+            }
+            if (args.Contains("--ime"))
+            {
+                ImePositioning();
+                Console.WriteLine($"PASS: {_checks} IME positioning checks.");
+                return 0;
+            }
             if (args.Contains("--text-resize"))
             {
                 TextAnnotationResize();
@@ -262,10 +280,13 @@ internal static partial class Program
             PreviewUi();
             PreviewForeground();
             TextCaret();
+            StrokeSampling();
+            ImePositioning();
             TextAnnotationResize();
             TextAnnotationHandles();
             MouseSettings();
             PreferencesIntegration();
+            HotkeyDialog();
             PreferencesNavigation();
             AnnotationFlow();
             CaptureKeyboard();

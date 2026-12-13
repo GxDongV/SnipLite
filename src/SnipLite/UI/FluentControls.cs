@@ -78,14 +78,8 @@ internal sealed class FluentInputFrame : UserControl
     {
         var p = AppTheme.Current;
         e.Graphics.Clear(Parent?.BackColor ?? p.Card);
-        FluentDrawing.Surface(e.Graphics, ClientRectangle, Px(5), p.Field,
-            ContainsFocus ? p.Accent : _hover ? p.Muted : p.Border);
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        if (ContainsFocus)
-        {
-            using var accent = new Pen(p.Accent, Math.Max(1, Px(2)));
-            e.Graphics.DrawLine(accent, Px(5), Height - Px(1), Width - Px(5), Height - Px(1));
-        }
+        FluentDrawing.InputSurface(e.Graphics, ClientRectangle, DeviceDpi / 96f, ContainsFocus, _hover);
         if (_number is null) return;
         foreach (var step in new[] { -1, 1 })
         {
@@ -147,7 +141,7 @@ internal sealed class FluentButton : Button
         var p = AppTheme.Current; var s = DeviceDpi / 96f; var g = e.Graphics;
         g.Clear(BackdropColor?.Invoke() ?? Parent?.BackColor ?? p.Window);
         g.PixelOffsetMode = PixelOffsetMode.Half;
-        var surface = AccentAction && _hover && !Selected
+        var surface = !Enabled ? BackColor : AccentAction && _hover && !Selected
             ? (_pressed ? FlatAppearance.MouseDownBackColor : FlatAppearance.MouseOverBackColor)
             : FluentDrawing.ButtonSurface(BackColor, Selected, _hover, _hover && MouseButtons == MouseButtons.Left);
         var border = Selected ? p.Accent : p.Border;

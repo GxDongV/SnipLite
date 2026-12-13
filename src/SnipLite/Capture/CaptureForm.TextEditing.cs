@@ -51,7 +51,7 @@ internal sealed partial class CaptureForm
         _activeText = existing; _editingText = existing;
         _textFont = TextShape.CreateFont(_bar.FontFamily, _bar.FontSize, TextShape.StyleOf(_bar.Bold, _bar.Italic));
 
-        _ime = new ImeSink
+        _ime = new ImeSink(CompositionCharacterBounds)
         {
             BorderStyle = BorderStyle.None,
             Multiline = true,
@@ -192,17 +192,21 @@ internal sealed partial class CaptureForm
 
         using var g = CreateGraphics();
         var index = Math.Clamp(_ime.SelectionStart, 0, _textText.Length);
-        _caretRect = TextEditLayout.Caret(g, _textFont, _textText, _textAnchor, TextScale, index);
-
-        // keep the hidden sink under the caret so IME windows anchor correctly
-        _ime.Bounds = new Rectangle(_caretRect.X, _caretRect.Bottom, 1, 1);
-
         var compose = _ime.Composition;
-
+        _caretRect = TextEditLayout.Caret(g, _textFont, PreviewText(), _textAnchor, TextScale, index + _ime.CompositionCaret);
         if (compose.Length > 0)
         {
-            _composeRect = Rectangle.Ceiling(TextEditLayout.Bounds(g, _textFont, compose, _caretRect.Location, TextScale));
+            var start = TextEditLayout.Caret(g, _textFont, _textText, _textAnchor, TextScale, index);
+            _composeRect = Rectangle.Ceiling(TextEditLayout.Bounds(g, _textFont, compose, start.Location, TextScale));
         }
+        _ime.UpdatePosition(_caretRect, _selection);
+    }
+
+    private Rectangle CompositionCharacterBounds(int offset)
+    {
+        if (_ime is null || _textFont is null) return _caretRect;
+        using var graphics = CreateGraphics();
+        return TextEditLayout.Caret(graphics, _textFont, PreviewText(), _textAnchor, TextScale, _ime.SelectionStart + offset);
     }
 
     private void DrawTextPreview(Graphics g)
@@ -222,11 +226,7 @@ internal sealed partial class CaptureForm
         TextEditLayout.DrawText(g, _textFont, display, _textAnchor, TextScale, _bar.Color);
 
         if (_caretOn && (selectionLength == 0 || compose.Length > 0))
-        {
-            var caret = compose.Length == 0 ? _caretRect
-                : TextEditLayout.Caret(g, _textFont, display, _textAnchor, TextScale, index + Math.Clamp(_ime.CompositionCaret, 0, compose.Length));
-            TextEditLayout.DrawCaret(g, caret, _settings.Accent, Ui);
-        }
+            TextEditLayout.DrawCaret(g, _caretRect, _settings.Accent, Ui);
 
         if (_composeRect.Width > 0)
         {

@@ -483,22 +483,21 @@ internal sealed partial class PreferencesForm
                 Text = label, Font = Font
             };
             var width = Px(340);
-            var panel = new FlowLayoutPanel
-            {
-                AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false,
-                Padding = new Padding(Px(20)), Margin = Padding.Empty
-            };
+            var panel = dialog.CreateContent(Px(20));
             var title = new Label
             {
                 Text = label, Font = _sectionFont, AutoSize = true, MaximumSize = new Size(width, 0),
+                UseMnemonic = false, Padding = new Padding(Px(28), 0, 0, 0),
                 Margin = new Padding(0, 0, 0, Px(14))
             };
+            title.Paint += (_, e) => FluentIcons.Draw(e.Graphics, "keyboard",
+                new Rectangle(0, (title.Height - Px(20)) / 2, Px(20), Px(20)), AppTheme.Current.Accent);
             dialog.EnableTitleDrag(title);
             var prompt = UiText.T("按下新快捷键，或按 Delete 清除。");
             var status = new Label
             {
                 AutoSize = true, MaximumSize = new Size(width, 0), Font = _hintFont, ForeColor = Muted,
-                Text = prompt, Margin = new Padding(0, Px(8), 0, Px(18)), AccessibleRole = AccessibleRole.StaticText
+                Text = prompt, UseMnemonic = false, Margin = new Padding(0, Px(8), 0, Px(18)), AccessibleRole = AccessibleRole.StaticText
             };
             var box = new HotkeyBox
             {
@@ -516,29 +515,38 @@ internal sealed partial class PreferencesForm
             StyleButton(cancel, "取消");
             confirm.Margin = Padding.Empty;
             cancel.Margin = new Padding(0, 0, Px(8), 0);
+            void ShowStatus(string message, bool error = false)
+            {
+                status.AccessibleRole = error ? AccessibleRole.Alert : AccessibleRole.StaticText;
+                status.ForeColor = error ? AppTheme.Current.ErrorText : Muted;
+                status.Text = box.AccessibleDescription = message;
+                box.SetError(error);
+            }
             box.GotFocus += (_, _) =>
             {
-                if (box.Binding == binding) status.Text = UiText.T("按下新快捷键，或按 Delete 清除。");
+                if (box.Binding == binding) ShowStatus(prompt);
             };
             box.BindingChanged += candidate =>
             {
                 var conflict = candidate != binding && candidate != Keys.None && IsHotkeyInUse(id, candidate);
                 confirm.Enabled = candidate != binding && !conflict;
-                status.Text = UiText.T(conflict ? "与其他功能重复，请重新输入。" :
-                    confirm.Enabled ? "点击确认以保存更改。" : "当前绑定未改变。");
+                ShowStatus(UiText.T(conflict ? "与其他功能重复，请重新输入。" :
+                    confirm.Enabled ? "点击确认以保存更改。" : "当前绑定未改变。"), conflict);
             };
             confirm.Click += (_, _) =>
             {
                 var candidate = box.Binding;
                 if (candidate != Keys.None && IsHotkeyInUse(id, candidate))
                 {
-                    status.Text = UiText.T("与其他功能重复，请重新输入。");
+                    confirm.Enabled = false;
+                    ShowStatus(UiText.T("与其他功能重复，请重新输入。"), true);
                     box.Focus();
                     return;
                 }
                 if (candidate != Keys.None && id != nameof(AppSettings.CopyCoordinatesHotkey) && HotkeyAvailable?.Invoke(candidate) == false)
                 {
-                    status.Text = UiText.T("组合键被占用或由系统保留，请重新输入。");
+                    confirm.Enabled = false;
+                    ShowStatus(UiText.T("组合键被占用或由系统保留，请重新输入。"), true);
                     box.Focus();
                     return;
                 }
@@ -549,17 +557,13 @@ internal sealed partial class PreferencesForm
                 }
                 catch (Exception ex)
                 {
-                    status.Text = ex.Message;
+                    ShowStatus(ex.Message, true);
                 }
             };
             buttons.Controls.AddRange([confirm, cancel]);
             panel.Controls.AddRange([title, box, status, buttons]);
-            dialog.Controls.Add(panel);
-            dialog.AcceptButton = confirm;
-            dialog.CancelButton = cancel;
+            dialog.ConfigureActions(confirm, cancel, status);
             dialog.ActiveControl = box;
-            AppTheme.Apply(dialog);
-            status.ForeColor = Muted;
             dialog.ShowDialog(this);
         }
         finally

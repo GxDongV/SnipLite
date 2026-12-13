@@ -272,11 +272,7 @@ internal sealed partial class PreferencesForm
         var caption = entry is null ? "下载插件…" : installedVersion is null ? "安装插件" : "更新插件";
         using var dialog = new FluentDialog { Text = UiText.T(caption), Font = Font };
         var width = Px(436);
-        var content = new FlowLayoutPanel
-        {
-            AutoSize = true, WrapContents = false, FlowDirection = FlowDirection.TopDown,
-            Padding = new Padding(Px(22)), Margin = Padding.Empty
-        };
+        var content = dialog.CreateContent(Px(22));
         var title = new Label { Font = _sectionFont, Text = dialog.Text, AutoSize = true, Margin = new Padding(0, 0, 0, Px(14)) };
         dialog.EnableTitleDrag(title);
         content.Controls.Add(title);
@@ -314,7 +310,7 @@ internal sealed partial class PreferencesForm
             FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Width = width,
             Height = Px(ControlH), Margin = new Padding(0, Px(18), 0, 0)
         };
-        var download = new FluentButton { AccentAction = true };
+        var download = new FluentButton();
         var cancel = new FluentButton();
         StyleButton(download, entry is null ? "下载安装" : caption);
         StyleButton(cancel, "取消");
@@ -322,29 +318,14 @@ internal sealed partial class PreferencesForm
         cancel.Margin = new Padding(0, 0, Px(8), 0);
         actions.Controls.AddRange([download, cancel]);
         content.Controls.AddRange([status, actions]);
-        dialog.Controls.Add(content);
-        dialog.AcceptButton = download;
-        dialog.CancelButton = cancel;
+        dialog.ConfigureActions(download, cancel);
         cancel.DialogResult = DialogResult.None;
-        void ApplyTheme()
-        {
-            AppTheme.Apply(dialog);
-            AppTheme.ApplyWindow(dialog);
-            var theme = AppTheme.Current;
-            download.BackColor = download.Enabled ? theme.Accent : theme.Field;
-            download.ForeColor = theme.OnAccent;
-            download.FlatAppearance.MouseOverBackColor = theme.AccentHover;
-            download.FlatAppearance.MouseDownBackColor = theme.AccentPressed;
-        }
-        dialog.HandleCreated += (_, _) => ApplyTheme();
-        AppTheme.Changed += ApplyTheme;
-        dialog.Disposed += (_, _) => AppTheme.Changed -= ApplyTheme;
         void ReportStatus(string message, bool error)
         {
             status.Text = message;
             status.AccessibleRole = error ? AccessibleRole.Alert : AccessibleRole.StaticText;
+            status.ForeColor = error ? AppTheme.Current.ErrorText : AppTheme.Current.Text;
             status.Visible = true;
-            ApplyTheme();
         }
         using var cancellation = new CancellationTokenSource();
         var busy = false; var closeRequested = false;
@@ -382,7 +363,6 @@ internal sealed partial class PreferencesForm
                 {
                     download.Enabled = true;
                     if (address is not null) address.Enabled = true;
-                    ApplyTheme();
                 }
             }
         };

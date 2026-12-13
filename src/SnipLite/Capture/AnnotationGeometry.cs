@@ -1,4 +1,5 @@
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 
 namespace SnipLite;
 
@@ -23,16 +24,16 @@ internal static class AnnotationGeometry
         EllipseShape ellipse => ellipse.Rect,
         ArrowShape arrow => new Rectangle(Math.Min(arrow.Start.X, arrow.End.X), Math.Min(arrow.Start.Y, arrow.End.Y),
             Math.Max(1, Math.Abs(arrow.Start.X - arrow.End.X)), Math.Max(1, Math.Abs(arrow.Start.Y - arrow.End.Y))),
-        PenShape pen => PointBounds(pen.Points),
+        PenShape pen => PointBounds(CollectionsMarshal.AsSpan(pen.Points)),
         StrokeAreaShape { Rectangular: true } area => area.Rect,
-        StrokeAreaShape brush => RectangleF.Inflate(PointBounds(brush.Points), brush.Width / 2, brush.Width / 2),
+        StrokeAreaShape brush => RectangleF.Inflate(PointBounds(CollectionsMarshal.AsSpan(brush.Points)), brush.Width / 2, brush.Width / 2),
         TextShape text => text.Bounds(graphics),
         _ => RectangleF.Empty
     };
 
-    private static Rectangle PointBounds(IReadOnlyList<Point> points)
+    internal static Rectangle PointBounds(ReadOnlySpan<Point> points)
     {
-        if (points.Count == 0) return Rectangle.Empty;
+        if (points.IsEmpty) return Rectangle.Empty;
         var left = points[0].X;
         var right = left;
         var top = points[0].Y;
@@ -64,14 +65,14 @@ internal static class AnnotationGeometry
                 path.AddLine(arrow.Start, arrow.End);
                 break;
             case PenShape { Points.Count: > 1 } pen:
-                path.AddLines(pen.Points.ToArray());
+                StrokePath.AddTo(path, pen.Points);
                 break;
             case StrokeAreaShape { Rectangular: true } area:
                 path.AddRectangle(area.Rect);
                 filled = true;
                 break;
             case StrokeAreaShape { Points.Count: > 1 } brush:
-                path.AddLines(brush.Points.ToArray());
+                brush.AddCenterline(path);
                 break;
             case StrokeAreaShape { Points.Count: 1 } dot:
                 var radius = dot.Width / 2 + tolerance;

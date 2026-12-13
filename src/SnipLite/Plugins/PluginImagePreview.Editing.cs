@@ -11,6 +11,7 @@ internal sealed partial class PluginImagePreview
     private (Point Point, bool Shift)? _lastMove;
     private Shape? _selected;
     private Shape? _draft;
+    private readonly StrokeSampler _strokeSampler = new();
     private Point _start;
     private sealed record Drag(Shape Original, RectangleF Bounds, int Handle, bool Duplicate);
     private Drag? _drag;
@@ -183,13 +184,17 @@ internal sealed partial class PluginImagePreview
             StartText(null);
             return true;
         }
-        else _draft = Bar.StartShape(_start, 1);
+        else
+        {
+            _draft = Bar.StartShape(_start, 1);
+            if (StrokeSampler.Supports(_draft)) _strokeSampler.Begin(_viewport.PointToScreen(e.Location));
+        }
         _viewport.Capture = true;
         RefreshEditor();
         return true;
     }
 
-    private void MoveEdit(Point client)
+    private void MoveEdit(Point client, bool finish = false)
     {
         if (_cropPanel.Selection is { } crop) { MoveCrop(crop, client); return; }
         if (_viewport.Panning || (!_selecting && _draft is null)) return;
@@ -203,6 +208,15 @@ internal sealed partial class PluginImagePreview
             return;
         }
         if (_draft is null) return;
+        if (_drag is null && StrokeSampler.Supports(_draft))
+        {
+            var damage = _strokeSampler.Append(_draft, _viewport, client, ToImage, finish);
+            if (damage.IsEmpty) return;
+            using var strokeView = ViewTransform(_viewport.ImageBounds);
+            var area = Rectangle.Intersect(ProjectDamage(damage, strokeView), _viewport.ClientRectangle);
+            if (area.Width > 0 && area.Height > 0) _viewport.Invalidate(area);
+            return;
+        }
         var shift = (ModifierKeys & Keys.Shift) != 0;
         if (_lastMove == (point, shift)) return;
         _lastMove = (point, shift);
@@ -241,6 +255,11 @@ internal sealed partial class PluginImagePreview
         var box = BoundsOf(shape);
         var margin = shape is ArrowShape ? Math.Max(16, shape.Width * 5) : shape.Width / 2;
         box.Inflate(margin, margin);
+        return ProjectDamage(box, transform);
+    }
+
+    private static Rectangle ProjectDamage(RectangleF box, Matrix transform)
+    {
         Span<PointF> corners = [box.Location, new PointF(box.Right, box.Bottom)];
         transform.TransformPoints(corners);
         // Round outwards and reserve two device pixels for anti-aliasing.
@@ -250,7 +269,7 @@ internal sealed partial class PluginImagePreview
 
     private void EndEdit(Point client)
     {
-        MoveEdit(client);
+        MoveEdit(client, finish: true);
         _cropScroll.Stop();
         _cropDrag = null;
         _selecting = false;

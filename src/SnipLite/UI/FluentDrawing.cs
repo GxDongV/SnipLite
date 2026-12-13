@@ -50,6 +50,18 @@ internal static class FluentDrawing
             focused ? palette.Accent : null);
     }
 
+    internal static void InputSurface(Graphics graphics, Rectangle bounds, float scale, bool focused, bool hover, bool error = false)
+    {
+        var palette = AppTheme.Current;
+        var edge = error ? palette.ErrorText : focused ? palette.Accent : hover ? palette.Muted : palette.Border;
+        var radius = 5 * scale;
+        Surface(graphics, bounds, radius, palette.Field, edge);
+        if (!focused) return;
+        using var line = new Pen(edge, Math.Max(1, 2 * scale));
+        var y = bounds.Bottom - scale;
+        graphics.DrawLine(line, bounds.Left + radius, y, bounds.Right - radius, y);
+    }
+
     public static void Surface(Graphics graphics, RectangleF bounds, float radius, Color? fill, Color? border = null)
     {
         if (border.HasValue) bounds.Inflate(-.5f, -.5f);

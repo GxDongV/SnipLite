@@ -110,13 +110,20 @@ internal sealed partial class CaptureForm
             graphics.DrawImage(_screenshot, Crop, Crop, GraphicsUnit.Pixel);
     }
 
-    private void DrawCaptureAnnotations(Graphics graphics, Rectangle crop, Point destination)
+    private void DrawCaptureAnnotations(Graphics graphics, Rectangle crop, Point destination, Rectangle? damage = null)
     {
         lock (_liveGate)
         {
             var dynamic = _recordingLive && (_current is MosaicShape || _shapes.Exists(shape => shape is MosaicShape));
             if (dynamic) _annotationDirty = true;
-            graphics.DrawImageUnscaled(GetAnnotationLayer(crop), destination);
+            var layer = GetAnnotationLayer(crop);
+            if (damage is { } clip)
+            {
+                var tile = Rectangle.Intersect(clip, new Rectangle(destination, crop.Size));
+                if (tile.Width > 0 && tile.Height > 0)
+                    graphics.DrawImage(layer, tile, tile.X - destination.X, tile.Y - destination.Y, tile.Width, tile.Height, GraphicsUnit.Pixel);
+            }
+            else graphics.DrawImageUnscaled(layer, destination);
             _liveHasAnnotations = _shapes.Count > 0 || _current is not null;
         }
     }
