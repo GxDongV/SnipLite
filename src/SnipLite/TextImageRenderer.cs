@@ -1,83 +1,189 @@
-using System.Text.RegularExpressions;
+using System.Drawing.Text;
 using System.Globalization;
-using System.Net;
+using System.Text.RegularExpressions;
 
 namespace SnipLite;
 
 internal static class TextImageRenderer
 {
-    private sealed record Run(string Text, FontStyle Style);
+    public static Bitmap? FromClipboard(IDataObject? data, AppSettings settings)
+    {
+        if (!settings.TextToImage || data is not ITypedDataObject clipboard) return null;
+        clipboard.TryGetData<string>(DataFormats.UnicodeText, true, out var text);
+        if (!string.IsNullOrWhiteSpace(text) && settings.IgnoreFilePaths && IsFilePath(text)) return null;
+        string? html = null;
+        if (!settings.IgnoreHtml) clipboard.TryGetData(DataFormats.Html, false, out html);
+        var lines = ClipboardText.Read(text ?? "", html);
+        if (!lines.Any(line => line.Runs.Any(run => !string.IsNullOrWhiteSpace(run.Text)))) return null;
+        return Render(lines, settings);
+    }
+
     public static bool IsFilePath(string value)
     {
         var text = value.Trim().Trim('"');
         return File.Exists(text) || Directory.Exists(text) || Regex.IsMatch(text, @"^(?:[a-zA-Z]:[\\/]|\\\\|file://)");
     }
-    public static Bitmap Render(string text, string? html, AppSettings settings)
+
+    private readonly record struct Glyph(string Text, FontStyle Style, float Width);
+    private readonly record struct TextSpan(string Text, FontStyle Style, float X);
+    private sealed record Row(int Y, HorizontalAlignment Alignment)
     {
-        var runs = html is not null && !settings.IgnoreHtml ? ParseHtml(html) : new List<Run> { new(text, FontStyle.Regular) };
-        if (runs.Count == 0) runs.Add(new(text, FontStyle.Regular));
+        public List<TextSpan> Spans { get; } = [];
+        public float Width { get; set; }
+    }
+
+    public static Bitmap Render(string text, string? html, AppSettings settings) =>
+        Render(ClipboardText.Read(text, settings.IgnoreHtml ? null : html), settings);
+
+    private static Bitmap Render(List<PinTextLine> lines, AppSettings settings)
+    {
         var margin = Math.Min(settings.TextImageMargin, (settings.TextImageMaxWidth - 20) / 2);
         var maxWidth = settings.TextImageMaxWidth - margin * 2;
         using var measure = new Bitmap(1, 1);
-        using var g = Graphics.FromImage(measure);
-        using var normal = new Font(settings.TextImageFont, settings.TextImageFontSize);
+        using var graphics = Graphics.FromImage(measure);
+        graphics.TextRenderingHint = TextRenderingHint.AntiAlias;
         using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
-        format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
-        var lineHeight = (int)Math.Ceiling(normal.GetHeight(g) * 1.15);
-        var layout = new List<(string Text, FontStyle Style, Point At)>();
-        var x = 0; var y = 0; var width = 1;
-        foreach (var run in runs)
+        format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces | StringFormatFlags.NoWrap;
+        var fonts = new Dictionary<FontStyle, Font>();
+        Font GetFont(FontStyle style)
         {
-            using var font = new Font(settings.TextImageFont, settings.TextImageFontSize, run.Style);
-            var elements = StringInfo.GetTextElementEnumerator(run.Text.Replace("\r", ""));
-            while (elements.MoveNext())
+            if (!fonts.TryGetValue(style, out var font))
+                fonts[style] = font = new Font(settings.TextImageFont, settings.TextImageFontSize, style);
+            return font;
+        }
+
+        var widths = new Dictionary<PinTextRun, float>();
+        float Measure(string value, FontStyle style)
+        {
+            var key = new PinTextRun(value, style);
+            if (!widths.TryGetValue(key, out var width))
             {
-                var element = elements.GetTextElement();
-                if (element == "\n") { width = Math.Max(width, x); x = 0; y += lineHeight; continue; }
-                var advance = Math.Max(1, (int)Math.Ceiling(g.MeasureString(element, font, PointF.Empty, format).Width));
-                if (x > 0 && x + advance > maxWidth) { width = Math.Max(width, x); x = 0; y += lineHeight; }
-                // Bound allocations for exceptionally large clipboard documents.
-                if (y + lineHeight + margin * 2 > 30000) throw new InvalidOperationException(UiText.T("文字过长，请分段转换为贴图。"));
-                layout.Add((element, run.Style, new Point(x + margin, y + margin)));
-                x += advance;
+                width = graphics.MeasureString(value, GetFont(style), PointF.Empty, format).Width;
+                if (widths.Count < 4096) widths.Add(key, width);
+            }
+            return width;
+        }
+
+        try
+        {
+            var lineHeight = (int)Math.Ceiling(GetFont(FontStyle.Regular).GetHeight(graphics) * 1.15);
+            var layout = new List<Row>();
+            var y = margin;
+            var width = 1f;
+            var glyphs = new List<Glyph>();
+            foreach (var line in lines)
+            {
+                if (line.Paragraph) y += lineHeight / 3;
+                var indent = Math.Min(maxWidth / 3f, line.Indent * (float)lineHeight);
+                var markerX = indent;
+                if (line.Marker.Length > 0)
+                    indent = Math.Min(maxWidth / 2f, indent + Measure(line.Marker, FontStyle.Regular));
+
+                glyphs.Clear();
+                foreach (var run in line.Runs)
+                {
+                    var elements = StringInfo.GetTextElementEnumerator(run.Text.Replace("\t", "    "));
+                    while (elements.MoveNext())
+                    {
+                        var value = elements.GetTextElement();
+                        glyphs.Add(new(value, run.Style, Measure(value, run.Style)));
+                    }
+                }
+
+                var start = 0;
+                do
+                {
+                    if (y + lineHeight + margin > 30000)
+                        throw new InvalidOperationException(UiText.T("文字过长，请分段转换为贴图。"));
+                    var row = new Row(y, line.Alignment) { Width = indent };
+                    if (start == 0 && line.Marker.Length > 0)
+                        row.Spans.Add(new(line.Marker, FontStyle.Regular, markerX));
+                    var end = Wrap(glyphs, start, maxWidth - indent);
+                    if (end < glyphs.Count)
+                        while (end > start + 1 && glyphs[end - 1].Text == " ") end--;
+                    while (start < end)
+                    {
+                        var style = glyphs[start].Style;
+                        var span = new System.Text.StringBuilder();
+                        do { span.Append(glyphs[start++].Text); }
+                        while (start < end && glyphs[start].Style == style);
+                        var value = span.ToString();
+                        row.Spans.Add(new(value, style, row.Width));
+                        row.Width += Measure(value, style);
+                    }
+                    layout.Add(row);
+                    width = Math.Max(width, row.Width);
+                    y += lineHeight;
+                    while (start < glyphs.Count && glyphs[start].Text == " ") start++;
+                } while (start < glyphs.Count);
+            }
+
+            var image = new Bitmap(Math.Min(maxWidth, (int)Math.Ceiling(width)) + margin * 2, y + margin);
+            try
+            {
+                using var output = Graphics.FromImage(image);
+                output.Clear(Color.FromArgb(settings.TextImageBackground));
+                output.TextRenderingHint = graphics.TextRenderingHint;
+                using var brush = new SolidBrush(Color.FromArgb(settings.TextImageForeground));
+                foreach (var row in layout)
+                {
+                    var extra = Math.Max(0, image.Width - margin * 2 - row.Width);
+                    var offset = row.Alignment switch
+                    {
+                        HorizontalAlignment.Right => extra,
+                        HorizontalAlignment.Center => extra / 2,
+                        _ => 0
+                    };
+                    foreach (var span in row.Spans)
+                        output.DrawString(span.Text, GetFont(span.Style), brush, margin + offset + span.X, row.Y, format);
+                }
+                return image;
+            }
+            catch
+            {
+                image.Dispose();
+                throw;
             }
         }
-        width = Math.Max(width, x);
-        var image = new Bitmap(Math.Min(settings.TextImageMaxWidth, width + margin * 2),
-            Math.Max(1, y + lineHeight + margin * 2));
-        using var output = Graphics.FromImage(image);
-        output.Clear(Color.FromArgb(settings.TextImageBackground));
-        output.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-        using var brush = new SolidBrush(Color.FromArgb(settings.TextImageForeground));
-        var fonts = layout.Select(item => item.Style).Distinct().ToDictionary(style => style, style => new Font(settings.TextImageFont, settings.TextImageFontSize, style));
-        try { foreach (var item in layout) output.DrawString(item.Text, fonts[item.Style], brush, item.At, format); }
-        finally { foreach (var font in fonts.Values) font.Dispose(); }
-        return image;
+        finally
+        {
+            foreach (var font in fonts.Values) font.Dispose();
+        }
     }
-    private static List<Run> ParseHtml(string html)
+
+    private static int Wrap(List<Glyph> glyphs, int start, float available)
     {
-        var start = html.IndexOf("<!--StartFragment-->", StringComparison.OrdinalIgnoreCase);
-        var end = html.IndexOf("<!--EndFragment-->", StringComparison.OrdinalIgnoreCase);
-        if (start >= 0 && end > start) html = html[(start + 20)..end];
-        else { var first = html.IndexOf('<'); if (first > 0) html = html[first..]; }
-        html = Regex.Replace(html, @"<(script|style)\b[^>]*>[\s\S]*?</\1>", "", RegexOptions.IgnoreCase);
-        var result = new List<Run>(); var bold = 0; var italic = 0; var underline = 0;
-        foreach (var part in Regex.Split(html, "(<[^>]+>)"))
+        var lastBreak = start;
+        var width = 0f;
+        for (var i = start; i < glyphs.Count; i++)
         {
-            if (!part.StartsWith('<'))
+            var current = glyphs[i];
+            if (i > start)
             {
-                var text = WebUtility.HtmlDecode(Regex.Replace(part, @"\s+", " "));
-                if (text.Length > 0) result.Add(new(text, (bold > 0 ? FontStyle.Bold : 0) | (italic > 0 ? FontStyle.Italic : 0) | (underline > 0 ? FontStyle.Underline : 0)));
-                continue;
+                if (CanBreak(glyphs[i - 1].Text[0], current.Text[0])) lastBreak = i;
+                if (width + current.Width > available)
+                {
+                    var end = lastBreak > start ? lastBreak : i;
+                    // Avoid a one- or two-character Chinese tail on a wide line.
+                    var balanced = glyphs.Count - 4;
+                    if (end - start >= 12 && end > balanced &&
+                        glyphs[balanced].Text[0] is >= '\u3400' and <= '\u9fff' &&
+                        CanBreak(glyphs[balanced - 1].Text[0], glyphs[balanced].Text[0]))
+                        return balanced;
+                    return end;
+                }
             }
-            var match = Regex.Match(part, @"^<\s*(/?)\s*([\w]+)");
-            var closing = match.Groups[1].Value.Length > 0; var name = match.Groups[2].Value.ToLowerInvariant();
-            var delta = closing ? -1 : 1;
-            if (name is "b" or "strong") bold = Math.Max(0, bold + delta);
-            if (name is "i" or "em") italic = Math.Max(0, italic + delta);
-            if (name == "u") underline = Math.Max(0, underline + delta);
-            if (name == "br" || closing && name is "p" or "div" or "li") result.Add(new("\n", FontStyle.Regular));
+            width += current.Width;
         }
-        return result;
+        return glyphs.Count;
+    }
+
+    private static bool CanBreak(char left, char right)
+    {
+        const string opening = "（《【「『〈“‘([{";
+        const string closing = "。，、；：？！…）》】」』〉”’.,;:!?%)]}";
+        if (opening.Contains(left) || closing.Contains(right) || left == '\u00a0' || right == '\u00a0') return false;
+        static bool Word(char c) => char.IsAsciiLetterOrDigit(c) || c is '_' or '.';
+        return !Word(left) || !Word(right);
     }
 }

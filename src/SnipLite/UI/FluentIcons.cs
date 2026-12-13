@@ -1,5 +1,7 @@
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace SnipLite;
 
@@ -44,6 +46,74 @@ internal static class FluentIcons
         or "fit-width" or "fit-height" or "fill" or "translation-view" or "translation-copy" or "finish"
         or "scroll-undo" or "scroll-close" or "retry";
 
+    private static readonly Rectangle[] ToolbarMasks = new Rectangle[MaskIndex.Count];
+    private sealed record Artwork(Rectangle Bounds);
+    private static readonly ConditionalWeakTable<Bitmap, Artwork> PluginArtwork = new();
+
+    private static Rectangle Tile(int index) =>
+        new(index % AtlasColumns * MaskSize, index / AtlasColumns * MaskSize, MaskSize, MaskSize);
+
+    // Ignore transparent padding and faint antialiasing when aligning the visible glyph.
+    private static Rectangle MeasureInk(Bitmap image, Rectangle tile)
+    {
+        var data = image.LockBits(tile, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            var row = new int[tile.Width];
+            var left = tile.Width;
+            var top = tile.Height;
+            var right = 0;
+            var bottom = 0;
+            for (var y = 0; y < tile.Height; y++)
+            {
+                Marshal.Copy(data.Scan0 + y * data.Stride, row, 0, row.Length);
+                for (var x = 0; x < row.Length; x++)
+                {
+                    if ((uint)row[x] >> 24 < 24) continue;
+                    left = Math.Min(left, x);
+                    top = Math.Min(top, y);
+                    right = Math.Max(right, x + 1);
+                    bottom = y + 1;
+                }
+            }
+            return right == 0 ? tile : Rectangle.FromLTRB(tile.X + left, tile.Y + top, tile.X + right, tile.Y + bottom);
+        }
+        finally { image.UnlockBits(data); }
+    }
+
+    internal static void DrawToolbarIcon(Graphics g, string id, Rectangle button, float scale, Color color, Image? plugin = null)
+    {
+        Rectangle ink;
+        if (plugin is Bitmap bitmap)
+            ink = PluginArtwork.GetValue(bitmap, static image =>
+                new Artwork(MeasureInk(image, new Rectangle(Point.Empty, image.Size)))).Bounds;
+        else if (plugin is not null)
+            ink = new Rectangle(Point.Empty, plugin.Size);
+        else if (MaskIndex.TryGetValue(MaskId(id), out var index))
+        {
+            ref var cached = ref ToolbarMasks[index];
+            if (cached.IsEmpty) cached = MeasureInk(ControlIcons.Value, Tile(index));
+            ink = cached;
+        }
+        else
+        {
+            Draw(g, id, Centered(button, 22 * scale, 22 * scale), color);
+            return;
+        }
+
+        // Give wide glyphs a little extra space without stretching their aspect ratio.
+        var ratio = Math.Min(22f * scale / ink.Width, 16f * scale / ink.Height);
+        var target = Centered(button, ink.Width * ratio, ink.Height * ratio);
+        DrawArtwork(g, target, ink, color, toolbar: true, plugin);
+    }
+
+    private static Rectangle Centered(Rectangle button, float width, float height)
+    {
+        var w = Math.Max(1, (int)Math.Round(width));
+        var h = Math.Max(1, (int)Math.Round(height));
+        return new Rectangle(button.X + (button.Width - w) / 2, button.Y + (button.Height - h) / 2, w, h);
+    }
+
     public static void Draw(Graphics g, string id, RectangleF bounds, Color color)
     {
         if (id is "gear" or "settings")
@@ -53,20 +123,9 @@ internal static class FluentIcons
                 | TextFormatFlags.NoPrefix | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             return;
         }
-        id = id switch
+        if (MaskIndex.TryGetValue(MaskId(id), out var mask))
         {
-            "fill" => "fill-mode",
-            "translation-view" => "eye",
-            "translation-copy" => "copy",
-            "finish" => "check",
-            "scroll-undo" => "undo",
-            "scroll-close" => "close",
-            "retry" => "update",
-            _ => id
-        };
-        if (MaskIndex.TryGetValue(id, out var mask))
-        {
-            DrawMask(g, bounds, mask, color);
+            DrawArtwork(g, Rectangle.Round(bounds), Tile(mask), color);
             return;
         }
         var state = g.Save();
@@ -105,12 +164,32 @@ internal static class FluentIcons
         finally { g.Restore(state); }
     }
 
-    private static void DrawMask(Graphics graphics, RectangleF bounds, int index, Color color)
+    private static string MaskId(string id) => id switch
+    {
+        "fill" => "fill-mode",
+        "translation-view" => "eye",
+        "translation-copy" => "copy",
+        "finish" => "check",
+        "scroll-undo" => "undo",
+        "scroll-close" => "close",
+        "retry" => "update",
+        "quicksave" => "save",
+        _ => id
+    };
+
+    private static void DrawArtwork(Graphics graphics, Rectangle bounds, Rectangle source, Color color,
+        bool toolbar = false, Image? plugin = null)
     {
         var state = graphics.Save();
         try
         {
             graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            if (toolbar) graphics.PixelOffsetMode = PixelOffsetMode.Half;
+            if (plugin is not null)
+            {
+                graphics.DrawImage(plugin, bounds, source, GraphicsUnit.Pixel);
+                return;
+            }
             using var attributes = new ImageAttributes();
             attributes.SetColorMatrix(new ColorMatrix
             {
@@ -118,9 +197,8 @@ internal static class FluentIcons
                 Matrix33 = color.A / 255f,
                 Matrix40 = color.R / 255f, Matrix41 = color.G / 255f, Matrix42 = color.B / 255f
             });
-            graphics.DrawImage(ControlIcons.Value, Rectangle.Round(bounds), index % AtlasColumns * MaskSize,
-                index / AtlasColumns * MaskSize,
-                MaskSize, MaskSize, GraphicsUnit.Pixel, attributes);
+            graphics.DrawImage(ControlIcons.Value, bounds, source.X, source.Y,
+                source.Width, source.Height, GraphicsUnit.Pixel, attributes);
         }
         finally { graphics.Restore(state); }
     }

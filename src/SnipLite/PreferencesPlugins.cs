@@ -267,21 +267,84 @@ internal sealed partial class PreferencesForm
 
     private bool DownloadPlugin(PluginManager plugins, CatalogPlugin? entry = null)
     {
-        using var dialog = new Form
+        var record = entry is null ? null : plugins.CatalogRecord(entry.Id);
+        var installedVersion = record?.Manifest?.Version;
+        var caption = entry is null ? "下载插件…" : installedVersion is null ? "安装插件" : "更新插件";
+        using var dialog = new FluentDialog { Text = UiText.T(caption), Font = Font };
+        var width = Px(436);
+        var content = new FlowLayoutPanel
         {
-            Text = UiText.T("下载插件…"), ClientSize = new Size(620, 205), MinimumSize = new Size(520, 240),
-            StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false, Font = Font
+            AutoSize = true, WrapContents = false, FlowDirection = FlowDirection.TopDown,
+            Padding = new Padding(Px(22)), Margin = Padding.Empty
         };
-        var label = new Label { Text = UiText.T("输入插件包的 HTTPS 直链地址（ZIP / snipplugin）。"), AutoSize = false, Bounds = new Rectangle(14, 14, 590, 28), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
-        var address = new TextBox { Bounds = new Rectangle(14, 48, 590, 28), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
-        var status = new Label { Bounds = new Rectangle(14, 86, 590, 42), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
-        var download = new FluentButton { Text = UiText.T("下载安装"), Bounds = new Rectangle(370, 150, 110, 34), Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
-        var cancel = new FluentButton { Text = UiText.T("取消"), Bounds = new Rectangle(490, 150, 110, 34), Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
-        if (entry is not null)
+        var title = new Label { Font = _sectionFont, Text = dialog.Text, AutoSize = true, Margin = new Padding(0, 0, 0, Px(14)) };
+        dialog.EnableTitleDrag(title);
+        content.Controls.Add(title);
+        TextBox? address = null;
+        if (entry is null)
         {
-            label.Text = $"{entry.DisplayName}  ·  {entry.Author}  ·  v{entry.Version}";
-            address.Text = entry.DownloadUrl.AbsoluteUri;
-            address.ReadOnly = true;
+            content.Controls.Add(new Label
+            {
+                AutoSize = true, MaximumSize = new Size(width, 0), Margin = new Padding(0, 0, 0, Px(8)),
+                Text = UiText.T("输入插件包的 HTTPS 直链地址（ZIP / snipplugin）。")
+            });
+            address = new TextBox { AccessibleName = "HTTPS" };
+            content.Controls.Add(new FluentInputFrame(address) { Size = new Size(width, Math.Max(Px(34), Font.Height + Px(12))), Margin = Padding.Empty });
+        }
+        else
+        {
+            var line = Math.Max(Px(23), Font.Height + Px(4));
+            var card = new FluentCard { Size = new Size(width, line * 2 + Px(24)), Margin = Padding.Empty };
+            card.Paint += (_, e) => FluentIcons.DrawToolbarIcon(e.Graphics, "plugin-install",
+                new Rectangle(Px(10), (card.Height - Px(44)) / 2, Px(44), Px(44)), DeviceDpi / 96f * 1.4f, AppTheme.Current.Accent, record?.Icon);
+            var version = installedVersion is null ? $"v{entry.Version}" : $"v{installedVersion} → v{entry.Version}";
+            card.Controls.Add(new Label { Text = entry.DisplayName, AutoEllipsis = true, UseMnemonic = false,
+                Bounds = new Rectangle(Px(62), Px(12), width - Px(76), line), TextAlign = ContentAlignment.MiddleLeft });
+            card.Controls.Add(new Label { Text = $"{version}  ·  {entry.Author}", AutoEllipsis = true, UseMnemonic = false, Font = _hintFont,
+                Bounds = new Rectangle(Px(62), Px(12) + line, width - Px(76), line), TextAlign = ContentAlignment.MiddleLeft });
+            content.Controls.Add(card);
+        }
+        var status = new Label
+        {
+            AutoSize = true, MaximumSize = new Size(width, Px(120)), AutoEllipsis = true, UseMnemonic = false,
+            Margin = new Padding(0, Px(10), 0, 0), Font = _hintFont, Visible = false
+        };
+        var actions = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Width = width,
+            Height = Px(ControlH), Margin = new Padding(0, Px(18), 0, 0)
+        };
+        var download = new FluentButton { AccentAction = true };
+        var cancel = new FluentButton();
+        StyleButton(download, entry is null ? "下载安装" : caption);
+        StyleButton(cancel, "取消");
+        download.Margin = Padding.Empty;
+        cancel.Margin = new Padding(0, 0, Px(8), 0);
+        actions.Controls.AddRange([download, cancel]);
+        content.Controls.AddRange([status, actions]);
+        dialog.Controls.Add(content);
+        dialog.AcceptButton = download;
+        dialog.CancelButton = cancel;
+        cancel.DialogResult = DialogResult.None;
+        void ApplyTheme()
+        {
+            AppTheme.Apply(dialog);
+            AppTheme.ApplyWindow(dialog);
+            var theme = AppTheme.Current;
+            download.BackColor = download.Enabled ? theme.Accent : theme.Field;
+            download.ForeColor = theme.OnAccent;
+            download.FlatAppearance.MouseOverBackColor = theme.AccentHover;
+            download.FlatAppearance.MouseDownBackColor = theme.AccentPressed;
+        }
+        dialog.HandleCreated += (_, _) => ApplyTheme();
+        AppTheme.Changed += ApplyTheme;
+        dialog.Disposed += (_, _) => AppTheme.Changed -= ApplyTheme;
+        void ReportStatus(string message, bool error)
+        {
+            status.Text = message;
+            status.AccessibleRole = error ? AccessibleRole.Alert : AccessibleRole.StaticText;
+            status.Visible = true;
+            ApplyTheme();
         }
         using var cancellation = new CancellationTokenSource();
         var busy = false; var closeRequested = false;
@@ -289,28 +352,40 @@ internal sealed partial class PreferencesForm
         dialog.FormClosing += (_, e) => { if (busy) { e.Cancel = true; closeRequested = true; cancellation.Cancel(); } };
         download.Click += async (_, _) =>
         {
-            if (!Uri.TryCreate(address.Text.Trim(), UriKind.Absolute, out var uri) || uri.Scheme != "https")
-            { status.Text = UiText.T("请输入 HTTPS 插件包下载地址。"); return; }
-            busy = true; download.Enabled = address.Enabled = false; status.Text = UiText.T("正在下载并验证插件包…");
+            if (busy) return;
+            var uri = entry?.DownloadUrl;
+            if (entry is null && (!Uri.TryCreate(address!.Text.Trim(), UriKind.Absolute, out uri) || uri.Scheme != "https"))
+            {
+                ReportStatus(UiText.T("请输入 HTTPS 插件包下载地址。"), true);
+                address.Focus();
+                return;
+            }
+            busy = true;
+            download.Enabled = false;
+            if (address is not null) address.Enabled = false;
+            ReportStatus(UiText.T("正在下载并验证插件包…"), false);
             var installed = false;
             try
             {
-                if (entry is null) await plugins.DownloadPackageAsync(uri, cancellation.Token);
+                if (entry is null) await plugins.DownloadPackageAsync(uri!, cancellation.Token);
                 else await plugins.InstallFromCatalogAsync(entry, cancellation.Token);
                 installed = true;
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-            catch (Exception ex) { status.Text = ex.GetBaseException().Message; }
+            catch (Exception ex) { ReportStatus(ex.GetBaseException().Message, true); }
             finally
             {
                 busy = false;
                 if (installed) { dialog.DialogResult = DialogResult.OK; dialog.Close(); }
                 else if (closeRequested) dialog.Close();
-                else download.Enabled = address.Enabled = true;
+                else
+                {
+                    download.Enabled = true;
+                    if (address is not null) address.Enabled = true;
+                    ApplyTheme();
+                }
             }
         };
-        dialog.Controls.AddRange(new Control[] { label, address, status, download, cancel });
-        AppTheme.Apply(dialog); AppTheme.ApplyWindow(dialog);
         return dialog.ShowDialog(this) == DialogResult.OK;
     }
 }

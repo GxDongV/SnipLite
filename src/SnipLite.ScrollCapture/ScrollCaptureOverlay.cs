@@ -13,6 +13,15 @@ internal abstract class ScrollCaptureOverlay : Form
     private static readonly bool SupportsCornerPreference = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
     private bool _cornerUpdateQueued;
 
+    protected static IEnumerable<Rectangle> PreferredWorkAreas(Rectangle selection, IEnumerable<Rectangle> areas)
+    {
+        return areas.OrderByDescending(area =>
+        {
+            var overlap = Rectangle.Intersect(selection, area);
+            return (long)overlap.Width * overlap.Height;
+        });
+    }
+
     protected override CreateParams CreateParams
     {
         get

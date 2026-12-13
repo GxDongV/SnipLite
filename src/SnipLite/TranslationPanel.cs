@@ -5,7 +5,17 @@ namespace SnipLite;
 /// <summary>A single options row below the unchanged annotation toolbar.</summary>
 internal sealed class TranslationPanel : UserControl
 {
-    internal static Color Surface => AppTheme.Current.Card;
+    private Color Surface => Dock == DockStyle.Top ? AppTheme.Current.Window : AppTheme.Current.Card;
+    private FluentToolbarButton? _close;
+
+    internal void DockInPreview(Action close)
+    {
+        Dock = DockStyle.Top;
+        _close = MakeIconButton("Esc 关闭", close, "close");
+        _tips.SetToolTip(_close, UiText.T("Esc 关闭"));
+        ApplyTheme();
+        PerformLayout();
+    }
     private static Color Ink => AppTheme.Current.Text;
     private readonly Color _accent;
     private readonly Button _providerButton;
@@ -74,6 +84,7 @@ internal sealed class TranslationPanel : UserControl
             if (button.Tag is string source) button.AccessibleName = UiText.T(source);
         UpdateLanguages();
         UpdateProviderLabel();
+        if (_close is not null) _tips.SetToolTip(_close, UiText.T("Esc 关闭"));
         _tips.SetToolTip(_swap, UiText.T("交换源语言和目标语言"));
         _tips.SetToolTip(_retry, UiText.T("重新翻译"));
         if (_statusText is not null) { _status.Text = _statusText(); _tips.SetToolTip(_status, _status.Text); }
@@ -125,22 +136,46 @@ internal sealed class TranslationPanel : UserControl
     protected override void OnLayout(LayoutEventArgs e)
     {
         base.OnLayout(e); if (_status is null) return;
-        var button = Math.Max(Px(AnnotationBar.RowButtonSize), Height - Px(10));
-        var x = Px(5); var y = (Height - button) / 2; var gap = Px(6);
-        var dropdownWidth = Math.Clamp((Width - x * 2 - button * 4 - gap * 5 - Px(20) - Px(72)) / 3, 1, Px(120));
-        _source.SetBounds(x, y, dropdownWidth, button); x = _source.Right + gap;
+        var compact = _close is not null && Width < Px(680);
+        var button = compact ? Px(28) : Math.Max(Px(AnnotationBar.RowButtonSize), Height - Px(10));
+        var x = Px(_close is null ? 5 : 6); var y = (Height - button) / 2; var gap = Px(compact ? 2 : 6);
+        var right = Width - x;
+        if (_close is not null)
+        {
+            _close.SetBounds(right - button, y, button, button);
+            right = _close.Left - gap;
+        }
+        var dropdownWidth = Math.Clamp((right - x - button * 4 - gap * 5 - Px(20) - Px(72)) / 3, 1, Px(120));
+        var sourceWidth = dropdownWidth;
+        var targetWidth = dropdownWidth;
+        var providerWidth = dropdownWidth;
+        if (compact)
+        {
+            // Give the space saved on short language names to the provider and status.
+            var available = Math.Max(3, right - x - 4 * button - 4 * gap - Px(26) - Px(66));
+            int Measure(Button control) => TextRenderer.MeasureText(control.Text, control.Font).Width + Px(32);
+            sourceWidth = Math.Min(Measure(_source), available / 3);
+            targetWidth = Math.Min(Measure(_target), (available - sourceWidth) / 2);
+            providerWidth = Math.Min(Measure(_providerButton), available - sourceWidth - targetWidth);
+        }
+        _source.SetBounds(x, y, sourceWidth, button); x = _source.Right + gap;
         _swap.SetBounds(x, y, button, button); x = _swap.Right + gap;
-        _target.SetBounds(x, y, dropdownWidth, button); x = _target.Right + Px(8);
+        _target.SetBounds(x, y, targetWidth, button); x = _target.Right + Px(8);
         _view.SetBounds(x, y, button, button); x = _view.Right + Px(12);
-        _copy.SetBounds(Width - Px(5) - button, y, button, button);
+        _copy.SetBounds(right - button, y, button, button);
         _retry.SetBounds(_copy.Left - gap - button, y, button, button);
-        _providerButton.SetBounds(x, y, dropdownWidth, button);
+        _providerButton.SetBounds(x, y, providerWidth, button);
         x = _providerButton.Right + gap;
         _status.SetBounds(x, y, Math.Max(1, _retry.Left - x - Px(6)), button);
     }
 
     protected override void OnPaintBackground(PaintEventArgs e)
     {
+        if (Dock == DockStyle.Top)
+        {
+            FluentDrawing.DockedRow(e.Graphics, ClientRectangle);
+            return;
+        }
         base.OnPaintBackground(e);
         FluentDrawing.Toolbar(e.Graphics, ClientRectangle, _scale, _revealProgress);
     }
@@ -220,6 +255,7 @@ internal sealed class TranslationPanel : UserControl
         button.Text = value;
         button.AccessibleName = $"{UiText.T((string)button.Tag!)} · {value}";
         _tips.SetToolTip(button, value);
+        if (_close is not null) PerformLayout();
     }
 
     private void TrackMenu(ContextMenuStrip menu)

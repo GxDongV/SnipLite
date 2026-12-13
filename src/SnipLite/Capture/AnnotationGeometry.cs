@@ -89,6 +89,106 @@ internal static class AnnotationGeometry
         return filled && path.IsVisible(point) || path.IsOutlineVisible(point, outline);
     }
 
+    internal static int NearestHandle(IEnumerable<Point> handles, Point point, Func<Point, Rectangle> boundsFor, int tolerance)
+    {
+        var nearest = -1;
+        var distance = int.MaxValue;
+        var index = -1;
+        foreach (var anchor in handles)
+        {
+            index++;
+            var bounds = boundsFor(anchor);
+            if (!Rectangle.Inflate(bounds, tolerance, tolerance).Contains(point)) continue;
+            var dx = bounds.Left + bounds.Width / 2 - point.X;
+            var dy = bounds.Top + bounds.Height / 2 - point.Y;
+            var squared = dx * dx + dy * dy;
+            if (squared >= distance) continue;
+            distance = squared;
+            nearest = index;
+        }
+        return nearest;
+    }
+
+    internal static Cursor ResizeCursor(int handle) => handle switch
+    {
+        0 or 7 => Cursors.SizeNWSE,
+        1 or 6 => Cursors.SizeNS,
+        2 or 5 => Cursors.SizeNESW,
+        _ => Cursors.SizeWE
+    };
+
+    internal static IEnumerable<Point> Anchors(Rectangle r)
+    {
+        var cx = r.X + r.Width / 2;
+        var cy = r.Y + r.Height / 2;
+
+        yield return new Point(r.X, r.Y);
+        yield return new Point(cx, r.Y);
+        yield return new Point(r.Right, r.Y);
+        yield return new Point(r.X, cy);
+        yield return new Point(r.Right, cy);
+        yield return new Point(r.X, r.Bottom);
+        yield return new Point(cx, r.Bottom);
+        yield return new Point(r.Right, r.Bottom);
+    }
+
+    internal static Point Square(Rectangle selection, Point anchor, Point point)
+    {
+        var dx = point.X - anchor.X;
+        var dy = point.Y - anchor.Y;
+        var horizontalRoom = dx < 0 ? anchor.X - selection.Left : selection.Right - anchor.X;
+        var verticalRoom = dy < 0 ? anchor.Y - selection.Top : selection.Bottom - anchor.Y;
+        var side = Math.Min(Math.Max(Math.Abs(dx), Math.Abs(dy)), Math.Min(horizontalRoom, verticalRoom));
+        return new Point(anchor.X + (dx < 0 ? -side : side), anchor.Y + (dy < 0 ? -side : side));
+    }
+
+    internal static RectangleF Resize(Rectangle selection, RectangleF bounds, int handle, int dx, int dy, bool constrain, bool preserveRatio, float? fixedRatio = null, int minimum = 2)
+    {
+        var movesLeft = handle is 0 or 3 or 5;
+        var movesRight = handle is 2 or 4 or 7;
+        var movesTop = handle is 0 or 1 or 2;
+        var movesBottom = handle is 5 or 6 or 7;
+        var limits = RectangleF.Union(selection, bounds);
+        var minWidth = Math.Min(minimum, bounds.Width);
+        var minHeight = Math.Min(minimum, bounds.Height);
+        var left = movesLeft ? Math.Clamp(bounds.Left + dx, limits.Left, bounds.Right - minWidth) : bounds.Left;
+        var right = movesRight ? Math.Clamp(bounds.Right + dx, bounds.Left + minWidth, limits.Right) : bounds.Right;
+        var top = movesTop ? Math.Clamp(bounds.Top + dy, limits.Top, bounds.Bottom - minHeight) : bounds.Top;
+        var bottom = movesBottom ? Math.Clamp(bounds.Bottom + dy, bounds.Top + minHeight, limits.Bottom) : bounds.Bottom;
+        if (!constrain) return RectangleF.FromLTRB(left, top, right, bottom);
+
+        var horizontal = movesLeft || movesRight;
+        var vertical = movesTop || movesBottom;
+        var centerX = bounds.Left + bounds.Width / 2;
+        var centerY = bounds.Top + bounds.Height / 2;
+        var widthLimit = horizontal
+            ? movesLeft ? right - limits.Left : limits.Right - left
+            : 2 * Math.Min(centerX - limits.Left, limits.Right - centerX);
+        var heightLimit = vertical
+            ? movesTop ? bottom - limits.Top : limits.Bottom - top
+            : 2 * Math.Min(centerY - limits.Top, limits.Bottom - centerY);
+        var ratio = fixedRatio ?? (preserveRatio ? bounds.Width / bounds.Height : 1f);
+        var heightFromWidth = (right - left) / ratio;
+        var heightFromHeight = bottom - top;
+        var requestedHeight = Math.Max(horizontal ? heightFromWidth : 0, vertical ? heightFromHeight : 0);
+        if (preserveRatio)
+        {
+            var useWidth = horizontal && (!vertical || Math.Abs(heightFromWidth - bounds.Height) >= Math.Abs(heightFromHeight - bounds.Height));
+            requestedHeight = Math.Max(useWidth ? heightFromWidth : heightFromHeight, Math.Max(minWidth / ratio, minHeight));
+        }
+        var height = Math.Min(requestedHeight, Math.Min(widthLimit / ratio, heightLimit));
+        var width = height * ratio;
+
+        // Corners pivot around the opposite corner. Edge handles keep the other axis centered.
+        var resizedLeft = horizontal ? (movesLeft ? right - width : left) : MathF.Floor(centerX - width / 2);
+        var resizedTop = vertical ? (movesTop ? bottom - height : top) : MathF.Floor(centerY - height / 2);
+        return new RectangleF(resizedLeft, resizedTop, width, height);
+    }
+
+    internal static PointF Location(Rectangle selection, RectangleF bounds, int dx, int dy) => new(
+        Math.Clamp(bounds.X + dx, Math.Min(bounds.X, selection.Left), Math.Max(bounds.X, selection.Right - bounds.Width)),
+        Math.Clamp(bounds.Y + dy, Math.Min(bounds.Y, selection.Top), Math.Max(bounds.Y, selection.Bottom - bounds.Height)));
+
     public static void Transform(Shape target, Shape original, RectangleF from, RectangleF to)
     {
         Point Map(Point point) => new(

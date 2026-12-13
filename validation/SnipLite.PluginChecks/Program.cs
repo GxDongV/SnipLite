@@ -7,7 +7,7 @@ using SnipLite.ScrollCapture;
 
 namespace SnipLiteChecks;
 
-internal static class Program
+internal static partial class Program
 {
     private static int _checks;
     private static void Check(bool value, string message)
@@ -26,11 +26,76 @@ internal static class Program
         if (args.Contains("--demo")) { Application.Run(new ScrollDemo()); return 0; }
         try
         {
+            if (args is ["--catalog-package", var catalogPath, var packagePath, ..] && args.Length <= 4)
+            {
+                VerifyCatalogPackage(catalogPath, packagePath, args.ElementAtOrDefault(3)).GetAwaiter().GetResult();
+                return 0;
+            }
+            if (args is ["--preferences-screenshots", var directory])
+            {
+                PreferencesScreenshots(directory);
+                Console.WriteLine($"PASS: {_checks} preferences screenshot checks.");
+                return 0;
+            }
+            if (args.Contains("--mouse-settings"))
+            {
+                MouseSettings();
+                Console.WriteLine($"PASS: {_checks} mouse settings checks.");
+                return 0;
+            }
+            if (args.Contains("--image-actions"))
+            {
+                ImageActions();
+                Console.WriteLine($"PASS: {_checks} image action checks.");
+                return 0;
+            }
+            if (args.Contains("--image-editor"))
+            {
+                ScrollTargetRecovery();
+                PreviewUi();
+                PreviewForeground();
+                PreviewEditing();
+                ViewerRendering();
+                CropEditing();
+                PreviewRecognition();
+                PreviewTranslation();
+                OpenWithSettings();
+                OpenImageFiles();
+                ViewerColors();
+                PluginDownloadDialog();
+                Console.WriteLine($"PASS: {_checks} image editor and manual finish checks.");
+                return 0;
+            }
+            if (args.Contains("--recovery"))
+            {
+                ScrollFinishRecovery();
+                SettingsRecovery();
+                Console.WriteLine($"PASS: {_checks} recovery checks.");
+                return 0;
+            }
             if (args.Contains("--scroll-progress"))
             {
                 ProgressPreviewPaint();
                 ScrollReviewSession();
+                LongReviewDrag();
                 Console.WriteLine($"PASS: {_checks} scrolling preview checks.");
+                return 0;
+            }
+            if (args.Contains("--viewer-rendering"))
+            {
+                ViewerRendering();
+                Console.WriteLine($"PASS: {_checks} viewer rendering checks.");
+                return 0;
+            }
+            if (args.Contains("--viewer-performance"))
+            {
+                ViewerPerformance();
+                return 0;
+            }
+            if (args.Contains("--viewer-colors"))
+            {
+                ViewerColors();
+                Console.WriteLine($"PASS: {_checks} viewer color checks.");
                 return 0;
             }
             if (args.Contains("--capture-colors"))
@@ -74,6 +139,12 @@ internal static class Program
             {
                 RecognitionContrast();
                 Console.WriteLine($"PASS: {_checks} recognition contrast checks.");
+                return 0;
+            }
+            if (args.Contains("--annotation-flow"))
+            {
+                AnnotationFlow();
+                Console.WriteLine($"PASS: {_checks} annotation workflow checks.");
                 return 0;
             }
             if (args.Contains("--capture-keyboard"))
@@ -138,6 +209,12 @@ internal static class Program
                 Console.WriteLine($"PASS: {_checks} recognition status checks.");
                 return 0;
             }
+            if (args.Contains("--pin-text"))
+            {
+                ClipboardTextPins();
+                Console.WriteLine($"PASS: {_checks} clipboard text pin checks.");
+                return 0;
+            }
             if (args.Contains("--pin-desktop"))
             {
                 PinDesktopChecks();
@@ -175,6 +252,9 @@ internal static class Program
             SparseOverlapMatching();
             DistantRivalAfterNearbyVerification();
             CaptureLifecycle();
+            ImageActions();
+            ScrollFinishRecovery();
+            SettingsRecovery();
             ScrollModePreference();
             ScrollTargetRecovery();
             ScrollUi();
@@ -184,9 +264,12 @@ internal static class Program
             TextCaret();
             TextAnnotationResize();
             TextAnnotationHandles();
+            MouseSettings();
             PreferencesIntegration();
             PreferencesNavigation();
+            AnnotationFlow();
             CaptureKeyboard();
+            ClipboardTextPins();
             PinDesktopChecks();
             TranslationPanelCorners();
             TranslationLanguageScrolling();
@@ -245,6 +328,11 @@ internal static class Program
 
     private static void ToolbarLayout()
     {
+        foreach (var (dark, contrast) in new[] { (false, false), (true, false), (false, true) })
+        {
+            using var theme = AppTheme.Override(dark, highContrast: contrast);
+            foreach (var scale in new[] { 1f, 1.25f, 1.5f, 2f }) SwatchStates(scale);
+        }
         foreach (var scale in new[] { 1f, 1.5f, 2f })
         {
             var screen = new Size((int)(900 * scale), (int)(720 * scale));
@@ -312,8 +400,64 @@ internal static class Program
         }
     }
 
+    private static void SwatchStates(float scale)
+    {
+        var bar = new AnnotationBar { Scale = scale, Tool = ToolKind.Rectangle };
+        bar.Layout(new Rectangle(20, 20, 500, 250), new Size(1920, 1080));
+        var bounds = bar.OptionsBounds;
+        Bitmap Render(Color selected, string? hover = null)
+        {
+            bar.Color = selected;
+            bar.HoveredItem = hover;
+            var frame = new Bitmap(bounds.Width, bounds.Height);
+            using var g = Graphics.FromImage(frame);
+            g.TranslateTransform(-bounds.X, -bounds.Y);
+            bar.Render(g);
+            return frame;
+        }
+        using var normal = Render(Color.Magenta);
+        foreach (var index in new[] { 0, 11 })
+        {
+            var id = "color" + index;
+            var tile = bar.ItemBounds(id);
+            tile.Offset(-bounds.X, -bounds.Y);
+            var color = AnnotationBar.Palette[index];
+            using var selected = Render(color);
+            using var hovered = Render(color, id);
+            var center = Rectangle.Inflate(tile, -(int)(4 * scale), -(int)(4 * scale));
+            var outline = 0;
+            var stable = true;
+            for (var y = tile.Top; y < tile.Bottom; y++)
+            for (var x = tile.Left; x < tile.Right; x++)
+            {
+                var pixel = selected.GetPixel(x, y);
+                stable &= pixel == hovered.GetPixel(x, y);
+                if (center.Contains(x, y)) stable &= pixel == normal.GetPixel(x, y);
+                else if (pixel != normal.GetPixel(x, y)) outline++;
+            }
+            Check(stable, $"selection leaves the center clear and stays stable on hover for {id} at {scale:P0}");
+            Check(outline > 0, $"the selected swatch has a persistent outline at {scale:P0}");
+        }
+
+        bar.Tool = ToolKind.Marker;
+        bar.Layout(new Rectangle(20, 20, 500, 250), new Size(1920, 1080));
+        bounds = bar.OptionsBounds;
+        var current = bar.ItemBounds("colorcur");
+        current.Offset(-bounds.X, -bounds.Y);
+        using var marker = Render(Color.Black);
+        var x1 = current.Left + (int)(6 * scale);
+        var x2 = current.Left + (int)(11 * scale);
+        var row = current.Top + (int)(6 * scale);
+        var first = marker.GetPixel(x1, row).R;
+        var second = marker.GetPixel(x2, row).R;
+        Check(first > 0 && second > 0 && Math.Abs(first - second) > 10,
+            $"the marker preview shows transparency over alternating cells at {scale:P0}");
+    }
+
     private static void RecognitionContrast()
     {
+        OcrSelectionHighlight();
+
         static double Luminance(Color color)
         {
             static double Linear(byte n)
@@ -354,6 +498,48 @@ internal static class Program
             Check(Ratio(copy.FlatAppearance.MouseOverBackColor, copy.ForeColor) >= 4.5, "result copy remains readable while hovered");
             Check(Ratio(copy.FlatAppearance.MouseDownBackColor, copy.ForeColor) >= 4.5, "result copy remains readable while pressed");
         }
+    }
+
+    private static void OcrSelectionHighlight()
+    {
+        var screen = new Rectangle(0, 0, 120, 80);
+        using var capture = new CaptureForm(screen, CaptureMode.Ocr,
+            new AppSettings { DetectWindows = false, DetectElements = false });
+        var document = OcrDocument.FromCharacters([
+            new("选", new RectangleF(10, 5, 20.5f, 20), ""),
+            new("中", new RectangleF(30.5f, 5, 20, 20), ""),
+            new("区", new RectangleF(10, 25, 20, 20), Environment.NewLine),
+            new("域", new RectangleF(70, 25, 20, 20), "")
+        ]);
+        var type = typeof(CaptureForm);
+        type.GetField("_ocrMode", CaptureMembers)!.SetValue(capture, true);
+        type.GetField("_ocrDocument", CaptureMembers)!.SetValue(capture, document);
+        type.GetField("_ocrCrop", CaptureMembers)!.SetValue(capture, new Rectangle(5, 5, 100, 60));
+        using var image = new Bitmap(screen.Width, screen.Height);
+        using var graphics = Graphics.FromImage(image);
+        void Draw(int anchor, int end)
+        {
+            graphics.Clear(Color.White);
+            type.GetField("_ocrAnchor", CaptureMembers)!.SetValue(capture, anchor);
+            type.GetField("_ocrEnd", CaptureMembers)!.SetValue(capture, end);
+            type.GetMethod("DrawOcrSelection", CaptureMembers)!.Invoke(capture, [graphics]);
+        }
+
+        Draw(0, 3);
+        var tint = image.GetPixel(20, 20);
+        Check(Enumerable.Range(15, 40).All(x => image.GetPixel(x, 20) == tint),
+            "adjacent OCR characters share one uniform highlight across fractional boundaries");
+        Check(tint.R >= 210 && tint.B > tint.R, "OCR selection has a light blue tint on white");
+        Check(image.GetPixel(20, 30) == tint && image.GetPixel(20, 40) == tint,
+            "overlapping OCR rows receive the highlight only once");
+        Check(image.GetPixel(55, 40).ToArgb() == Color.White.ToArgb(),
+            "separated OCR runs leave the space between them clear");
+        Draw(1, 0);
+        Check(image.GetPixel(35, 20) == tint && image.GetPixel(20, 40).ToArgb() == Color.White.ToArgb(),
+            "reverse selection highlights only the requested characters");
+        Draw(-1, -1);
+        Check(image.GetPixel(20, 20).ToArgb() == Color.White.ToArgb() && image.GetPixel(20, 30) != tint,
+            "clearing OCR selection removes the highlight");
     }
 
     private static void RecognitionStatusWidth()
@@ -419,6 +605,92 @@ internal static class Program
         var motion = type.GetMethod("PlanHoverOutline", CaptureMembers)!.Invoke(capture, [target, timestamp])!;
         var frame = motion.GetType().GetMethod("FrameAt")!.Invoke(motion, [timestamp])!;
         type.GetMethod("CommitHoverOutline", CaptureMembers)!.Invoke(capture, [motion, frame, timestamp]);
+    }
+
+    private static void ViewerColors()
+    {
+        using var source = new Bitmap(257, 193, PixelFormat.Format32bppArgb);
+        var dark = Color.FromArgb(13, 11, 12);
+        using (var graphics = Graphics.FromImage(source)) graphics.Clear(dark);
+        var folder = Path.Combine(AppContext.BaseDirectory, "pixel-tests");
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, "dark.png");
+        source.Save(path, ImageFormat.Png);
+        using var input = new PluginImage(ImageOpen.Load(path));
+        using var store = new ScrollImageStore(input.Image);
+        Check(store.Append(input.Image, new FrameSample(input.Image), 71), "create dark scrolling sample");
+        using var combined = store.Build();
+        using var viewer = new ZoomImageViewport { Size = new Size(390, 362) };
+        foreach (var image in new[] { input.Image, combined })
+        {
+            viewer.SetImage(image);
+            foreach (var scale in new[] { 1, .99, .8, .5, .32, .17, 1.2, 2.4 })
+            {
+                viewer.SetZoom(scale);
+                var frame = Rectangle.Intersect(viewer.ImageBounds, viewer.ClientRectangle);
+                using var rendered = new Bitmap(viewer.Width, viewer.Height);
+                // A white target makes GDI+ pixels dropped by GetHdc visible as white specks.
+                using (var clear = Graphics.FromImage(rendered)) clear.Clear(Color.White);
+                viewer.DrawToBitmap(rendered, viewer.ClientRectangle);
+                var worst = 0;
+                for (var y = frame.Top; y < frame.Bottom; y++)
+                for (var x = frame.Left; x < frame.Right; x++)
+                {
+                    var pixel = rendered.GetPixel(x, y);
+                    worst = Math.Max(worst, Math.Max(Math.Abs(pixel.R - dark.R),
+                        Math.Max(Math.Abs(pixel.G - dark.G), Math.Abs(pixel.B - dark.B))));
+                }
+                Check(frame.Width > 0 && frame.Height > 0 && worst <= 2,
+                    $"dark preview is uniform through the outermost pixels at {scale}, largest channel delta {worst}");
+            }
+        }
+
+        // Real highlights, near-black pixels and intentional alpha must survive every output path.
+        Color[] samples = [Color.White, Color.Black, dark, Color.FromArgb(14, 11, 12), Color.FromArgb(128, 26, 22, 24)];
+        for (var x = 0; x < samples.Length; x++) source.SetPixel(20 + x, 20, samples[x]);
+        var mixed = Path.Combine(folder, "mixed.png");
+        source.Save(mixed, ImageFormat.Png);
+        var photo = Path.Combine(folder, "dark.jpg");
+        source.Save(photo, ImageFormat.Jpeg);
+        foreach (var file in new[] { mixed, photo })
+        {
+            using var original = new Bitmap(file);
+            using var decoded = new PluginImage(ImageOpen.Load(file));
+            var output = Path.Combine(folder, Path.GetFileName(file) + "-export.png");
+            var settings = new AppSettings();
+            var host = new PluginHostServices(settings, (image, _) => Services.SaveImage(image.Image, output, false));
+            using var form = host.CreatePreview(decoded);
+            form.StartPosition = FormStartPosition.Manual;
+            form.Location = new Point(-20000, -20000);
+            form.Show();
+            var view = form.Controls.OfType<ZoomImageViewport>().Single();
+            using var displayed = new Bitmap(view.Width, view.Height);
+            using (var clear = Graphics.FromImage(displayed)) clear.Clear(Color.White);
+            view.DrawToBitmap(displayed, view.ClientRectangle);
+            var origin = view.ImageBounds.Location;
+            if (file == mixed)
+            {
+                Check(displayed.GetPixel(origin.X + 20, origin.Y + 20).ToArgb() == Color.White.ToArgb(),
+                    "real white highlights remain white");
+                Check(displayed.GetPixel(origin.X + 22, origin.Y + 20).R == dark.R, "isolated dark pixel is visible");
+            }
+            var tools = form.Controls.OfType<ToolStrip>().Single();
+            tools.Items["crop"]!.PerformClick();
+            var toolbar = form.Controls.OfType<CropToolbar>().Single();
+            toolbar.Selection!.DrawFrom(new Point(15, 15), new Point(150, 110), false);
+            toolbar.UpdateSelection();
+            ((Button)toolbar.Controls["apply-crop"]!).PerformClick();
+            tools.Items["copy"]!.PerformClick();
+            using var saved = new Bitmap(output);
+            Check(saved.Size == new Size(135, 95), "actual crop exported");
+            for (var x = 0; x < samples.Length; x++)
+            {
+                var expected = original.GetPixel(x + 20, 20).ToArgb();
+                Check(decoded.Image.GetPixel(x + 20, 20).ToArgb() == expected &&
+                    saved.GetPixel(x + 5, 5).ToArgb() == expected, $"source and crop preserve {file} pixel {x}");
+            }
+            form.Close();
+        }
     }
 
     private static void CaptureColors()
@@ -1462,6 +1734,132 @@ internal static class Program
         }
     }
 
+    private static void ClipboardTextPins()
+    {
+        var settings = new AppSettings();
+        Bitmap Render(string text, string? html = null) => TextImageRenderer.Render(text, html, settings);
+        void SameText(string expected, string html, string message, string fallback = "fallback")
+        {
+            using var actual = Render(fallback, html);
+            using var reference = Render(expected);
+            Check(actual.Size == reference.Size, $"{message}: {actual.Size}, expected {reference.Size}");
+            AssertPixels(actual, reference, reference.Height);
+        }
+
+        var start = string.Concat(Enumerable.Repeat("<div>", 10));
+        var end = string.Concat(Enumerable.Repeat("</div>", 10));
+        var chat = $"{start}<div>提问</div>{end}\n<div></div>{start}<div>回答</div>{end}";
+        var data = new DataObject();
+        data.SetText(chat, TextDataFormat.Html);
+        using var htmlOnly = TextImageRenderer.FromClipboard(data, settings);
+        using var questions = Render("提问\n回答");
+        Check(htmlOnly != null, "a clipboard with only HTML still produces a pin");
+        AssertPixels(htmlOnly!, questions, questions.Height);
+        data.SetText("纯文本");
+        using var formatted = TextImageRenderer.FromClipboard(data, settings);
+        AssertPixels(formatted!, questions, questions.Height);
+        settings.IgnoreHtml = true;
+        using var plain = TextImageRenderer.FromClipboard(data, settings);
+        using var plainExpected = Render("纯文本");
+        AssertPixels(plain!, plainExpected, plainExpected.Height);
+        data.SetText(@"C:\sample.txt");
+        Check(TextImageRenderer.FromClipboard(data, settings) == null, "ignored paths do not produce text pins");
+        data.SetText("纯文本");
+        settings.IgnoreHtml = false;
+        settings.TextToImage = false;
+        Check(TextImageRenderer.FromClipboard(data, settings) == null, "respect the text conversion switch");
+        settings.TextToImage = true;
+        SameText("提问\n回答", $"Version:1.0\r\n<html>前<!--StartFragment-->{chat}<!--EndFragment-->后</html>",
+            "nested chat wrappers add neither blank rows nor a trailing margin");
+        SameText("甲\n\n乙", "甲<br><br>乙<br>", "explicit blank line inside a selection");
+        SameText("甲\n\n乙", "甲<br><br><br><br><br>乙", "excessive HTML breaks leave one blank line");
+        SameText("甲\n\n\n乙", "<pre>甲\n\n\n乙</pre>", "verbatim code retains repeated blank lines");
+        SameText("甲\n\n\n乙", "<pre>甲<br><br><br>乙</pre>", "explicit breaks inside code retain blank lines");
+        SameText("行首\n行尾", "<div>行首</div><div>\u200b</div><div>行尾</div>", "empty editor placeholder does not create a row");
+        SameText("hello world", "<div> hello <span> world </span></div>", "inline HTML whitespace");
+        SameText("源文本", "<style>p{}</style><div><br></div>", "empty HTML falls back to Unicode text", "源文本");
+        SameText("代码\n    return a < b;", "<pre>代码\n    return a &lt; b;</pre>", "code preserves indentation");
+        SameText("甲    乙\n丙    丁", "<table><tr><td>甲</td><td>乙</td></tr><tr><td>丙</td><td>丁</td></tr></table>",
+            "table cells and rows stay separate");
+        SameText("甲\n乙", "甲<div>乙</div>", "a block following inline text starts a new line");
+        SameText("甲\n乙", "甲<div hidden>复制按钮</div><span style='display: none'>菜单</span><div>乙</div>",
+            "hidden controls do not leak into pasted content");
+        SameText("甲\n乙", "甲<div>&nbsp;</div><div>　</div><div>乙</div>", "empty web layout spacers");
+        SameText("甲\n乙", "甲<div><br></div><div><br></div>乙", "empty layout blocks containing placeholder breaks");
+        SameText("甲\n乙", "<div>甲</div>\n<div style='white-space: pre-wrap'>乙</div>", "HTML source indentation");
+        SameText("开头\n    结尾", "<span style='white-space:pre-wrap'>开头\n    结尾</span>", "pre-wrapped text");
+        SameText("甲\n乙", "<!--startfragment--><div>甲</div><!-- added > note -->乙<!--endfragment-->", "fragment comments");
+        const string header = "Version:1.0\r\nStartFragment:{0:D10}\r\nEndFragment:{1:D10}\r\n";
+        const string prefix = "<html>未选中";
+        var offset = System.Text.Encoding.UTF8.GetByteCount(string.Format(header, 0, 0) + prefix);
+        var selection = string.Format(header, offset, offset + 6) + prefix + "中文未选中</html>";
+        SameText("中文", selection, "CF_HTML byte offsets exclude surrounding UTF-8 content");
+        SameText("原文", string.Format(header, 10, 999999) + "<div>错误的范围</div>", "invalid fragment range", "原文");
+        SameText("a b", "<span>a</span> <span>b</span>", "space between inline runs");
+        SameText("段落", "<div title='is hidden here'>段落</div>", "hidden in an attribute value does not suppress text");
+        SameText("正文", "<div style='overflow: hidden'>正文</div>", "clipped containers still contain text");
+        SameText("甲\n乙", "甲<script>if (a < b) alert('x');</script><div>乙</div>", "ignore scripts with comparisons");
+        SameText("甲\n乙", "甲<div hidden><div>子项</div>隐藏的结尾</div><div>乙</div>", "nested hidden text");
+        using var aligned = Render("", "<div>一二三四五六</div><div style='text-align:right'>右</div><div align='center'>中</div><div>左</div>");
+        var inset = settings.TextImageMargin;
+        int FirstInk(int row)
+        {
+            var height = (aligned.Height - inset * 2) / 4;
+            for (var x = 0; x < aligned.Width; x++)
+            for (var y = inset + height * row; y < inset + height * (row + 1); y++)
+                if (aligned.GetPixel(x, y).ToArgb() != settings.TextImageBackground) return x;
+            throw new InvalidOperationException($"Missing text in aligned row {row}.");
+        }
+        Check(FirstInk(1) > FirstInk(2) && FirstInk(2) > FirstInk(3), "alignment follows the fragment and ends with its container");
+        using var rich = Render("", "<b>粗体</b>正文");
+        using var styled = Render("", "<span style='font-weight: 700'>粗体</span>正文");
+        AssertPixels(styled, rich, rich.Height);
+        using var single = Render("甲");
+        using var paragraph = Render("", "<p>甲</p><p>乙</p>");
+        var lineHeight = single.Height - settings.TextImageMargin * 2;
+        var gap = paragraph.Height - single.Height - lineHeight;
+        Check(gap > 0 && gap < lineHeight, "paragraphs have a compact gap");
+        using var list = Render("", "<ul><li><p>甲</p></li><li>乙</li></ul>");
+        Check(list.Width > single.Width && list.Height == single.Height + lineHeight, "bullets and compact list items");
+        using var ordered = Render("", "<ol start='12'><li>甲</li></ol>");
+        Check(ordered.Width > list.Width, "ordered lists retain their starting number");
+        settings.IgnoreHtml = true;
+        SameText("A\n\n  B", "<p>ignored</p>", "plain text line endings and indentation", "A\r\n\r\n  B");
+        settings.IgnoreHtml = false;
+        using var six = Render("一二三四五六");
+        settings.TextImageMaxWidth = six.Width + 1;
+        using var punctuated = Render("一二三四五六。");
+        using var expected = Render("一二三四五\n六。");
+        AssertPixels(punctuated, expected, expected.Height);
+        settings.TextImageMaxWidth = 12000;
+        using var twenty = Render(new string('文', 20));
+        settings.TextImageMaxWidth = twenty.Width + 1;
+        using var shortTail = Render(new string('文', 20) + "败。");
+        using var balanced = Render(new string('文', 18) + "\n文文败。");
+        AssertPixels(shortTail, balanced, balanced.Height);
+        using var phrase = Render("hello world");
+        settings.TextImageMaxWidth = phrase.Width - 2;
+        using var words = Render("hello world");
+        using var split = Render("hello\nworld");
+        AssertPixels(words, split, split.Height);
+        settings.TextImageMaxWidth = 900;
+        using var wide = Render("一二三四五六七八九十");
+        settings.TextImageMaxWidth = wide.Width + 1;
+        using var version = Render("一二三四五六七八0.5.15");
+        using var versionLines = Render("一二三四五六七八\n0.5.15");
+        AssertPixels(version, versionLines, versionLines.Height);
+        settings.TextImageMaxWidth = 100;
+        settings.TextImageMargin = 80;
+        using var narrow = Render("superlongword12345");
+        Check(narrow.Width <= 100 && narrow.Height > 100, "long words wrap within narrow pins");
+        try
+        {
+            using var excessive = Render(new string('\n', 5000));
+            Check(false, "blank rows also count towards the image height limit");
+        }
+        catch (InvalidOperationException ex) when (ex.Message == UiText.T("文字过长，请分段转换为贴图。")) { _checks++; }
+    }
+
     private static void PinDesktopChecks()
     {
         const System.Reflection.BindingFlags instancePrivate =
@@ -1559,6 +1957,12 @@ internal static class Program
             "dragging the top edge changes height and keeps the opposite edge fixed");
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    private static extern bool GetKeyboardState([System.Runtime.InteropServices.Out] byte[] keys);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetKeyboardState(byte[] keys);
+
     private static void TextAnnotationHandles()
     {
         const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
@@ -1568,7 +1972,23 @@ internal static class Program
         using var capture = new CaptureForm(screen, CaptureMode.Snip, settings, preset);
         object? Call(string name, params object[] args) => typeof(CaptureForm).GetMethod(name, flags)!.Invoke(capture, args);
         T Field<T>(string name) => (T)typeof(CaptureForm).GetField(name, flags)!.GetValue(capture)!;
-        void Mouse(string name, Point position) => Call(name, new MouseEventArgs(MouseButtons.Left, 1, position.X, position.Y, 0));
+        void Mouse(string name, Point position, bool shift = false)
+        {
+            // MouseEventArgs omits modifiers. Scope them to this thread's synthetic event.
+            var previous = new byte[256];
+            if (!GetKeyboardState(previous)) throw new System.ComponentModel.Win32Exception();
+            var keys = (byte[])previous.Clone();
+            keys[(int)Keys.ShiftKey] = keys[(int)Keys.LShiftKey] = shift ? (byte)0x80 : (byte)0;
+            keys[(int)Keys.RShiftKey] = 0;
+            keys[(int)Keys.ControlKey] = keys[(int)Keys.LControlKey] = keys[(int)Keys.RControlKey] = 0;
+            keys[(int)Keys.Menu] = keys[(int)Keys.LMenu] = keys[(int)Keys.RMenu] = 0;
+            if (!SetKeyboardState(keys)) throw new System.ComponentModel.Win32Exception();
+            try { Call(name, new MouseEventArgs(MouseButtons.Left, 1, position.X, position.Y, 0)); }
+            finally
+            {
+                if (!SetKeyboardState(previous)) throw new System.ComponentModel.Win32Exception();
+            }
+        }
         capture.Show();
         Application.DoEvents();
         Call("Command", "text");
@@ -1597,7 +2017,8 @@ internal static class Program
         var text = Field<TextShape>("_activeText");
         var wideBounds = text.Bounds(graphics);
         Check(Math.Abs(wideBounds.Width - initial.Width - 44) < 1 && Math.Abs(wideBounds.Height - initial.Height) < 1,
-            "the right handle remains usable while typing and only widens the text");
+            $"right handle should only widen text by 44px: {initial} -> {wideBounds}, handle={right}, " +
+            $"DPI={capture.DeviceDpi}");
 
         var bottom = Handle(wideBounds, rightEdge: false);
         var taller = new Point(bottom.X, bottom.Y + 28);
@@ -1606,11 +2027,12 @@ internal static class Program
         Mouse("OnMouseUp", taller);
         var tallBounds = text.Bounds(graphics);
         Check(Math.Abs(tallBounds.Height - wideBounds.Height - 28) < 1 && Math.Abs(tallBounds.Width - wideBounds.Width) < 1,
-            "the bottom handle only stretches the text vertically");
+            $"bottom handle should only stretch text by 28px: {wideBounds} -> {tallBounds}, handle={bottom}, " +
+            $"DPI={capture.DeviceDpi}");
 
         right = Handle(tallBounds, rightEdge: true);
         Mouse("OnMouseDown", right);
-        Call("DragAnnotation", new Point(right.X - 20, right.Y), true);
+        Mouse("OnMouseMove", new Point(right.X - 20, right.Y), shift: true);
         var scaled = text.Bounds(graphics);
         Check(scaled.Width < tallBounds.Width && scaled.Height < tallBounds.Height &&
             Math.Abs(scaled.Width / scaled.Height - tallBounds.Width / tallBounds.Height) < .01f,
@@ -1774,6 +2196,31 @@ internal static class Program
     private static void ToolbarIcons()
     {
         const string scrollId = BundledScrollPlugin.CaptureCommand;
+        using var padded = new Bitmap(48, 48);
+        using (var g = Graphics.FromImage(padded)) g.FillRectangle(Brushes.MediumPurple, 4, 13, 24, 24);
+        using var resource = typeof(AppSettings).Assembly.GetManifestResourceStream("SnipLite.Bundled.ScrollCapture.icon.png")!;
+        using var scroll = new Bitmap(resource);
+        foreach (var scale in new[] { 1f, 1.25f, 1.5f, 2f })
+        foreach (var dark in new[] { false, true })
+        {
+            using var theme = AppTheme.Override(dark);
+            var bar = new AnnotationBar
+            {
+                Scale = scale, CanUndo = true, CanRedo = true,
+                PluginButtons = [(scrollId, "Scroll", scroll), ("test/padded", "Padded", padded)]
+            };
+            bar.Layout(new Rectangle(100, 20, 300, 40), new Size(1800, 700));
+            using var image = new Bitmap(bar.MainBounds.Right + 2, bar.MainBounds.Bottom + 2);
+            using (var g = Graphics.FromImage(image)) bar.Render(g);
+            foreach (var (button, id) in bar.Items)
+            {
+                var ink = VisibleIcon(image, button, AppTheme.Current.Card);
+                Check(Math.Abs(ink.Left + ink.Right - button.Left - button.Right) <= 2 &&
+                    Math.Abs(ink.Top + ink.Bottom - button.Top - button.Bottom) <= 2, $"{id} visible artwork is centered at {scale}");
+                Check(Math.Abs(ink.Height - 16 * scale) <= 1 && ink.Width <= 22 * scale + 1,
+                    $"{id} visible artwork measures {ink.Size} at {scale} (dark={dark})");
+            }
+        }
         using var source = new Bitmap(24, 24);
         using (var graphics = Graphics.FromImage(source)) graphics.Clear(Color.MediumPurple);
         foreach (var dark in new[] { false, true })
@@ -1798,6 +2245,21 @@ internal static class Program
             Check(HasColor("test/plugin", Color.MediumPurple), "third-party plugin artwork retains its original color");
         }
 
+        foreach (var size in new[] { 16, 20, 24, 32 })
+        foreach (var glyph in new[] { "pause", "resume", "undo", "finish", "close" })
+        {
+            using var bitmap = new Bitmap(size, size);
+            using (var g = Graphics.FromImage(bitmap))
+            {
+                g.Clear(Color.White);
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                ScrollDrawing.Glyph(g, glyph, new Rectangle(Point.Empty, bitmap.Size), Color.Black);
+            }
+            var ink = VisibleIcon(bitmap, new Rectangle(Point.Empty, bitmap.Size), Color.White);
+            Check(Math.Abs(ink.Height - .75 * size) <= 1 && Math.Abs(ink.Top + ink.Bottom - size) <= 2
+                && Math.Abs(ink.Left + ink.Right - size) <= 2, $"scroll {glyph} fits centered at {size}px ({ink})");
+        }
+
         foreach (var dimension in new[] { 16, 20, 24 })
         {
             using var icon = AppIcon.Load(dimension);
@@ -1806,6 +2268,26 @@ internal static class Program
             Check(bitmap.GetPixel(dimension / 2, dimension / 2).G > bitmap.GetPixel(dimension / 2, dimension / 2).B,
                 $"the green diagonal remains present at {dimension}px");
         }
+    }
+
+    private static Rectangle VisibleIcon(Bitmap image, Rectangle button, Color background)
+    {
+        var left = button.Right;
+        var top = button.Bottom;
+        var right = button.Left;
+        var bottom = button.Top;
+        for (var y = button.Top; y < button.Bottom; y++)
+        for (var x = button.Left; x < button.Right; x++)
+        {
+            var pixel = image.GetPixel(x, y);
+            if (Math.Abs(pixel.R - background.R) + Math.Abs(pixel.G - background.G)
+                + Math.Abs(pixel.B - background.B) < 95) continue;
+            left = Math.Min(left, x);
+            top = Math.Min(top, y);
+            right = Math.Max(right, x + 1);
+            bottom = Math.Max(bottom, y + 1);
+        }
+        return Rectangle.FromLTRB(left, top, right, bottom);
     }
 
     private static void IconAssets()
@@ -2229,6 +2711,15 @@ internal static class Program
             Field(session, "_scrollIssuedAt", Environment.TickCount64 - 1000);
             Tick(session); Tick(session);
             Check(enabledChanges == 0, "sampling does not flash finish button enabled state every timer tick");
+            Field(session, "_unchangedAttempts", 2);
+            for (var attempt = 0; attempt < 5 && !Value<bool>(session, "_paused"); attempt++)
+            {
+                Field(session, "_scrollIssuedAt", Environment.TickCount64 - 1000);
+                Tick(session);
+            }
+            Check(Value<bool>(session, "_paused") && !Value<bool>(session, "_finishing") && finish.Enabled &&
+                Value<AutoScrollController?>(session, "_scroller") is null && Value<PluginImage?>(session, "_result") is null,
+                "a stitched page reaching the bottom pauses for explicit finish and releases scrolling");
         }
         foreach (var detailReturns in new[] { true, false })
         {
@@ -2691,6 +3182,297 @@ internal static class Program
     private static extern int DwmFlush();
 
 
+    private static void ImageActions()
+    {
+        var work = new Rectangle(-1920, -80, 1920, 1040);
+        var normal = PluginImagePreview.PreviewBounds(work, new Size(916, 759));
+        Check(normal == new Rectangle(-1418, 60, 916, 759), "preview centers on a negative-coordinate monitor");
+        var highDpi = PluginImagePreview.PreviewBounds(work, new Size(1374, 1139));
+        Check(work.Contains(highDpi) && highDpi.Width == 1374 && highDpi.Height == 1040,
+            "the entire 150% preview including caption fits above the taskbar");
+        var portrait = new Rectangle(1920, 32, 900, 1440);
+        Check(PluginImagePreview.PreviewBounds(portrait, new Size(1832, 1518)) == portrait,
+            "a portrait display at 200% constrains both dimensions");
+        Check(PluginImagePreview.PreviewBounds(work, new Size(850, 560), new Point(-350, 600)) ==
+            new Rectangle(-850, 400, 850, 560), "cross-monitor resize moves the preview inside the work area");
+        var userPlacement = new Rectangle(-1700, 120, 900, 600);
+        Check(PluginImagePreview.PreviewBounds(work, userPlacement.Size, userPlacement.Location) == userPlacement,
+            "a valid user placement survives a DPI change");
+        var settings = new AppSettings { PinZoomModifiers = Keys.None, PinOpacityModifiers = Keys.None,
+            PinZoomAtCursor = false, HistoryImageLimit = 0, RememberImageExtension = true, LastImageExtension = ".jpeg" };
+        using var pin = new PinForm(new Bitmap(200, 100), null, 100, settings);
+        var pinType = typeof(PinForm);
+        float Scale() => (float)pinType.GetField("_scale", CaptureMembers)!.GetValue(pin)!;
+        void PinKey(Keys key) => pinType.GetMethod("OnKeyDown", CaptureMembers)!.Invoke(pin, [new KeyEventArgs(key)]);
+        PinKey(Keys.OemMinus);
+        Check(Scale() < 1 && pin.Opacity == 1, "zoom wins a conflicting keyboard binding");
+        PinKey(Keys.Add);
+        Check(Math.Abs(Scale() - 1) < .001, "keypad and regular keys share the zoom rule");
+        settings.PinOpacityModifiers = Keys.Control;
+        PinKey(Keys.Control | Keys.Subtract);
+        Check(pin.Opacity < 1 && Math.Abs(Scale() - 1) < .001, "a distinct opacity binding still works");
+        using var secondPin = new PinForm(new Bitmap(60, 60), null, 100, settings);
+        var trayHint = UiText.T("已开启鼠标穿透，可在托盘菜单恢复鼠标操作。");
+        Check(pin.MouseThroughHint() == trayHint, "unbound click-through only suggests tray recovery");
+        settings.MouseThroughHotkey = Keys.Control | Keys.Shift | Keys.F8;
+        Check(pin.MouseThroughHint() == trayHint, "an unavailable shortcut is not advertised");
+        settings.RegisteredMouseThroughHotkey = settings.MouseThroughHotkey;
+        Check(pin.MouseThroughHint().Contains(HotkeyDefinitions.Format(settings.MouseThroughHotkey)) &&
+            pin.MouseThroughHint().Contains(trayHint), "registered shortcut and tray recovery are both shown");
+        settings.HotkeysEnabled = false;
+        Check(pin.MouseThroughHint() == trayHint, "disabled shortcuts are omitted");
+        settings.HotkeysEnabled = true;
+        settings.MouseThroughHotkey = Keys.Alt | Keys.F9;
+        Check(pin.MouseThroughHint() == trayHint, "rebinding does not advertise a stale shortcut");
+        settings.RegisteredMouseThroughHotkey = settings.MouseThroughHotkey;
+        Check(secondPin.MouseThroughHint().Contains(HotkeyDefinitions.Format(settings.MouseThroughHotkey)),
+            "existing pins use the newly registered shortcut");
+        Check(!System.Text.Json.JsonSerializer.Serialize(settings).Contains(nameof(settings.RegisteredMouseThroughHotkey)),
+            "registration state is never persisted");
+        var notifications = Toast.Notifications;
+        try
+        {
+            Toast.Notifications = false;
+            foreach (var target in new[] { pin, secondPin })
+                pinType.GetMethod("ToggleMouseThrough", CaptureMembers)!.Invoke(target, null);
+            Check(PinForm.HasMouseThrough, "the tray offers recovery for click-through pins");
+            PinForm.RestoreMouseInput();
+            Check(!PinForm.HasMouseThrough, "one tray action restores mouse input on all pins");
+        }
+        finally { Toast.Notifications = notifications; }
+
+        using var input = new PluginImage(new Bitmap(200, 100));
+        input.Image.SetPixel(0, 10, Color.Red);
+        using var preview = new PluginImagePreview(input, settings, (_, _) => { }, new FakeHost());
+        var type = typeof(PluginImagePreview);
+        T Field<T>(string name) => (T)type.GetField(name, CaptureMembers)!.GetValue(preview)!;
+        var panelCrop = Field<CropToolbar>("_cropPanel");
+        Bitmap Current() => (Bitmap)type.GetProperty("Current", CaptureMembers)!.GetValue(preview)!;
+        void Crop(int first, int last)
+        {
+            Field<ToolStrip>("_tools").Items["crop"]!.PerformClick();
+            var crop = panelCrop.Selection!;
+            crop.DrawFrom(new Point(crop.Image.Left, crop.Image.Top + first),
+                new Point(crop.Image.Right, crop.Image.Bottom - last), false);
+            panelCrop.UpdateSelection();
+            type.GetMethod("Crop", CaptureMembers)!.Invoke(preview, null);
+        }
+        void Key(Keys key) => type.GetMethod("ProcessCmdKey", CaptureMembers)!.Invoke(preview, [new Message(), key]);
+        var single = new CropSelection(new Rectangle(0, 0, 200, 100));
+        single.Resize(single.Bounds, 1, 0, 120, false);
+        Check(single.Bounds == new Rectangle(0, 99, 200, 1), "edge drag retains at least one source row");
+        Crop(10, 15);
+        Crop(5, 20);
+        Check(Current().Height == 50, "successive crops use the retained rows");
+        Key(Keys.Control | Keys.Z);
+        Check(Current().Height == 75 && Current().GetPixel(0, 0).ToArgb() == Color.Red.ToArgb(), "undo restores the previous rows");
+        Key(Keys.Control | Keys.Z);
+        Check(ReferenceEquals(Current(), input.Image), "undo returns to the borrowed original");
+        Crop(8, 4);
+        Field<ToolStrip>("_tools").Items["image-reset"]!.PerformClick();
+        Check(ReferenceEquals(Current(), input.Image), "reset restores all rows");
+        Key(Keys.Control | Keys.Z);
+        Check(Current().Height == 88, "reset can be undone");
+        settings.LastImageExtension = ".JPEG";
+        using var dialog = Services.CreateImageSaveDialog(settings);
+        Check(dialog.FilterIndex == 2 && dialog.Filter.Contains("*.jpeg", StringComparison.OrdinalIgnoreCase),
+            "both JPEG extensions select the same save filter");
+        using (var panel = new Panel())
+        using (var name = new TextBox { Parent = panel })
+        using (var types = new ComboBox { Parent = panel, DropDownStyle = ComboBoxStyle.DropDownList })
+        {
+            var filters = dialog.Filter.Split('|');
+            types.Items.AddRange([filters[0], filters[2]]);
+            types.SelectedIndex = 1;
+            _ = types.Handle;
+            var sync = new ImageSaveFilter(dialog);
+            void TypeName(string fileName, int index)
+            {
+                name.Text = fileName;
+                sync.Update(panel.Handle, name.Handle);
+                Check(types.SelectedIndex == index && name.Text == fileName, $"live format selection for {fileName}");
+            }
+            TypeName("image.PnG", 0);
+            TypeName("image.j", 0);
+            TypeName("image.JPEG", 1);
+            TypeName("image.png", 0);
+            TypeName("image.jpg", 1);
+            types.SelectedIndex = 0;
+            TypeName("image.jpg", 0);
+            TypeName("image", 0);
+            types.Items[1] = "Other";
+            TypeName("image.jpeg", 0);
+        }
+        void ConfirmFileName(string fileName, int expected)
+        {
+            dialog.FileName = fileName;
+            typeof(FileDialog).GetMethod("OnFileOk", CaptureMembers)!.Invoke(dialog, [new System.ComponentModel.CancelEventArgs()]);
+            Check(dialog.FilterIndex == expected, $"the save dialog synchronizes its filter with {fileName}");
+        }
+        ConfirmFileName("image.PNG", 1);
+        ConfirmFileName("image.JpEg", 2);
+        ConfirmFileName("image", 2);
+        ConfirmFileName("image.png", 1);
+        ConfirmFileName("image.jpg", 2);
+        Check(settings.LastImageExtension == ".JPEG", "choosing a filter alone does not persist the format");
+        settings.RememberImageExtension = false;
+        var folder = Directory.CreateTempSubdirectory("SnipLite-format-");
+        try
+        {
+            foreach (var extension in new[] { ".jpg", ".JPEG", ".png" })
+            {
+                var path = Path.Combine(folder.FullName, "crop" + extension);
+                var png = extension == ".png";
+                Services.SaveSelectedImage(Current(), path, png ? 2 : 1, settings);
+                using var saved = new Bitmap(path);
+                Check(saved.Height == 88 && saved.RawFormat.Guid == (png ? ImageFormat.Png : ImageFormat.Jpeg).Guid,
+                    $"explicit {extension} overrides the mismatched filter and saves the cropped image");
+            }
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    private static void SettingsRecovery()
+    {
+        var folder = Directory.CreateTempSubdirectory("SnipLite-settings-");
+        try
+        {
+            var path = Path.Combine(folder.FullName, "settings.json");
+            var backup = path + ".bak";
+            var settings = new AppSettings { CaptureHotkey = Keys.F8, SaveDirectory = folder.FullName };
+            settings.SaveTo(path);
+            settings.CaptureHotkey = Keys.F9;
+            settings.SaveTo(path);
+            Check(AppSettings.LoadFrom(path).CaptureHotkey == Keys.F9, "the valid primary file takes precedence");
+            var goodBackup = File.ReadAllText(backup);
+            File.WriteAllText(path, "{broken");
+            var recovered = AppSettings.LoadFrom(path);
+            Check(recovered.CaptureHotkey == Keys.F8 && recovered.SaveDirectory == folder.FullName,
+                "restore the hotkey and output folder from the last valid backup");
+            recovered.ShowCrosshair = false;
+            recovered.SaveTo(path);
+            Check(File.ReadAllText(backup) == goodBackup, "saving after recovery preserves the good backup");
+            Check(folder.GetFiles("*.corrupt*").Any(file => File.ReadAllText(file.FullName) == "{broken"),
+                "the damaged primary is preserved for inspection");
+            Check(AppSettings.LoadFrom(path) is { CaptureHotkey: Keys.F8, ShowCrosshair: false },
+                "the repaired primary includes later edits");
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                Check(AppSettings.LoadFrom(path).CaptureHotkey == Keys.F8, "a locked primary permits backup recovery");
+                try { settings.SaveTo(path); throw new InvalidOperationException("locked file was overwritten"); }
+                catch (IOException) { }
+            }
+            Check(File.ReadAllText(backup) == goodBackup && !AppSettings.LoadFrom(path).ShowCrosshair,
+                "a failed write leaves both files intact");
+            File.WriteAllText(path, "null");
+            File.WriteAllText(backup, "invalid");
+            Check(AppSettings.LoadFrom(path).CaptureHotkey == Keys.F1, "use defaults when both files are damaged");
+            Check(!folder.GetFiles("*.tmp").Any(), "no temporary settings files left after failure");
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    private static void ScrollFinishRecovery()
+    {
+        static void PumpUntil(Func<bool> ready)
+        {
+            var deadline = Environment.TickCount64 + 5000;
+            while (!ready() && Environment.TickCount64 < deadline)
+            {
+                Application.DoEvents();
+                Thread.Sleep(1);
+            }
+            Check(ready(), "scroll session completed the pending operation");
+        }
+
+        var region = new Rectangle(0, 0, 160, 120);
+        using var source = new Bitmap(160, 240);
+        var random = new Random(71);
+        for (var y = 0; y < source.Height; y++)
+        for (var x = 0; x < source.Width; x++)
+            source.SetPixel(x, y, Color.FromArgb(random.Next(256), random.Next(256), random.Next(256)));
+        foreach (var automatic in new[] { false, true })
+        {
+            using var host = new RecoveryHost(source);
+            using var session = new ScrollCaptureForm(host, region, CancellationToken.None, host.Target, automatic);
+            _ = session.Handle;
+            var completion = ScrollCapturePlugin.ObserveCompletion(session);
+            var type = typeof(ScrollCaptureForm);
+            using var first = host.CaptureRegion(region);
+            var store = new ScrollImageStore(first);
+            store.Trim(fromTop: true, 5);
+            type.GetField("_store", CaptureMembers)!.SetValue(session, store);
+            var timer = (System.Windows.Forms.Timer)type.GetField("_timer", CaptureMembers)!.GetValue(session)!;
+            timer.Start();
+            void Finish()
+            {
+                var task = (Task)type.GetMethod("FinishAsync", CaptureMembers)!.Invoke(session, null)!;
+                PumpUntil(() => task.IsCompleted);
+                task.GetAwaiter().GetResult();
+            }
+            using (File.Open(store.PreviewStrip(0).Path, FileMode.Open, FileAccess.Read, FileShare.None))
+                Finish();
+            Check(!completion.IsCompleted && store.KeepTop == 5 && store.Height == 120,
+                "failed composition preserves the session and retained rows");
+            var resume = Descendants(session).OfType<SnipLite.ScrollCapture.ScrollButton>().Single(button => button.Glyph == "resume");
+            host.Offset = 40;
+            var before = host.Captures;
+            typeof(Control).GetMethod("OnClick", CaptureMembers)!.Invoke(resume, [EventArgs.Empty]);
+            Check(timer.Enabled && resume.Glyph == "pause", "resume after a failed finish restarts sampling");
+            PumpUntil(() => store.Tail == 40);
+            Check(host.Captures > before, "timer acquired a new frame after resume");
+            Finish();
+            PumpUntil(() => completion.IsCompleted);
+            using var result = completion.GetAwaiter().GetResult();
+            using var expected = source.Clone(new Rectangle(0, 5, 160, 155), PixelFormat.Format32bppArgb);
+            AssertPixels(result!.Image, expected, 155);
+        }
+    }
+
+    private static void LongReviewDrag()
+    {
+        var region = new Rectangle(0, 0, 1440, 900);
+        using var frame = new Bitmap(region.Width, region.Height);
+        using var host = new RecoveryHost(frame);
+        using var preview = new ScrollProgressPreview(host) { ClientSize = new Size(194, 900) };
+        using var outline = new CaptureOutline(region, Color.Blue);
+        using var rendered = new Bitmap(outline.Width, outline.Height);
+        void PaintStrip(int index)
+        {
+            using var graphics = Graphics.FromImage(frame);
+            graphics.Clear(Color.FromArgb(index * 10, 127, 213));
+            for (var row = 0; row < frame.Height; row += 30)
+                graphics.DrawString($"Long preview {index} row {row}", SystemFonts.DefaultFont, Brushes.Black, 20, row);
+        }
+        PaintStrip(0);
+        using var store = new ScrollImageStore(frame);
+        for (var index = 1; index <= 20; index++)
+        {
+            PaintStrip(index);
+            Check(store.Append(frame, new FrameSample(frame), 450), "append a full-width preview strip");
+        }
+        preview.UpdateImage(store, null);
+        outline.CacheRows(store.ReadRows(0, 1800), 0);
+        foreach (var cached in new[] { true, false })
+        {
+            var times = new List<double>();
+            for (var i = 0; i < 60; i++)
+            {
+                var top = cached ? (i * 17) % 900 : store.Tail - i * 113;
+                var begin = System.Diagnostics.Stopwatch.GetTimestamp();
+                store.MoveView(top);
+                var available = outline.ShowView(preview, store);
+                outline.DrawToBitmap(rendered, outline.ClientRectangle);
+                times.Add(System.Diagnostics.Stopwatch.GetElapsedTime(begin).TotalMilliseconds);
+                var expected = top / 450;
+                Check(available == cached && rendered.GetPixel(703, 453).R == expected * 10,
+                    $"long image tracks the expected strip (row {top}, actual {rendered.GetPixel(703, 453).R}, expected {expected * 10})");
+            }
+            times.Sort();
+            Console.WriteLine($"1440x9900, cached={cached}, median {times[30]:F2} ms, p95 {times[56]:F2} ms");
+        }
+    }
+
     private static void ScrollReviewSession()
     {
         using var source = new Bitmap(160, 500);
@@ -2728,6 +3510,7 @@ internal static class Program
         using var outline = new CaptureOutline(region, Color.Blue);
         type.GetField("_outline", CaptureMembers)!.SetValue(session, outline);
         using var preview = (ScrollProgressPreview)type.GetMethod("CreateProgress", CaptureMembers)!.Invoke(session, null)!;
+        type.GetField("_progress", CaptureMembers)!.SetValue(session, preview);
         _ = preview.Handle;
         preview.ClientSize = new Size(194, 410);
         preview.UpdateImage(store, null);
@@ -2737,14 +3520,38 @@ internal static class Program
         void Mouse(string method, int row) => typeof(ScrollProgressPreview).GetMethod(method, CaptureMembers)!
             .Invoke(preview, [new MouseEventArgs(MouseButtons.Left, 1, clickX, row, 0)]);
         void Leave() => typeof(ScrollProgressPreview).GetMethod("OnMouseLeave", CaptureMembers)!.Invoke(preview, [EventArgs.Empty]);
+        void WaitForReview(bool visible = true)
+        {
+            var deadline = Environment.TickCount64 + 5000;
+            while ((bool)type.GetField("_busy", CaptureMembers)!.GetValue(session)! && Environment.TickCount64 < deadline)
+            {
+                Application.DoEvents();
+                Thread.Sleep(1);
+            }
+            Check((outline.Region is null) == visible && !(bool)type.GetField("_busy", CaptureMembers)!.GetValue(session)!,
+                "review paints independently of the capture sampling timer");
+        }
         Mouse("OnMouseDown", clickY);
+        Check(outline.Region is null, "a click exposes the preview immediately, before decoding finishes");
         Mouse("OnMouseUp", clickY);
         var captures = host.Captures;
-        Tick();
+        WaitForReview();
         using var rendered = new Bitmap(outline.Width, outline.Height);
         outline.DrawToBitmap(rendered, outline.ClientRectangle);
         Check(host.Captures == captures && rendered.GetPixel(33, 93) == source.GetPixel(30, 150),
             "review renders the requested rows in the capture frame without sampling the desktop");
+        using (File.Open(store.PreviewStrip(0).Path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Mouse("OnMouseDown", clickY);
+            foreach (var delta in new[] { 8, -12, 25, -20 })
+            {
+                Mouse("OnMouseMove", clickY + delta);
+                outline.DrawToBitmap(rendered, outline.ClientRectangle);
+                Check(rendered.GetPixel(33, 33) == source.GetPixel(30, store.ViewTop + 30),
+                    "nearby drag positions immediately reuse decoded source rows in both directions");
+            }
+            Mouse("OnMouseUp", clickY);
+        }
         Leave();
         Check(store.ViewTop == 120 && outline.Region is { } rim && !rim.IsVisible(33, 93),
             "leaving the thumbnail uncovers the original page before sampling");
@@ -2753,19 +3560,70 @@ internal static class Program
         Tick();
         Check(host.Captures == captures + 1 && store.Tail == 160, "scrolling after review appends the next original frame");
         type.GetField("_paused", CaptureMembers)!.SetValue(session, true);
+        type.GetField("_outline", CaptureMembers)!.SetValue(session, outline);
         preview.UpdateImage(store, null);
+        Mouse("OnMouseDown", preview.ImageBounds.Top + 2);
+        Mouse("OnMouseMove", preview.ImageBounds.Bottom - 2);
+        outline.DrawToBitmap(rendered, outline.ClientRectangle);
+        Check(store.ViewTop == store.Tail && rendered.GetPixel(33, 93) == source.GetPixel(30, store.Tail + 90),
+            "dragging past the current decode window immediately displays the target strip");
+        Mouse("OnMouseMove", preview.ImageBounds.Top + 2);
+        Mouse("OnMouseUp", preview.ImageBounds.Bottom - 2);
+        WaitForReview();
+        outline.DrawToBitmap(rendered, outline.ClientRectangle);
+        Check(rendered.GetPixel(33, 93) == source.GetPixel(30, store.Tail + 90),
+            "rapid direction changes settle on the last requested native viewport");
+        void Wheel(int delta) => typeof(ScrollProgressPreview).GetMethod("OnMouseWheel", CaptureMembers)!
+            .Invoke(preview, [new MouseEventArgs(MouseButtons.None, 0, clickX, clickY, delta)]);
+        Wheel(60);
+        Check(store.ViewTop == store.Tail - 10 && store.KeepTop == 0 && store.FollowsLatest,
+            "a high-resolution wheel over the thumbnail navigates without trimming");
+        Wheel(-120);
+        Check(store.ViewTop == store.Tail, "wheel navigation stops at the last frame");
+        Leave();
         Mouse("OnMouseDown", clickY);
         Mouse("OnMouseUp", clickY);
         Leave();
+        WaitForReview(visible: false);
         Tick();
         Check(host.Captures == captures + 1 && store.ViewTop == store.Tail, "leaving review preserves an explicit pause");
 
+        bool Key(Keys keys) => (bool)type.GetMethod("ProcessCmdKey", CaptureMembers)!
+            .Invoke(session, [new Message(), keys])!;
+        var gripY = preview.ImageBounds.Top - 4;
+        Mouse("OnMouseDown", gripY);
+        Mouse("OnMouseUp", gripY);
+        Check(Key(Keys.Down) && store.KeepTop == 1, "Down advances the selected top grip by one source row");
+        Check(Key(Keys.Up) && store.KeepTop == 0, "Up restores the first row");
+        WaitForReview();
+        outline.DrawToBitmap(rendered, outline.ClientRectangle);
+        Check(rendered.GetPixel(83, 7) == source.GetPixel(80, 4) && rendered.GetPixel(84, 7) == source.GetPixel(81, 4),
+            "trim preview preserves native pixels across the old lens area");
+        using (File.Open(store.PreviewStrip(0).Path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Key(Keys.Down);
+            Tick();
+            outline.DrawToBitmap(rendered, outline.ClientRectangle);
+            Check(rendered.GetPixel(83, 3).ToArgb() == Color.Blue.ToArgb() &&
+                rendered.GetPixel(83, 4) == source.GetPixel(80, 1),
+                "the trim line marks the excluded side without covering the first retained pixel");
+            Key(Keys.Up);
+        }
+        Leave();
+        Key(Keys.Down);
+        Check(store.KeepTop == 0 && outline.Region is not null, "leaving the thumbnail ends precision editing");
+        gripY = preview.ImageBounds.Bottom + 4;
+        Mouse("OnMouseDown", gripY);
+        Mouse("OnMouseUp", gripY);
+        Check(Key(Keys.Up) && store.KeepBottom == store.Height - 1, "Up trims one row from the bottom");
+        Check(Key(Keys.Down) && store.FollowsLatest, "returning to the bottom restores automatic growth");
+        Leave();
+        WaitForReview(visible: false);
         type.GetField("_paused", CaptureMembers)!.SetValue(session, false);
         Descendants(session).OfType<ScrollToggle>().Single().Checked = true;
-        type.GetField("_outline", CaptureMembers)!.SetValue(session, outline);
         Mouse("OnMouseDown", preview.ImageBounds.Top - 4);
         Leave();
-        Tick();
+        WaitForReview();
         Check(host.Captures == captures + 1 && host.Target.Steps == 0 && outline.Region is null,
             "a grip dragged outside the thumbnail keeps reviewing until release");
         Mouse("OnMouseUp", -5);
@@ -2776,6 +3634,35 @@ internal static class Program
 
     private static void ProgressPreviewPaint()
     {
+        var primary = new Rectangle(0, 0, 1920, 1040);
+        var secondary = new Rectangle(-1600, -200, 1600, 1000);
+        var leftScreenRegion = new Rectangle(-1200, 40, 1180, 700);
+        var toolbarSize = new Size(584, 94);
+        var controls = ScrollCaptureForm.ToolbarBounds(leftScreenRegion, toolbarSize, [primary, secondary]);
+        Check(controls is { } local && secondary.Contains(local) && !local.IntersectsWith(leftScreenRegion),
+            "scroll controls stay on the selected monitor even when the primary monitor is enumerated first");
+        var thumbnail = ScrollProgressPreview.FindBounds(leftScreenRegion, controls!.Value, [primary, secondary], 144);
+        Check(thumbnail is { } left && secondary.Contains(left) && left.Right < leftScreenRegion.Left,
+            "a local left-side preview wins over a right-side preview on another monitor");
+        var spanning = new Rectangle(-250, 180, 950, 480);
+        var spanningBar = ScrollCaptureForm.ToolbarBounds(spanning, toolbarSize, [secondary, primary]);
+        Check(spanningBar is { } main && primary.Contains(main) && !main.IntersectsWith(spanning),
+            "the larger part of a spanning selection determines control placement");
+        var fallback = ScrollCaptureForm.ToolbarBounds(secondary, toolbarSize, [secondary, primary]);
+        Check(fallback is { } adjacent && primary.Contains(adjacent),
+            "full-monitor selection can still use an adjacent monitor");
+        var above = ScrollProgressPreview.FindBounds(new Rectangle(-1600, 160, 1600, 640),
+            new Rectangle(-1600, -190, 584, 94), [primary, secondary], 144);
+        Check(above is { } top && secondary.Contains(top) && top.Bottom <= 160,
+            "the local slot above a full-width selection is preferred over a remote side slot");
+        var wideArea = new Rectangle(0, 0, 1920, 1080);
+        var wideRegion = new Rectangle(0, 160, 1920, 920);
+        var toolbar = new Rectangle(0, 11, 876, 141);
+        Check(ScrollProgressPreview.FindBounds(wideRegion, toolbar, [wideArea], 144) is null,
+            "a wide capture keeps the live image clear while sampling");
+        var pausedPreview = ScrollProgressPreview.FindBounds(wideRegion, toolbar, [wideArea], 144, paused: true);
+        Check(pausedPreview is { } rect && wideRegion.Contains(rect) && !toolbar.IntersectsWith(rect),
+            "a paused capture can use the right edge of the selection for the preview");
         var artifacts = Path.Combine(Path.GetDirectoryName(ScrollPluginRoot())!, "scroll-ui-checks");
         Directory.CreateDirectory(artifacts);
         var host = new PluginHostServices(new AppSettings { DisplayLanguage = "zh-CN" }, (_, _) => { });
@@ -2841,6 +3728,15 @@ internal static class Program
         Mouse("OnMouseUp", bounds.Bottom + Px(4) - distance);
         Check(Math.Abs(store.KeepTop - 156) < 3 && Math.Abs(store.KeepBottom - 624) < 3,
             "dragging both grips selects the middle three fifths of the original pixels");
+        var trimmedBottom = store.KeepBottom;
+        var trimmedTop = store.KeepTop;
+        var gripY = bounds.Top + (int)Math.Round(trimmedBottom * (double)bounds.Height / store.Height) + Px(5);
+        void Wheel(int delta) => typeof(ScrollProgressPreview).GetMethod("OnMouseWheel", CaptureMembers)!
+            .Invoke(preview, [new MouseEventArgs(MouseButtons.None, 0, markX, gripY, delta)]);
+        Wheel(120);
+        Check(store.KeepBottom == trimmedBottom - 1, "one wheel notch trims a single source row");
+        Wheel(-120);
+        Check(store.KeepBottom == trimmedBottom, "reverse wheel restores a source row");
         using var result = store.Build();
         Check(result.Height == store.KeepBottom - store.KeepTop && result.Width == 270 &&
             result.GetPixel(10, 0) == first.GetPixel(10, store.KeepTop) &&
@@ -2848,9 +3744,504 @@ internal static class Program
             "export uses the selected rows across a strip boundary without tint or scaling");
         using var footer = store.ReadRows(755, 780);
         Check(footer.GetPixel(20, 0).ToArgb() == Color.SlateGray.ToArgb(), "review can read a footer-only slice");
+        Mouse("OnMouseDown", preview.ClientSize.Height - Px(15));
+        Mouse("OnMouseUp", preview.ClientSize.Height - Px(15));
+        Check(store.KeepBottom == store.Height && store.KeepTop == trimmedTop,
+            "follow latest clears only the bottom lock");
         Check(store.Undo() && store.KeepBottom == 580 && store.ViewTop == 0, "undo clamps the viewport and trim");
         preview.UpdateImage(store, null);
         Check(preview.CapturedHeight == 580, "undo refreshes the overview");
+    }
+
+    private static void CropEditing()
+    {
+        var image = new Rectangle(20, 30, 1600, 1000);
+        foreach (var ratio in new[] { Size.Empty, new Size(1, 1), new Size(16, 9), new Size(3, 7) })
+        {
+            var box = new CropSelection(image);
+            box.SetRatio(ratio);
+            var first = box.Bounds;
+            foreach (var handle in Enumerable.Range(0, 8))
+            foreach (var delta in new[] { -2000, -65, 0, 80, 2400 })
+            {
+                box.Resize(first, handle, delta, delta, false);
+                var rect = box.Bounds;
+                Check(image.Contains(rect) && rect.Width > 0 && rect.Height > 0, "all crop handles stay in bounds");
+                if (!ratio.IsEmpty)
+                    Check(Math.Abs(rect.Width * ratio.Height - rect.Height * ratio.Width) <= Math.Max(ratio.Width, ratio.Height),
+                        "fixed ratio survives handle movement and rounding");
+            }
+        }
+        using var input = new PluginImage(new Bitmap(960, 640));
+        using (var g = Graphics.FromImage(input.Image))
+        using (var gradient = new System.Drawing.Drawing2D.LinearGradientBrush(new Point(0, 0), new Point(960, 640),
+            Color.FromArgb(46, 159, 178), Color.FromArgb(44, 52, 115)))
+        {
+            g.FillRectangle(gradient, 0, 0, 960, 640);
+            g.FillEllipse(Brushes.PeachPuff, 540, 110, 160, 160);
+            g.FillPolygon(Brushes.DarkSlateBlue, new Point[] { new(0, 550), new(300, 175), new(550, 470), new(820, 270), new(960, 430), new(960, 640), new(0, 640) });
+        }
+        var settings = new AppSettings { DisplayLanguage = "zh-CN" };
+        var output = Size.Empty;
+        var host = new PluginHostServices(settings, (image, _) => output = image.Image.Size);
+        using var form = host.CreatePreview(input, "山景.png");
+        form.StartPosition = FormStartPosition.Manual;
+        form.Location = new Point(-20000, -20000);
+        form.Show();
+        Application.DoEvents();
+        var bar = form.Controls.OfType<CropToolbar>().Single();
+        var tools = form.Controls.OfType<ToolStrip>().Single();
+        var view = form.Controls.OfType<ZoomImageViewport>().Single();
+        void Key(Keys key) => typeof(PluginImagePreview).GetMethod("ProcessCmdKey", CaptureMembers)!.Invoke(form, [new Message(), key]);
+        void Mouse(string method, Point p, int clicks = 1) => typeof(Control).GetMethod(method, CaptureMembers)!
+            .Invoke(view, [new MouseEventArgs(MouseButtons.Left, clicks, p.X, p.Y, 0)]);
+        void Drag(Point a, Point b)
+        {
+            Mouse("OnMouseDown", a);
+            Mouse("OnMouseMove", b);
+            Mouse("OnMouseUp", b);
+        }
+        view.SetZoom(2);
+        view.AutoScrollPosition = new Point(150, 80);
+        var initial = view.AutoScrollPosition;
+        tools.Items["crop"]!.PerformClick();
+        var crop = bar.Selection!;
+        view.SetZoom(1);
+        view.AutoScrollPosition = Point.Empty;
+        var origin = view.ImageBounds.Location;
+        Drag(origin + new Size(735, 418), origin + new Size(95, 58));
+        Check(crop.Bounds == new Rectangle(95, 58, 640, 360), "draw a new crop from bottom right to top left");
+        Drag(origin + new Size(350, 200), origin + new Size(365, 225));
+        Check(crop.Bounds == new Rectangle(110, 83, 640, 360), "drag within crop to reposition");
+        Key(Keys.Right); Key(Keys.Shift | Keys.Down);
+        Check(crop.Bounds.Location == new Point(111, 93), "arrow keys nudge by one or ten source pixels");
+        var beforeCancel = crop.Bounds;
+        Mouse("OnMouseDown", origin + new Size(240, 200));
+        Mouse("OnMouseMove", origin + new Size(280, 210));
+        Key(Keys.Escape);
+        Check(crop.Bounds == beforeCancel && bar.Visible, "Escape rolls back only the active crop drag");
+        tools.Items["copy"]!.PerformClick();
+        Check(output == crop.Bounds.Size && !tools.Items["undo"]!.Enabled, "pending crop copies selected pixels without committing");
+        Key(Keys.Escape);
+        Check(!bar.Visible && view.Zoom == 2 && view.AutoScrollPosition == initial && !tools.Items["undo"]!.Enabled,
+            "cancel restores the previous view without changing history");
+        tools.Items["crop"]!.PerformClick();
+        crop = bar.Selection!;
+        bar.Choose(CropToolbar.Original);
+        Check(crop.Bounds.Size == input.Image.Size, "original aspect starts with full image");
+        bar.Choose(CropToolbar.Custom);
+        var widthField = (TextBox)bar.Controls.Find("crop-width", true).Single();
+        var heightField = (TextBox)bar.Controls.Find("crop-height", true).Single();
+        widthField.Text = "7"; heightField.Text = "5";
+        Check(crop.Bounds.Size == new Size(896, 640), "custom seven by five ratio");
+        ((Button)bar.Controls.OfType<FluentToolbarButton>().Single(b => b.IconId == "swap")).PerformClick();
+        Check(crop.Bounds.Size == new Size(457, 640), "swap rotates aspect ratio");
+        bar.Choose(7);
+        Check(crop.Bounds.Size == new Size(960, 540), "16:9 preset fits source");
+        var corner = crop.Project(view.ImageBounds).Location;
+        Drag(corner, corner + new Size(160, 90));
+        Check(crop.Bounds.Size == new Size(800, 450), "16:9 corner drag keeps the opposite corner anchored");
+        Key(Keys.Left | Keys.Shift);
+        CheckDockedRow(bar, "crop-ratio");
+        using (AppTheme.Override(true)) CheckDockedRow(bar, "crop-dark");
+        bar.Choose(CropToolbar.Pixels);
+        widthField.Text = "0";
+        Check(!bar.CanApply, "zero width rejected");
+        widthField.Text = "961";
+        Check(!bar.CanApply, "oversize crop rejected");
+        widthField.Text = "720"; heightField.Text = "405";
+        Check(crop.Bounds.Size == new Size(720, 405) && bar.CanApply, "exact pixel dimensions");
+        Key(Keys.Enter);
+        Check(!bar.Visible && form.Text.Contains("720 × 405"), "Enter accepts crop");
+        tools.Items["undo"]!.PerformClick();
+        Check(form.Text.Contains("960 × 640"), "undo restores both axes");
+        tools.Items["redo"]!.PerformClick();
+        Check(form.Text.Contains("720 × 405"), "redo restores both axes");
+        tools.Items["crop"]!.PerformClick();
+        bar.Choose(4);
+        var square = bar.Selection!.Project(view.ImageBounds);
+        Mouse("OnMouseDown", new Point(square.X + square.Width / 2, square.Y + square.Height / 2), 2);
+        Check(!bar.Visible && form.Text.Contains("405 × 405"), "double click commits the nested crop");
+        form.Close();
+    }
+
+    private static void PreviewEditing()
+    {
+        var artifacts = Path.Combine(Path.GetDirectoryName(ScrollPluginRoot())!, "preview-ui-checks");
+        using var input = new PluginImage(new Bitmap(800, 1400));
+        var settings = new AppSettings { ToolbarButtonOrder = ["rect", "test/plugin", "translate"] };
+        var sample = Color.Empty;
+        var host = new PluginHostServices(settings, (image, _) => sample = image.Image.GetPixel(180, image.Image.Height == 1400 ? 240 : 220));
+        using var form = host.CreatePreview(input, "测试 图.png");
+        form.StartPosition = FormStartPosition.Manual;
+        form.Location = new Point(-20000, -20000);
+        form.Show();
+        Application.DoEvents();
+        var view = Descendants(form).OfType<ZoomImageViewport>().Single();
+        var tools = Descendants(form).OfType<ToolStrip>().Single();
+        var options = Descendants(form).OfType<PreviewToolbar>().Single();
+        ToolStripButton Button(string name) => (ToolStripButton)tools.Items[name]!;
+        void Click(string name) => Button(name).PerformClick();
+        void Mouse(Control control, string method, Point p) => typeof(Control).GetMethod(method, CaptureMembers)!
+            .Invoke(control, [new MouseEventArgs(MouseButtons.Left, 1, p.X, p.Y, 0)]);
+        void Draw(int x, int y, int right, int bottom)
+        {
+            Point At(int a, int b) => new(view.ImageBounds.Left + a * 2, view.ImageBounds.Top + b * 2);
+            Mouse(view, "OnMouseDown", At(x, y));
+            Mouse(view, "OnMouseMove", At(right, bottom));
+            Mouse(view, "OnMouseUp", At(right, bottom));
+        }
+        Check(tools.Items["test/plugin"] is null && tools.Items["translate"] is not null && view.ContextMenuStrip!.Items.Count == 2,
+            "preview excludes plugins and keeps built-in translation even with custom F1 order");
+        var main = tools.Bounds;
+        Click("rect");
+        Check(options.Height > 0 && options.Bar.MainBounds.Height == 0 && tools.Bounds == main && Button("rect").Checked,
+            "only contextual options expand when selecting a tool");
+        CheckDockedRow(options, "annotation");
+        var fill = options.Bar.ItemBounds("fill").Location + new Size(5, 5);
+        Mouse(options, "OnMouseDown", fill);
+        Mouse(options, "OnMouseUp", fill);
+        Check(options.Bar.Fill, "shared fill control responds to mouse");
+        view.SetZoom(2);
+        view.AutoScrollPosition = new Point(50, 300);
+        Draw(150, 210, 210, 270);
+        Click("copy");
+        Check(sample.ToArgb() == AnnotationBar.Palette[3].ToArgb() && input.Image.GetPixel(180, 240).A == 0,
+            "scrolled zoomed rectangle exports at original coordinates without writing the input");
+        Draw(180, 240, 260, 240);
+        Click("copy");
+        Check(sample.A == 0, "move selection at manual zoom");
+        Click("undo");
+        Click("eraser");
+        Draw(170, 240, 190, 240);
+        Click("copy");
+        Check(sample.A == 0, "eraser clears annotation only");
+        Click("undo"); Click("copy");
+        Check(sample.A == 255 && Button("redo").Enabled, "undo restores erased pixels");
+        Click("redo"); Click("copy");
+        Check(sample.A == 0 && !Button("redo").Enabled, "redo restores erasure");
+        Click("undo"); Click("crop");
+        Check(options.Height == 0 && Button("crop").Checked, "crop and tool settings do not stack");
+        var cropBar = form.Controls.OfType<CropToolbar>().Single();
+        CheckDockedRow(cropBar, "crop");
+        view.SetZoom(1);
+        view.AutoScrollPosition = Point.Empty;
+        var corner = view.ImageBounds.Location;
+        Mouse(view, "OnMouseDown", corner);
+        Mouse(view, "OnMouseMove", corner + new Size(15, 20));
+        Mouse(view, "OnMouseUp", corner + new Size(15, 20));
+        Check(cropBar.Selection?.Bounds == new Rectangle(15, 20, 785, 1380), "crop top and left with corner handle");
+        ((Button)cropBar.Controls["apply-crop"]!).PerformClick();
+        Click("copy");
+        Check(sample.A == 255 && form.Text.Contains("1380"), "crop and shapes share original image coordinates");
+        Click("undo");
+        Check(form.Text.Contains("1400"), "undo includes crop");
+        Click("text");
+        view.SetZoom(2);
+        view.AutoScrollPosition = new Point(50, 300);
+        Draw(120, 200, 120, 200);
+        var text = form.Controls.OfType<TextBox>().Single();
+        text.Text = "SnipLite";
+        typeof(Control).GetMethod("OnMouseEnter", CaptureMembers)!.Invoke(view, [EventArgs.Empty]);
+        Check(text.Focused, "hovering the viewport preserves text entry focus");
+        Click("copy");
+        Check(text.IsDisposed && !Button("redo").Enabled, "output commits text and clears redo");
+        form.Size = form.MinimumSize;
+        Application.DoEvents();
+        using var theme = AppTheme.Override(true);
+        tools.OverflowButton.ShowDropDown();
+        Application.DoEvents();
+        var popup = tools.OverflowButton.DropDown;
+        Check(popup.Visible && Button("eraser").IsOnOverflow && popup.ClientRectangle.Contains(Button("eraser").Bounds),
+            "narrow toolbar exposes working overflow actions");
+        using var snapshot = new Bitmap(popup.Width, popup.Height);
+        popup.DrawToBitmap(snapshot, popup.ClientRectangle);
+        snapshot.Save(Path.Combine(artifacts, "overflow.png"));
+        Click("eraser");
+        tools.OverflowButton.HideDropDown();
+        Check(options.Bar.Tool == ToolKind.Eraser && Button("eraser").Checked, "overflow button selects its tool");
+        Click("image-reset"); Click("copy");
+        Check(sample.A == 0 && !Button("image-reset").Enabled, "restore original clears annotations");
+        form.Close();
+    }
+
+    private static void CheckDockedRow(Control row, string name)
+    {
+        Check(row.Left == 0 && row.Width == row.Parent!.ClientSize.Width, name + " spans the preview");
+        using var snapshot = new Bitmap(row.Width, row.Height);
+        row.DrawToBitmap(snapshot, row.ClientRectangle);
+        foreach (var x in new[] { 0, snapshot.Width - 1 })
+        {
+            Check(snapshot.GetPixel(x, 0).ToArgb() == AppTheme.Current.Border.ToArgb() &&
+                snapshot.GetPixel(x, snapshot.Height - 1).ToArgb() == AppTheme.Current.Border.ToArgb() &&
+                snapshot.GetPixel(x, snapshot.Height / 2).ToArgb() == AppTheme.Current.Window.ToArgb(),
+                name + " has square edges and continuous separators");
+        }
+        var form = row.FindForm()!;
+        using var image = new Bitmap(form.Width, form.Height);
+        form.DrawToBitmap(image, new Rectangle(Point.Empty, form.Size));
+        image.Save(Path.Combine(Path.GetDirectoryName(ScrollPluginRoot())!, "preview-ui-checks", $"row-{name}.png"));
+    }
+
+    private static void PreviewRecognition()
+    {
+        var host = new PluginHostServices(new AppSettings(), (_, _) => { });
+        void Recognize(PluginImage input, string action, Func<AnnotationBar, bool> valid)
+        {
+            using var form = host.CreatePreview(input);
+            form.StartPosition = FormStartPosition.Manual;
+            form.Location = new Point(-20000, -20000);
+            form.Show();
+            var tools = Descendants(form).OfType<ToolStrip>().Single();
+            var options = Descendants(form).OfType<PreviewToolbar>().Single();
+            tools.Items[action]!.PerformClick();
+            var deadline = Environment.TickCount64 + 30000;
+            var field = typeof(PluginImagePreview).GetField("_recognition", CaptureMembers)!;
+            while (field.GetValue(form) != null && Environment.TickCount64 < deadline)
+            {
+                Application.DoEvents();
+                Thread.Sleep(5);
+            }
+            Check(valid(options.Bar) && options.Height > 0, $"preview {action} result: {options.Bar.Status}");
+            var view = Descendants(form).OfType<ZoomImageViewport>().Single();
+            var name = action == "qr" && !options.Bar.ResultCopyVisible ? "empty" : action;
+            CheckDockedRow(options, name);
+            using (AppTheme.Override(true)) CheckDockedRow(options, name + "-dark");
+            form.Size = form.MinimumSize;
+            Application.DoEvents();
+            CheckDockedRow(options, name + "-small");
+            var close = options.Bar.ItemBounds("close");
+            var copy = options.Bar.ItemBounds(action == "ocr" ? "ocrtextcopy" : "resultcopy");
+            Check(options.Bar.MessageBounds == options.ClientRectangle && options.Bottom == view.Top &&
+                close.Width > 0 && close.Left > copy.Right && options.ClientRectangle.Contains(close),
+                "status fills the row without overlapping the image or actions");
+            if (name == "empty")
+            {
+                foreach (var method in new[] { "OnMouseDown", "OnMouseUp" })
+                    typeof(Control).GetMethod(method, CaptureMembers)!.Invoke(options,
+                        [new MouseEventArgs(MouseButtons.Left, 1, close.Left + 5, close.Top + 5, 0)]);
+                Check(options.Height == 0 && tools.Bottom == view.Top, "close restores the image area after an empty scan");
+            }
+            tools.Items["rect"]!.PerformClick();
+            Check(options.Bar.Status.Length == 0 && !options.Bar.OcrMode, "tool switch clears recognition results");
+            form.Close();
+        }
+        foreach (var format in new[] { ZXing.BarcodeFormat.QR_CODE, ZXing.BarcodeFormat.CODE_128 })
+        {
+            var writer = new ZXing.Windows.Compatibility.BarcodeWriter { Format = format,
+                Options = new ZXing.Common.EncodingOptions { Width = 500, Height = 300, Margin = 12 } };
+            using var code = new PluginImage(writer.Write("SnipLite123"));
+            Recognize(code, "qr", bar => bar.ResultCopyVisible && bar.Status == "SnipLite123" &&
+                bar.MessageBounds.Contains(bar.ItemBounds("resultcopy")));
+        }
+        using var page = new PluginImage(new Bitmap(720, 4600));
+        using (var g = Graphics.FromImage(page.Image))
+        using (var font = new Font("Arial", 42, GraphicsUnit.Pixel))
+        {
+            g.Clear(Color.White);
+            g.DrawString("Sample text 123", font, Brushes.Black, 40, 130);
+            g.DrawString("Sample text 456", font, Brushes.Black, 40, 4010);
+        }
+        Recognize(page, "ocr", bar => bar.OcrMode && bar.OcrCopyVisible &&
+            bar.MessageBounds.Contains(bar.ItemBounds("ocrtextcopy")));
+        using var blank = new PluginImage(new Bitmap(640, 420));
+        Recognize(blank, "qr", bar => !bar.ResultCopyVisible && bar.Status.Length > 0);
+    }
+
+    private sealed class PreviewTranslator : ITranslationProvider
+    {
+        public int Calls;
+        public Task<TranslationResult> TranslateAsync(string text, string source, string target, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult(new TranslationResult("示例译文", "en"));
+        }
+    }
+
+    private static void PreviewTranslation()
+    {
+        var settings = new AppSettings { DisplayLanguage = "zh-CN" };
+        using var input = new PluginImage(new Bitmap(720, 4600));
+        using (var g = Graphics.FromImage(input.Image))
+        using (var font = new Font("Arial", 42, GraphicsUnit.Pixel))
+        {
+            g.Clear(Color.White);
+            g.DrawString("Sample text 123", font, Brushes.Black, 40, 130);
+            g.DrawString("Sample text 456", font, Brushes.Black, 40, 4010);
+        }
+        var translator = new PreviewTranslator();
+        var host = new PluginHostServices(settings, (_, _) => { });
+        var changed = false;
+        using var form = new PluginImagePreview(input, settings, (output, _) =>
+        {
+            changed = false;
+            for (var y = 120; y < 200 && !changed; y++)
+            for (var x = 40; x < 410; x++)
+                if (input.Image.GetPixel(x, y) != output.Image.GetPixel(x, y)) { changed = true; break; }
+        }, host, translationProvider: translator)
+        { StartPosition = FormStartPosition.Manual, Location = new Point(-20000, -20000) };
+        form.Show();
+        var tools = Descendants(form).OfType<ToolStrip>().Single();
+        var view = Descendants(form).OfType<ZoomImageViewport>().Single();
+        var button = (ToolStripButton)tools.Items["translate"]!;
+        button.PerformClick();
+        var panel = form.Controls.OfType<TranslationPanel>().Single();
+        var deadline = Environment.TickCount64 + 30000;
+        while (panel.ResultText.Length == 0 && Environment.TickCount64 < deadline)
+        {
+            Application.DoEvents();
+            Thread.Sleep(5);
+        }
+        Check(button.Checked && panel.Visible && translator.Calls == 2 && panel.ResultText.Contains("示例译文"),
+            "preview translates both OCR segments with the shared translation panel");
+        Check(tools.Bottom == panel.Top && panel.Bottom == view.Top, "translation row stays between the command row and image");
+        CheckDockedRow(panel, "translation");
+        using (AppTheme.Override(true)) CheckDockedRow(panel, "translation-dark");
+        tools.Items["copy"]!.PerformClick();
+        Check(changed, "export includes the visible translation layer");
+        using (var snapshot = new Bitmap(form.Width, form.Height))
+        {
+            form.DrawToBitmap(snapshot, new Rectangle(Point.Empty, form.Size));
+            snapshot.Save(Path.Combine(Path.GetDirectoryName(ScrollPluginRoot())!, "preview-ui-checks", "translation.png"));
+        }
+        panel.ToggleView();
+        tools.Items["copy"]!.PerformClick();
+        Check(!changed, "show original hides the translation from output");
+        form.Size = form.MinimumSize;
+        Application.DoEvents();
+        Check(panel.Controls.Cast<Control>().All(c => panel.ClientRectangle.Contains(c.Bounds)), "narrow translation panel fits");
+        CheckDockedRow(panel, "translation-small");
+        panel.Controls.OfType<FluentToolbarButton>().Single(b => b.IconId == "close").PerformClick();
+        Check(!button.Checked && !panel.Visible && tools.Bottom == view.Top, "closing translation reclaims the options row");
+        button.PerformClick();
+        tools.Items["pen"]!.PerformClick();
+        Check(!panel.Visible && !button.Checked, "switching tools cancels a pending translation");
+        form.Close();
+    }
+
+    private static void OpenWithSettings()
+    {
+        var branch = @"Software\SnipLite.Tests." + Guid.NewGuid().ToString("N");
+        var user = Microsoft.Win32.Registry.CurrentUser;
+        try
+        {
+            using var root = user.CreateSubKey(branch);
+            const string exe = @"D:\便携 应用\SnipLite.exe";
+            const string classes = @"Software\Classes\";
+            using var png = root.CreateSubKey(classes + ".png");
+            png.SetValue("", "Other.Viewer");
+            using var options = png.CreateSubKey("OpenWithProgids");
+            options.SetValue("Other.Viewer", "");
+            var association = new ImageOpenWith(root, exe);
+            using var form = new PreferencesForm(new AppSettings { DisplayLanguage = "zh-CN" }, openWith: association)
+                { StartPosition = FormStartPosition.Manual, Location = new Point(-20000, -20000) };
+            form.Show();
+            Application.DoEvents();
+            var toggle = Descendants(form).OfType<FluentToggle>().Single(t => t.Text.Contains("打开方式"));
+            Check(!toggle.Checked && !association.Enabled, "portable image association is initially opt-in");
+            toggle.Checked = true;
+            Check(association.Enabled && new ImageOpenWith(root, exe).Enabled, "open with enabled state is read from the registry");
+            using (var command = root.OpenSubKey(classes + @"SnipLite.Image\shell\open\command"))
+                Check(command?.GetValue("") as string == $"\"{exe}\" --open \"%1\"", "correctly quoted portable path and image argument");
+            foreach (var ext in ImageOpen.Extensions)
+            {
+                using var list = root.OpenSubKey(classes + ext + @"\OpenWithProgids");
+                Check(list?.GetValue("SnipLite.Image") is string, "registered " + ext);
+            }
+            using (var image = new Bitmap(toggle.Parent!.Width, toggle.Parent.Height))
+            {
+                toggle.Parent.DrawToBitmap(image, toggle.Parent.ClientRectangle);
+                image.Save(Path.Combine(Path.GetDirectoryName(ScrollPluginRoot())!, "preview-ui-checks", "open-with.png"));
+            }
+            toggle.Checked = false;
+            Check(!association.Enabled && root.OpenSubKey(classes + "SnipLite.Image") is null &&
+                options.GetValue("SnipLite.Image") is null && options.GetValue("Other.Viewer") is string &&
+                png.GetValue("") as string == "Other.Viewer", "disable removes only SnipLite entries and preserves default");
+            var moved = new ImageOpenWith(root, @"E:\SnipLite.exe");
+            Check(association.TrySet(true) && moved.TrySet(true) && !association.Enabled &&
+                association.TrySet(false) && moved.Enabled, "moving portable copy rebinds without stale instance removing it");
+            png.SetValue("", "SnipLite.Image");
+            Check(moved.TrySet(false) && !moved.Enabled && png.GetValue("") as string == "SnipLite.Image" &&
+                options.GetValue("SnipLite.Image") is null, "remove suggestions without changing an explicit default");
+            using var retained = root.OpenSubKey(classes + @"SnipLite.Image\shell\open\command");
+            Check(retained?.GetValue("") is string, "explicit default keeps its launch command");
+            form.Close();
+        }
+        finally { user.DeleteSubKeyTree(branch, throwOnMissingSubKey: false); }
+    }
+
+    private static void OpenImageFiles()
+    {
+        var directory = Path.Combine(Path.GetDirectoryName(ScrollPluginRoot())!, "preview-ui-checks");
+        var path = Path.Combine(directory, "透明 图片.PNG");
+        var jpeg = Path.Combine(directory, "photo.jpeg");
+        using var source = new Bitmap(18, 24);
+        source.SetPixel(5, 6, Color.FromArgb(128, 10, 20, 30));
+        source.Save(path, ImageFormat.Png);
+        source.Save(jpeg, ImageFormat.Jpeg);
+        Check(ImageOpen.Argument(["--open", path]) == path && ImageOpen.Argument([jpeg]) == jpeg &&
+            ImageOpen.Argument(["--capture"]) is null, "Explorer and direct arguments preserve paths");
+        using var decoded = ImageOpen.Load(path);
+        using var photo = ImageOpen.Load(jpeg);
+        using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Check(decoded.GetPixel(5, 6).A == 128 && photo.Size == source.Size, "decoding preserves PNG alpha and releases files");
+        var invalid = Path.Combine(directory, "invalid.png");
+        File.WriteAllText(invalid, "invalid");
+        var rejected = false;
+        try { using var _ = ImageOpen.Load(invalid); }
+        catch (Exception ex) when (ex is ArgumentException or InvalidDataException) { rejected = true; }
+        Check(rejected, "reject malformed images");
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var name = "SnipLite.Check." + Guid.NewGuid().ToString("N");
+        var received = new List<string>();
+        var server = ImageOpen.ListenAsync(received.Add, lifetime.Token, name);
+        foreach (var file in new[] { path, jpeg, path })
+            Check(ImageOpen.ForwardAsync(file, name).GetAwaiter().GetResult(), "forward path to existing instance");
+        lifetime.Cancel();
+        server.GetAwaiter().GetResult();
+        Check(received.SequenceEqual([path, jpeg, path]), "forwarding preserves Unicode and repeated paths");
+    }
+
+    private static void PluginDownloadDialog()
+    {
+        var directory = Path.Combine(Path.GetDirectoryName(ScrollPluginRoot())!, "preview-ui-checks");
+        using var plugins = new PluginManager(new FakeHost(), () => true, Path.Combine(directory, "settings.json"));
+        plugins.Discover(ScrollPluginRoot());
+        var manifest = plugins.Records.Single().Manifest!;
+        var update = new CatalogPlugin(manifest.Id, manifest.Name, "长截图", "SnipLite", "", "", "1.2.3", 1, "0.1.0",
+            "any", new Uri("https://example.invalid/test.zip"), "");
+        using var owner = new PreferencesForm(new AppSettings())
+            { StartPosition = FormStartPosition.Manual, Location = new Point(-20000, -20000) };
+        owner.Show();
+        foreach (var dark in new[] { false, true })
+        foreach (var entry in new[] { update, null })
+        {
+            using var theme = AppTheme.Override(dark);
+            owner.BeginInvoke(() =>
+            {
+                var dialog = Application.OpenForms.OfType<FluentDialog>().Single();
+                try
+                {
+                    if (entry is null)
+                    {
+                        dialog.AcceptButton!.PerformClick();
+                        Check(Descendants(dialog).OfType<Label>().Any(label => label.Visible && label.AccessibleRole == AccessibleRole.Alert),
+                            "empty plugin URL reports inline error");
+                    }
+                    else Check(Descendants(dialog).OfType<FluentCard>().Single().Controls.OfType<Label>()
+                        .Any(l => l.Text.Contains(manifest.Version) && l.Text.Contains(entry.Version)), "plugin card shows update versions");
+                    foreach (var button in Descendants(dialog).OfType<FluentButton>())
+                        Check(button.Parent!.ClientRectangle.Contains(button.Bounds), "plugin dialog buttons fit");
+                    using var image = new Bitmap(dialog.Width, dialog.Height);
+                    dialog.DrawToBitmap(image, dialog.ClientRectangle);
+                    image.Save(Path.Combine(directory, $"download-{dark}-{entry is null}.png"));
+                }
+                finally { dialog.CancelButton!.PerformClick(); }
+            });
+            var result = typeof(PreferencesForm).GetMethod("DownloadPlugin", CaptureMembers)!.Invoke(owner, [plugins, entry]);
+            Check(result is false, "cancel closes without installing");
+        }
+        owner.Close();
     }
 
     private static void PreviewForeground()
@@ -2858,7 +4249,7 @@ internal static class Program
         using var input = new PluginImage(new Bitmap(64, 400));
         var settings = new AppSettings();
         var host = new PluginHostServices(settings, (_, _) => { });
-        using var preview = new PluginImagePreview(input, settings, (_, _) => { }, host, null, CancellationToken.None)
+        using var preview = new PluginImagePreview(input, settings, (_, _) => { }, host)
         { StartPosition = FormStartPosition.Manual, Location = new Point(-20000, -20000) };
         var shown = false;
         var topmost = false;
@@ -2874,7 +4265,11 @@ internal static class Program
                 var actions = toolbar.Items.OfType<ToolStripButton>().ToArray();
                 iconsFit =
                     actions.Select(button => button.Name).SequenceEqual(
-                        new[] { "copy", "save", "fit-width", "fit-image", "actual", "zoom-out", "zoom-in" }) &&
+                        new[] { "copy", "save", "fit-width", "fit-image", "actual", "zoom-out", "zoom-in",
+                            "crop", "image-reset", "rect", "ellipse", "arrow", "pen", "marker", "mosaic",
+                            "text", "eraser", "undo", "redo", "ocr", "translate", "qr", "pin" }) &&
+                    actions.All(button => button.Placement == ToolStripItemPlacement.Main && button.Bounds.Top == actions[0].Bounds.Top) &&
+                    Descendants(preview).OfType<PreviewToolbar>().Single().Height == 0 &&
                     actions.All(button =>
                     button.DisplayStyle == ToolStripItemDisplayStyle.Image &&
                     !string.IsNullOrWhiteSpace(button.AccessibleName) &&
@@ -2891,7 +4286,7 @@ internal static class Program
         };
         preview.ShowDialog();
         Check(shown && topmost, "the first visible preview is raised above other windows");
-        Check(iconsFit, "the shared preview shows seven accessible icon buttons without overflow");
+        Check(iconsFit, "the shared preview shows accessible icon buttons without overflow");
         Check(zoomWorks, "the shared preview icons keep their zoom and fit actions");
     }
 
@@ -2923,7 +4318,7 @@ internal static class Program
                 var published = new List<(Size Size, bool Pin)>();
                 var settings = new AppSettings { DisplayLanguage = language };
                 var host = new PluginHostServices(settings, (_, _) => { });
-                using (var form = new PluginImagePreview(input, settings, (image, pin) => published.Add((image.Image.Size, pin)), host, null, CancellationToken.None)
+                using (var form = new PluginImagePreview(input, settings, (image, pin) => published.Add((image.Image.Size, pin)), host)
                 { StartPosition = FormStartPosition.Manual, Location = new Point(-20000, -20000) })
                 {
                     form.Show(); Application.DoEvents();
@@ -2959,13 +4354,15 @@ internal static class Program
                     MenuItem("pin").PerformClick(); Button("copy").PerformClick();
                     Check(published.SequenceEqual(new[] { (new Size(800, 6000), true), (new Size(800, 6000), false) }), "zoom preserves original pixels for pin and copy");
                     MenuItem("crop").PerformClick(); Application.DoEvents();
-                    var numbers = Descendants(form).OfType<NumericUpDown>().ToArray();
-                    numbers[0].Value = 100; numbers[1].Value = 200;
-                    Descendants(form).OfType<FluentButton>().Single().PerformClick();
+                    var bar = form.Controls.OfType<CropToolbar>().Single();
+                    bar.Choose(CropToolbar.Pixels);
+                    bar.Controls.Find("crop-height", true).Single().Text = "5700";
+                    Check(bar.CanApply && bar.Selection!.Bounds.Height == 5700, "pixel height input updates crop dimensions");
+                    ((Button)bar.Controls["apply-crop"]!).PerformClick();
                     Button("copy").PerformClick();
-                    Check(published.Last() == (new Size(800, 5700), false), "crop exports pixel dimensions independently of zoom");
+                    Check(published.Last() == (new Size(800, 5700), false), $"crop exports pixel dimensions independently of zoom: {published.Last()}, {bar.Selection?.Bounds}, {form.Text}");
                     Check(input.Image.Size == new Size(800, 6000), "preview crop leaves borrowed source intact");
-                    MenuItem("crop").PerformClick(); Button("fit-width").PerformClick(); Application.DoEvents();
+                    Button("fit-width").PerformClick(); Application.DoEvents();
                     var message = Message.Create(form.Handle, 0x100, 0, 0);
                     var keyArgs = new object[] { message, Keys.Control | Keys.D0 };
                     Check((bool)typeof(PluginImagePreview).GetMethod("ProcessCmdKey", flags)!.Invoke(form, keyArgs)! && view.Zoom == 1, "Ctrl+0 resets actual size");
@@ -2982,17 +4379,34 @@ internal static class Program
                     {
                         if (small) form.Size = form.MinimumSize;
                         Button("fit-width").PerformClick(); Application.DoEvents();
-                        foreach (ToolStripItem item in tools.Items)
-                            Check(tools.ClientRectangle.Contains(item.Bounds), "preview toolbar items stay inside toolbar on resize");
+                        foreach (var item in tools.Items.OfType<ToolStripButton>())
+                            Check(item.Placement == ToolStripItemPlacement.Main ? tools.ClientRectangle.Contains(item.Bounds)
+                                : small && item.IsOnOverflow, "preview toolbar actions fit the row or remain accessible in overflow");
+                        Check(tools.OverflowButton.Visible == small, "only narrow previews need overflow");
                         Check(!view.Bounds.IntersectsWith(tools.Bounds), "preview toolbar leaves image viewport clear");
                             using var snapshot = new Bitmap(form.Width, form.Height);
                         form.DrawToBitmap(snapshot, new Rectangle(Point.Empty, form.Size));
                         snapshot.Save(Path.Combine(artifacts, $"preview-{language}-{(dark ? "dark" : "light")}-{(small ? "small" : "normal")}.png"));
                         MenuItem("crop").PerformClick(); Application.DoEvents();
-                        var cropPanel = (FlowLayoutPanel)typeof(PluginImagePreview).GetField("_cropPanel", flags)!.GetValue(form)!;
+                        var cropPanel = form.Controls.OfType<CropToolbar>().Single();
+                        cropPanel.Choose(CropToolbar.Custom);
+                        Application.DoEvents();
+                        var frame = cropPanel.Selection!.Project(view.ImageBounds);
+                        Check(view.ClientRectangle.Contains(frame) && frame.Height > 60, "narrow long image auto-frames the selected crop");
+                        if (small)
+                        {
+                            var start = view.AutoScrollPosition;
+                            var cx = frame.X + frame.Width / 2;
+                            typeof(Control).GetMethod("OnMouseDown", flags)!.Invoke(view, [new MouseEventArgs(MouseButtons.Left, 1, cx, frame.Y + frame.Height / 2, 0)]);
+                            typeof(Control).GetMethod("OnMouseMove", flags)!.Invoke(view, [new MouseEventArgs(MouseButtons.Left, 0, cx, view.ClientSize.Height - 1, 0)]);
+                            typeof(PluginImagePreview).GetMethod("ScrollCrop", flags)!.Invoke(form, null);
+                            Check(view.AutoScrollPosition.Y < start.Y, "moving crop to the lower edge scrolls a long image");
+                            typeof(Control).GetMethod("OnMouseUp", flags)!.Invoke(view, [new MouseEventArgs(MouseButtons.Left, 1, cx, view.ClientSize.Height - 1, 0)]);
+                            cropPanel.Choose(CropToolbar.Custom);
+                        }
                         Check(cropPanel.Visible && !cropPanel.Bounds.IntersectsWith(view.Bounds), "crop panel reserves space above image");
                         foreach (Control control in cropPanel.Controls) Check(cropPanel.ClientRectangle.Contains(control.Bounds), "crop editors fit narrow preview");
-                        var cropButton = cropPanel.Controls.OfType<FluentButton>().Single();
+                        var cropButton = (FluentButton)cropPanel.Controls["apply-crop"]!;
                         Check(cropButton.Width > TextRenderer.MeasureText(cropButton.Text, cropButton.Font).Width + (int)(18 * form.DeviceDpi / 96f), "crop action text fits without ellipsis");
                         if (language == "zh-CN" && small)
                         {
@@ -3057,6 +4471,200 @@ internal static class Program
         var repo = new DirectoryInfo(AppContext.BaseDirectory);
         while (repo is not null && !File.Exists(Path.Combine(repo.FullName, "SnipLite.slnx"))) repo = repo.Parent;
         return Path.Combine(repo!.FullName, "src/SnipLite.ScrollCapture/bin/Release/net10.0-windows");
+    }
+
+    private static void AnnotationFlow()
+    {
+        var work = Screen.PrimaryScreen!.WorkingArea;
+        var desktop = new Rectangle(work.Right - 1050, work.Bottom - 700, 1700, 1100);
+        var localWork = new Rectangle(0, 0, 1050, 700);
+        using (var overlay = new CaptureForm(desktop, CaptureMode.Snip, new AppSettings
+        {
+            DetectWindows = false, DetectElements = false, ShowCrosshair = false, CopyAfterCapture = false
+        }))
+        {
+            var capture = typeof(CaptureForm);
+            capture.GetField("_selection", CaptureMembers)!.SetValue(overlay, new Rectangle(810, 550, 200, 100));
+            capture.GetField("_hasSelection", CaptureMembers)!.SetValue(overlay, true);
+            var toolbar = (AnnotationBar)capture.GetField("_bar", CaptureMembers)!.GetValue(overlay)!;
+            toolbar.Tool = ToolKind.Rectangle;
+            toolbar.Scale = 1.5f;
+            using var surface = new Bitmap(desktop.Width, desktop.Height);
+            using var graphics = Graphics.FromImage(surface);
+            using var paint = new PaintEventArgs(graphics, new Rectangle(Point.Empty, desktop.Size));
+            capture.GetMethod("OnPaint", CaptureMembers)!.Invoke(overlay, [paint]);
+            Check(localWork.Contains(toolbar.Bounds) && toolbar.Bounds.Bottom <= 550,
+                "toolbar and options stay above the bottom-right selection on its own monitor");
+            Check(toolbar.Items.All(item => toolbar.HitTest(item.Rect.Location) == item.Id),
+                "monitor-relative placement keeps hit targets aligned");
+        }
+        var viewport = new Rectangle(0, 0, 800, 600);
+        using var form = new CaptureForm(viewport, CaptureMode.Snip, new AppSettings
+        {
+            DetectWindows = false, DetectElements = false, ShowCrosshair = false,
+            CopyAfterCapture = false, AutoMagnifier = false
+        });
+        var type = typeof(CaptureForm);
+        T Field<T>(string name) => (T)type.GetField(name, CaptureMembers)!.GetValue(form)!;
+        void Mouse(string method, int x, int y) => type.GetMethod(method, CaptureMembers)!
+            .Invoke(form, [new MouseEventArgs(MouseButtons.Left, 1, x, y, 0)]);
+        void Key(Keys keys) => type.GetMethod("ProcessCmdKey", CaptureMembers)!.Invoke(form, [new Message(), keys]);
+        void Drag(int x, int y, int endX, int endY)
+        {
+            Mouse("OnMouseDown", x, y);
+            Mouse("OnMouseMove", endX, endY);
+            Mouse("OnMouseUp", endX, endY);
+        }
+        var shapes = Field<List<Shape>>("_shapes");
+        var bar = Field<AnnotationBar>("_bar");
+        var original = new Rectangle(200, 200, 300, 200);
+        bool Original() => Field<Rectangle>("_selection") == original && shapes is [ArrowShape];
+        Drag(200, 200, 500, 400);
+        Key(Keys.A);
+        Drag(245, 245, 340, 330);
+        Check(Original(), "draw an arrow in the initial selection");
+        Drag(200, 200, 560, 480);
+        Check(Field<Rectangle>("_selection") == new Rectangle(499, 399, 1, 1),
+            "dragging the top left beyond the opposite corner keeps the bottom right fixed");
+        Key(Keys.Control | Keys.Z);
+        Check(Original(), "undo a resize to the minimum selection");
+        Drag(40, 40, 56, 90);
+        Drag(48, 40, 60, 30);
+        Check(Field<Rectangle>("_selection") == new Rectangle(40, 30, 16, 60),
+            "the nearest top-middle grip wins when hit areas overlap");
+        Key(Keys.Control | Keys.Z);
+        Key(Keys.Control | Keys.Z);
+        Check(Original(), "undo narrow selection and resize");
+        Drag(0, 120, 160, 240);
+        Key(Keys.R);
+        var insideEdge = 2 + (int)Math.Round(8 * form.DeviceDpi / 96f) - 1;
+        Drag(insideEdge, 180, insideEdge + 20, 200);
+        Check(Field<Rectangle>("_selection") == new Rectangle(20, 120, 140, 120) && shapes.Count == 0,
+            "the visible inside edge of a screen-clamped grip resizes instead of drawing");
+        Key(Keys.Control | Keys.Z);
+        Key(Keys.Control | Keys.Z);
+        Check(Original(), "undo a screen-edge resize and replacement");
+        Key(Keys.A);
+        Drag(40, 40, 40, 40);
+        Check(Original() && bar.Tool == ToolKind.Arrow, "outside click preserves the annotation and tool");
+        Drag(40, 40, 43, 43);
+        Check(Original(), "pointer jitter does not replace the selection");
+        Mouse("OnMouseDown", 40, 40);
+        Mouse("OnMouseMove", 120, 100);
+        form.Capture = false;
+        Check(Original(), "lost capture rolls back re-selection");
+        Mouse("OnMouseDown", 40, 40);
+        Mouse("OnMouseMove", 120, 100);
+        Key(Keys.Escape);
+        Mouse("OnMouseUp", 120, 100);
+        Check(Original(), "Escape cancels only re-selection");
+        Drag(40, 40, 120, 100);
+        Check(Field<Rectangle>("_selection") == new Rectangle(40, 40, 80, 60) && shapes.Count == 0,
+            "valid replacement starts a clean annotation layer");
+        Key(Keys.Control | Keys.Z);
+        Check(Original(), "one undo restores both the selection and arrow");
+        Key(Keys.Control | Keys.Z);
+        Check(shapes.Count == 0, "the preceding edit is still undoable");
+        Key(Keys.Control | Keys.Y);
+        Drag(40, 40, 41, 41);
+        Key(Keys.Control | Keys.Shift | Keys.Z);
+        Check(Field<Rectangle>("_selection").Left == 40 && shapes.Count == 0, "jitter preserves redo");
+        Key(Keys.Control | Keys.Z);
+        foreach (var tool in new[] { ToolKind.Rectangle, ToolKind.Pen, ToolKind.Text })
+        {
+            bar.Tool = tool;
+            foreach (var x in new[] { 200, 350, 500 })
+            foreach (var y in new[] { 200, 300, 400 })
+            {
+                if (x == 350 && y == 300) continue;
+                Drag(x, y, x + 15, y + 15);
+                Check(Field<Rectangle>("_selection") != original && shapes is [ArrowShape],
+                    $"{tool} must resize the selection at {x},{y}");
+                Key(Keys.Control | Keys.Z);
+                Check(Original(), "undo resize preserves drawing");
+            }
+        }
+        bar.Tool = ToolKind.None;
+        Drag(420, 350, 440, 370);
+        Check(Field<Rectangle>("_selection") == new Rectangle(220, 220, 300, 200), "move selection");
+        Key(Keys.Control | Keys.Z);
+        Check(Original(), "undo move");
+        Key(Keys.Control | Keys.A);
+        Check(Field<Rectangle>("_selection") == viewport && shapes is [ArrowShape], "select all keeps arrows");
+        Key(Keys.Control | Keys.Z);
+        Check(Original(), "undo select all");
+        type.GetMethod("ShowInlineQr", CaptureMembers)!.Invoke(form, [null]);
+        Key(Keys.R);
+        Check(bar.Status.Length == 0, "switching to drawing dismisses a failed scan");
+        Mouse("OnMouseDown", 200, 200);
+        Mouse("OnMouseMove", 160, 160);
+        form.Capture = false;
+        Check(Original(), "interrupted resize restores the original crop");
+        bar.Fill = true;
+        bar.Color = Color.Magenta;
+        Drag(250, 320, 310, 370);
+        Key(Keys.Control | Keys.Y);
+        Check(shapes is [ArrowShape, RectShape], "new drawing invalidates redo");
+        Drag(270, 340, 290, 320);
+        Check(shapes[1] is RectShape moved && moved.Rect.Location == new Point(270, 300), "move the rectangle");
+        Key(Keys.Delete);
+        Check(Original(), "delete only the selected rectangle");
+        Key(Keys.Control | Keys.Z);
+        Key(Keys.Control | Keys.Z);
+        Check(shapes[1] is RectShape restored && restored.Rect.Location == new Point(250, 320),
+            "undo deletion and movement independently");
+        Key(Keys.P);
+        Mouse("OnMouseDown", 380, 255);
+        Mouse("OnMouseMove", 425, 305);
+        Key(Keys.Escape);
+        Mouse("OnMouseUp", 435, 310);
+        Check(shapes.Count == 2 && bar.Tool == ToolKind.Pen, "Escape cancels just the stroke");
+        Key(Keys.A);
+        Mouse("OnMouseDown", 380, 255);
+        Mouse("OnMouseMove", 425, 305);
+        Mouse("OnMouseUp", 435, 310);
+        Check(shapes[^1] is ArrowShape arrow && arrow.End == new Point(435, 310),
+            "the released endpoint wins over the previous mouse move");
+        Key(Keys.Control | Keys.Z);
+
+        var settings = Field<AppSettings>("_settings");
+        var folder = Directory.CreateTempSubdirectory("SnipLite-output-");
+        var notifications = Toast.Notifications;
+        try
+        {
+            Toast.Notifications = false;
+            settings.SoundOnSave = false;
+            settings.AutoSave = true;
+            settings.SaveDirectory = Path.Combine(folder.FullName, "blocked");
+            File.WriteAllText(settings.SaveDirectory, "file in place of directory");
+            settings.QuickSaveDirectory = folder.FullName;
+            var tray = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(TrayContext));
+            typeof(TrayContext).GetField("_settings", CaptureMembers)!.SetValue(tray, settings);
+            var history = new CaptureHistory();
+            settings.HistoryImageLimit = 5;
+            typeof(TrayContext).GetField("_history", CaptureMembers)!.SetValue(tray, history);
+            form.OutputRequested += result => (bool)typeof(TrayContext).GetMethod("HandleResult", CaptureMembers)!
+                .Invoke(tray, [result, false])!;
+            Key(Keys.Control | Keys.Shift | Keys.S);
+            Check(folder.GetFiles("*.png").Length == 1, "failed auto-save does not block quick save");
+            using var saved = new Bitmap(folder.GetFiles("*.png").Single().FullName);
+            Check(saved.Size == original.Size && saved.GetPixel(80, 145).ToArgb() == Color.Magenta.ToArgb(),
+                "output includes the last rectangle at the correct crop offset");
+            settings.EnterAction = CaptureAction.QuickSave;
+            settings.EnterExit = true;
+            settings.QuickSaveDirectory = settings.SaveDirectory;
+            Key(Keys.Enter);
+            Check(!form.IsDisposed && !Field<bool>("_finished"), "failed primary save keeps the editor open");
+            settings.QuickSaveDirectory = folder.FullName;
+            Key(Keys.Enter);
+            Check(folder.GetFiles("*.png").Length == 2 && Field<bool>("_finished"), "successful retry completes editing");
+            Check(history.Entries.Count == 2, "failed attempts do not duplicate history");
+        }
+        finally
+        {
+            Toast.Notifications = notifications;
+            folder.Delete(recursive: true);
+        }
     }
 
     private static void CaptureKeyboard()
@@ -3125,6 +4733,9 @@ internal static class Program
         enterProbe.Focus();
         Check(enterProbe.Focused && Key(Keys.Enter) && invoked && !form.IsDisposed,
             "Enter invokes the focused translation action without confirming the capture");
+        form.Focus();
+        Check(Key(Keys.Control | Keys.A) && !panel.Visible && shapes is [MarkerShape],
+            "select all closes the stale translation panel and retains annotations");
         form.Close();
 
         using var ocr = new CaptureForm(screen, CaptureMode.Ocr, settings, selection);
@@ -3174,6 +4785,73 @@ internal static class Program
             "Ctrl+Right moves the focused item past the next visible item");
         Check(settings.ToolbarButtonOrder.Contains("unavailable") && settings.ToolbarButtonOrder.Contains("ellipse"),
             "keyboard reordering retains hidden and unavailable commands");
+    }
+
+    private static void LoadPreferences(PreferencesForm form)
+    {
+        _ = form.Handle;
+        typeof(PreferencesForm).GetMethod("OnLoad", CaptureMembers)!.Invoke(form, [EventArgs.Empty]);
+    }
+
+    private static void PreferencesScreenshots(string directory)
+    {
+        Directory.CreateDirectory(directory);
+        using var theme = AppTheme.Override(false);
+        foreach (var language in SnipLite.Localization.LanguageService.Languages)
+        {
+            using var form = new PreferencesForm(new AppSettings { DisplayLanguage = language.Code })
+            {
+                FormBorderStyle = FormBorderStyle.None
+            };
+            LoadPreferences(form);
+            foreach (var control in Descendants(form)) _ = control.Handle;
+            form.PerformLayout();
+            var navigation = form.Controls.OfType<FluentSettingsLayout.NavigationButton>().ToArray();
+            Check(navigation.Length == 9 && navigation.Any(button => button.Text == UiText.T("插件")) &&
+                navigation.All(button => form.ClientRectangle.Contains(button.Bounds)), "navigation: " + language.Code);
+            Check(Descendants(form).Any(control => control.Text == language.NativeName), "selected language: " + language.Code);
+            using var image = new Bitmap(form.ClientSize.Width, form.ClientSize.Height);
+            form.DrawToBitmap(image, form.ClientRectangle);
+            image.Save(Path.Combine(directory, $"sniplite-preferences-{language.Code}.png"), ImageFormat.Png);
+        }
+    }
+
+    private static void MouseSettings()
+    {
+        var previous = SnipLite.Localization.LanguageService.CurrentLanguage;
+        try
+        {
+            foreach (var language in SnipLite.Localization.LanguageService.Languages)
+                MouseSettings(language.Code);
+        }
+        finally { SnipLite.Localization.LanguageService.Configure(previous); }
+    }
+
+    private static void MouseSettings(string language)
+    {
+        var settings = new AppSettings { DisplayLanguage = language, PinOpacityModifiers = Keys.None, PinZoomModifiers = Keys.None };
+        settings.PinResetMouse = settings.PinThumbnailMouse = settings.PinCloseMouse;
+        using var form = new PreferencesForm(settings);
+        LoadPreferences(form);
+        form.SelectSubPage(PreferencesForm.ControlTab, 1);
+        Label[] Warnings() => Descendants(form).OfType<Label>()
+            .Where(label => label.AccessibleRole == AccessibleRole.Alert && label.Text.Length > 0).ToArray();
+        var warnings = Warnings();
+        Check(warnings.Length == 3 && warnings[0].Text == UiText.T("缩放与透明度的按键重复，缩放优先。"),
+            "previously saved conflicts appear directly on the mouse page");
+        Check(warnings.Skip(1).All(label => label.Text.Contains(UiText.T("关闭贴图"))),
+            "every shadowed gesture identifies the first matching action");
+        form.Size = form.MinimumSize;
+        Check(warnings.All(label => label.Parent!.ClientRectangle.Contains(label.Bounds) &&
+            label.Parent.Controls.OfType<Button>().All(button => !button.Bounds.IntersectsWith(label.Bounds))),
+            "warnings fit beside or below their controls: " + language);
+        Check(warnings.All(label => label.AccessibleName == label.Text), "screen readers get conflict details: " + language);
+        using (AppTheme.Override(true))
+            Check(warnings.All(label => label.ForeColor == AppTheme.Current.ErrorText), "conflict text follows the theme");
+        settings.PinZoomModifiers = Keys.Shift;
+        settings.PinResetMouse = settings.PinThumbnailMouse = new MouseBinding(Keys.None, PointerGesture.None);
+        form.SelectSubPage(PreferencesForm.ControlTab, 1);
+        Check(Warnings().Length == 0, "distinct modifiers and disabled gestures do not conflict");
     }
 
     private static void PreferencesIntegration()
@@ -3603,6 +5281,45 @@ internal static class Program
                 "uninstalling an independent long capture package leaves the plugin removed");
     }
 
+    private static async Task VerifyCatalogPackage(string catalogPath, string packagePath, string? previousPackage)
+    {
+        var live = catalogPath == "live";
+        var entries = live ? await PluginCatalog.FetchAsync(CancellationToken.None)
+            : PluginCatalog.Parse(File.ReadAllBytes(catalogPath));
+        var bytes = File.ReadAllBytes(packagePath);
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+        var entry = entries.SingleOrDefault(item => hash.Equals(item.Sha256, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidDataException($"No catalog entry matches the release SHA-256 {hash}.");
+        var root = Directory.CreateTempSubdirectory("SnipLite-catalog-package-");
+        try
+        {
+            var preferences = Path.Combine(root.FullName, "plugins.json");
+            var packages = Path.Combine(root.FullName, "packages");
+            using var client = live ? null : new HttpClient(new PackageHandler(bytes));
+            using (var manager = new PluginManager(new FakeHost(), () => true, preferences, packages))
+            {
+                if (previousPackage is not null)
+                {
+                    manager.ImportPackage(previousPackage);
+                    var installed = manager.CatalogRecord(entry.Id)?.Manifest?.Version;
+                    Check(installed is not null && PluginManager.CompareVersions(entry.Version, installed) > 0,
+                        "the catalog offers a newer release of the installed plugin");
+                    Console.WriteLine($"Upgrade {entry.Id} {installed} -> {entry.Version}");
+                }
+                await manager.InstallFromCatalogAsync(entry, CancellationToken.None, client);
+                if (previousPackage is not null)
+                    Check(manager.CatalogRecord(entry.Id)?.PendingVersion == entry.Version, "upgrade staged for restart");
+            }
+            using var restarted = new PluginManager(new FakeHost(), () => true, preferences, packages);
+            restarted.DiscoverInstalled();
+            var record = restarted.CatalogRecord(entry.Id);
+            Check(record?.Manifest?.Version == entry.Version && record.Error.Length == 0,
+                "the installed release still matches the catalog after restart");
+            Console.WriteLine($"PASS: {entry.Id} {entry.Version} ({entry.Architecture}), host >= {entry.MinHostVersion}, {hash}");
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     private static async Task LivePluginCatalog()
     {
         var entries = await PluginCatalog.FetchAsync(CancellationToken.None);
@@ -3767,10 +5484,10 @@ internal static class Program
 
     private static void AssertPixels(Bitmap actual, Bitmap source, int height)
     {
-        Check(actual.Size == new Size(source.Width, height), "stitched dimensions");
+        Check(actual.Size == new Size(source.Width, height), $"image dimensions {actual.Size}, expected {source.Width} x {height}");
         for (var y = 0; y < height; y++)
         for (var x = 0; x < source.Width; x++)
-            if (actual.GetPixel(x, y) != source.GetPixel(x, y)) throw new Exception($"Stitch differs at {x},{y}.");
+            if (actual.GetPixel(x, y) != source.GetPixel(x, y)) throw new Exception($"Image differs at {x},{y}.");
         _checks++;
     }
 
@@ -3905,7 +5622,7 @@ internal sealed class ScrollDemo : Form
         top.Controls.AddRange(new Control[] { start, manage });
         Controls.Add(view); Controls.Add(top);
         var host = new PluginHostServices(new AppSettings { ShowToast = false, AutoSave = false, HistoryImageLimit = 0 }, (image, _) => Services.CopyImage(image.Image, true));
-        _manager = new PluginManager(host, () => true, Path.Combine(AppContext.BaseDirectory, "demo-plugins.json")); host.Manager = _manager;
+        _manager = new PluginManager(host, () => true, Path.Combine(AppContext.BaseDirectory, "demo-plugins.json"));
         _manager.Discover(Program.ScrollPluginRoot());
         _manager.SetEnabled(_manager.Records.Single(), true);
         start.Click += async (_, _) =>

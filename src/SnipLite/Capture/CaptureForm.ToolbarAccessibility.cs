@@ -6,8 +6,8 @@ internal sealed partial class CaptureForm
 
     private bool ToolbarItemEnabled(string id) => id switch
     {
-        "undo" => _undo.Count > 0,
-        "redo" => _redo.Count > 0,
+        "undo" => CanRestore(_undo),
+        "redo" => CanRestore(_redo),
         _ => true
     };
 

@@ -4,46 +4,60 @@ using SnipLite.Plugin.Abstractions;
 
 namespace SnipLite.Plugins;
 
-internal sealed class PluginImagePreview : Form
+internal sealed partial class PluginImagePreview : Form
 {
     private readonly string _previewTitle = PluginUi.Text("Image preview", "图像预览", "影像預覽");
     private readonly PluginImage _input;
+    private readonly AppSettings _settings;
+    private readonly ITranslationProvider? _translationProvider;
     private readonly ZoomImageViewport _viewport = new() { Dock = DockStyle.Fill };
-    private readonly NumericUpDown _top = new() { Minimum = 0 };
-    private readonly NumericUpDown _bottom = new() { Minimum = 0 };
     private readonly ToolStrip _tools = new()
     {
         Dock = DockStyle.Top,
         GripStyle = ToolStripGripStyle.Hidden,
         ShowItemToolTips = true,
-        CanOverflow = false
+        Renderer = new PreviewRenderer(),
+        CanOverflow = true
     };
-    private readonly FlowLayoutPanel _cropPanel = new() { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Visible = false };
-    private readonly FluentButton _cropAction = new() { AutoSize = false };
+    private readonly Stack<EditState> _undo = new();
+    private readonly Stack<EditState> _redo = new();
+    private readonly List<Shape> _shapes = [];
+    private readonly PreviewToolbar _toolbar = new() { Dock = DockStyle.Top };
+    private AnnotationBar Bar => _toolbar.Bar;
+    private readonly Action<PluginImage, bool> _publish;
+    private Rectangle _retained;
     private readonly ContextMenuStrip _imageMenu;
     private readonly Font _interfaceFont;
     private Bitmap? _cropped;
     private bool _shown;
-    private bool _busy;
 
     private Bitmap Current => _cropped ?? _input.Image;
 
     public PluginImagePreview(PluginImage input, AppSettings settings, Action<PluginImage, bool> publish,
-        IPluginHost host, PluginManager? manager, CancellationToken cancellationToken)
+        IPluginHost host, string? fileName = null, ITranslationProvider? translationProvider = null)
     {
         _input = input;
+        _settings = settings;
+        _translationProvider = translationProvider;
+        _publish = publish;
+        if (fileName is not null) _previewTitle = fileName;
+        Bar.Accent = settings.Accent;
+        Bar.Typography = InterfaceTypography.FromSettings(settings);
+        Bar.ButtonOrder = settings.ToolbarButtonOrder;
+        _tools.OverflowButton.AccessibleName = _tools.OverflowButton.ToolTipText =
+            PluginUi.Text("More", "更多", "更多");
+        _retained = new Rectangle(Point.Empty, input.Image.Size);
         AutoScaleMode = AutoScaleMode.None;
         _interfaceFont = settings.CreateInterfaceFont();
         Font = _interfaceFont;
         ClientSize = new Size(900, 720);
-        MinimumSize = new Size(550, 360);
         StartPosition = FormStartPosition.CenterScreen;
         TopMost = true;
         KeyPreview = true;
 
         void AddButton(string icon, string text, Action action)
         {
-            var button = new PreviewButton(icon)
+            var button = new PreviewButton(icon, Bar)
             {
                 Name = icon,
                 Text = text,
@@ -56,128 +70,122 @@ internal sealed class PluginImagePreview : Form
         }
 
         AddButton("copy", PluginUi.Text("Copy (Ctrl+C)", "复制（Ctrl+C）", "複製（Ctrl+C）"), () => Publish(false));
-        AddButton("save", PluginUi.Text("Save… (Ctrl+S)", "保存…（Ctrl+S）", "儲存…（Ctrl+S）"), () =>
-        {
-            using var dialog = new SaveFileDialog
+        AddButton("save", PluginUi.Text("Save… (Ctrl+S)", "保存…（Ctrl+S）", "儲存…（Ctrl+S）"),
+            () =>
             {
-                FileName = settings.ExpandFileName(DateTime.Now) + ".png",
-                Filter = "PNG|*.png|JPEG|*.jpg;*.jpeg",
-                AddExtension = true,
-                DefaultExt = "png"
-            };
-            if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            var extension = Path.GetExtension(dialog.FileName);
-            var jpeg = extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase) ||
-                extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase);
-            Services.SaveImage(Current, dialog.FileName, jpeg, settings.JpegQuality);
-        });
+                using var image = Composite();
+                Services.SaveImageAs(this, image, settings);
+            });
         _tools.Items.Add(new ToolStripSeparator());
         AddButton("fit-width", PluginUi.Text("Fit width", "适应宽度", "適應寬度"), () => _viewport.Fit(ImageFitMode.Width));
         AddButton("fit-image", PluginUi.Text("Fit image", "适应窗口", "適應視窗"), () => _viewport.Fit(ImageFitMode.Image));
         AddButton("actual", PluginUi.Text("Actual size (Ctrl+0)", "原尺寸（Ctrl+0）", "原尺寸（Ctrl+0）"), () => _viewport.SetZoom(1));
         AddButton("zoom-out", PluginUi.Text("Zoom out", "缩小", "縮小"), () => _viewport.SetZoom(_viewport.Zoom / 1.2));
         AddButton("zoom-in", PluginUi.Text("Zoom in", "放大", "放大"), () => _viewport.SetZoom(_viewport.Zoom * 1.2));
+        _tools.Items.Add(new ToolStripSeparator());
+        var cropLabel = UiText.T("裁剪");
+        AddButton("crop", cropLabel, ToggleCrop);
+        AddButton("image-reset", PluginUi.Text("Restore original", "恢复原图", "還原原圖"),
+            () => ApplyEdit(new Rectangle(Point.Empty, input.Image.Size), []));
 
-        void CropInput(string title, NumericUpDown number)
+        var previousGroup = -1;
+        foreach (var id in Bar.OrderedButtons())
         {
-            var label = new Label { Text = title, AutoSize = true, TextAlign = ContentAlignment.MiddleLeft };
-            number.AccessibleName = title;
-            _cropPanel.Controls.Add(label);
-            _cropPanel.Controls.Add(new FluentInputFrame(number));
+            if (id is "copy" or "save" or "close") continue;
+            var group = AnnotationBar.ButtonGroup(id);
+            if (group != previousGroup) _tools.Items.Add(new ToolStripSeparator());
+            AddButton(id, id == "translate" ? UiText.T("图片翻译") : AnnotationBar.Hint(id, false), () => EditCommand(id));
+            previousGroup = group;
         }
 
-        CropInput(PluginUi.Text("Top (px)", "顶部（像素）", "頂部（像素）"), _top);
-        CropInput(PluginUi.Text("Bottom (px)", "底部（像素）"), _bottom);
-        _cropAction.Text = PluginUi.Text("Apply crop", "应用裁剪", "套用裁剪");
-        _cropAction.Click += (_, _) => RunAction(Crop);
-        _cropPanel.Controls.Add(_cropAction);
+        _cropScroll.Tick += (_, _) => ScrollCrop();
+        _cropPanel.Changed += _viewport.Invalidate;
+        _cropPanel.FrameRequested += FrameCrop;
+        _cropPanel.Apply += () => RunAction(Crop);
+        _cropPanel.Cancel += ToggleCrop;
 
         _imageMenu = SnipMenu.Create(settings.CreateInterfaceFont());
         _imageMenu.Items.Add(SnipMenu.Item(PluginUi.Text("Pin", "贴图", "釘選"), () => RunAction(() => Publish(true)), iconId: "pin"));
-        _imageMenu.Items.Add(SnipMenu.Item(PluginUi.Text("Crop top / bottom", "裁剪顶部 / 底部", "裁剪頂部 / 底部"),
-            () => _cropPanel.Visible = !_cropPanel.Visible, iconId: "crop"));
-        if (manager is not null && (manager.Processors.Count > 0 || manager.Outputs.Count > 0))
+        _imageMenu.Items.Add(SnipMenu.Item(cropLabel, () => RunAction(ToggleCrop), iconId: "crop"));
+        _toolbar.Command += id => RunAction(() => EditCommand(id));
+        _viewport.BeginEdit = BeginEdit;
+        _viewport.MouseMove += (_, e) => MoveEdit(e.Location);
+        _viewport.MouseUp += (_, e) => { if (e.Button == MouseButtons.Left) EndEdit(e.Location); };
+        _viewport.MouseCaptureChanged += (_, _) => { if (!_viewport.Capture) CancelGesture(); };
+        _viewport.DrawOverlay += (graphics, bounds, clip) =>
         {
-            _imageMenu.Items.Add(new ToolStripSeparator());
-            foreach (var (_, processor) in manager.Processors)
-                _imageMenu.Items.Add(SnipMenu.Item(processor.Title.Get(host.Language), () => RunExtension(async () =>
-                {
-                    using var borrowed = new PluginImage(new Bitmap(Current), input.SourceBounds);
-                    using var result = await processor.ProcessAsync(borrowed, host, cancellationToken);
-                    if (result is not null)
-                    {
-                        if (ReferenceEquals(borrowed.Image, result.Image)) throw new InvalidOperationException("Processor returned its borrowed input.");
-                        await host.PreviewImageAsync(result, cancellationToken);
-                    }
-                }), iconId: "image"));
-            foreach (var (_, output) in manager.Outputs)
-                _imageMenu.Items.Add(SnipMenu.Item(output.Title.Get(host.Language), () => RunExtension(async () =>
-                {
-                    using var borrowed = new PluginImage(new Bitmap(Current), input.SourceBounds);
-                    await output.ExportAsync(borrowed, host, cancellationToken);
-                }), iconId: "output"));
-        }
-
+            DrawOverlay(graphics, bounds, clip);
+            DrawCrop(graphics, bounds);
+        };
+        _viewport.ViewChanged += PositionText;
+        _viewport.Scroll += (_, _) => PositionText();
         _viewport.ContextMenuStrip = _imageMenu;
         Controls.Add(_viewport);
         Controls.Add(_cropPanel);
+        Controls.Add(_toolbar);
         Controls.Add(_tools);
         _viewport.ViewChanged += UpdateZoomButtons;
-        FormClosing += (_, e) => { if (_busy && !cancellationToken.IsCancellationRequested) e.Cancel = true; };
         host.StyleWindow(this);
         _viewport.AccessibleName = _previewTitle;
-        UpdateCropLimits();
+        UpdateDocument();
         _viewport.SetImage(Current);
-        ApplyDpiLayout();
+        ApplyDpiLayout(InitialWorkArea);
 
-        void Publish(bool pin)
+    }
+
+    private void Publish(bool pin)
+    {
+        using var image = new PluginImage(Composite(), _input.SourceBounds);
+        _publish(image, pin);
+    }
+
+    private void RunAction(Action action)
+    {
+        try
         {
-            using var borrowed = new PluginImage(new Bitmap(Current), input.SourceBounds);
-            publish(borrowed, pin);
+            CommitText();
+            action();
         }
-
-        void RunAction(Action action)
+        catch (Exception ex)
         {
-            if (_busy) return;
-            try { action(); }
-            catch (Exception ex)
-            {
-                host.Log("Image preview action failed.", ex);
-                MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        }
-
-        async void RunExtension(Func<Task> action)
-        {
-            if (_busy) return;
-            _busy = true;
-            _tools.Enabled = _cropPanel.Enabled = _viewport.Enabled = false;
-            try { await action(); }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
-            catch (Exception ex)
-            {
-                host.Log("Preview extension failed.", ex);
-                if (!IsDisposed) MessageBox.Show(this, ex.Message, Text);
-            }
-            finally
-            {
-                _busy = false;
-                if (!IsDisposed) _tools.Enabled = _cropPanel.Enabled = _viewport.Enabled = true;
-            }
+            AppLog.Write("Image preview action failed.", ex);
+            if (!IsDisposed) MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
     private int Px(int value) => (int)Math.Round(value * DeviceDpi / 96f);
 
+    private static Size FitSize(Size requested, Size available, Size minimum = default) => new(
+        Math.Clamp(requested.Width, minimum.Width, available.Width),
+        Math.Clamp(requested.Height, minimum.Height, available.Height));
+
+    internal static Rectangle PreviewBounds(Rectangle work, Size requested, Point? location = null, Size minimum = default)
+    {
+        var size = FitSize(requested, work.Size, minimum);
+        var x = location?.X ?? work.Left + (work.Width - size.Width) / 2;
+        var y = location?.Y ?? work.Top + (work.Height - size.Height) / 2;
+        return new Rectangle(Math.Clamp(x, work.Left, work.Right - size.Width),
+            Math.Clamp(y, work.Top, work.Bottom - size.Height), size.Width, size.Height);
+    }
+
+    private Rectangle InitialWorkArea => (_input.SourceBounds is { Width: > 0, Height: > 0 } source
+        ? Screen.FromRectangle(source) : Screen.FromPoint(Cursor.Position)).WorkingArea;
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        if (_shown || IsDisposed) return;
+        var work = StartPosition == FormStartPosition.Manual ? Screen.FromRectangle(Bounds).WorkingArea : InitialWorkArea;
+        ApplyDpiLayout(work);
+        var outerSize = SizeFromClientSize(new Size(Px(900), Px(720)));
+        var initial = PreviewBounds(work, outerSize);
+        if (StartPosition == FormStartPosition.Manual) Size = initial.Size;
+        else Bounds = initial;
+    }
+
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        if (!_shown)
-        {
-            ClientSize = new Size(Px(900), Px(720));
-            ApplyDpiLayout();
-        }
-
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
         {
             const int borderColor = 34;
@@ -198,30 +206,26 @@ internal sealed class PluginImagePreview : Form
     protected override void OnDeactivate(EventArgs e)
     {
         base.OnDeactivate(e);
+        _viewport.SpaceHeld = false;
         if (_shown) TopMost = false;
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
         base.OnDpiChanged(e);
-        ApplyDpiLayout();
+        var work = Screen.FromRectangle(e.SuggestedRectangle).WorkingArea;
+        ApplyDpiLayout(work);
+        if (WindowState != FormWindowState.Normal) return;
+        var suggested = e.SuggestedRectangle;
+        Bounds = PreviewBounds(work, suggested.Size, suggested.Location, MinimumSize);
     }
 
-    private void ApplyDpiLayout()
+    private void ApplyDpiLayout(Rectangle work)
     {
-        MinimumSize = new Size(Px(550), Px(360));
+        MinimumSize = FitSize(new Size(Px(550), Px(360)), work.Size);
+        _tools.Padding = new Padding(Px(4), Px(2), Px(4), Px(2));
         _tools.PerformLayout();
-        _cropPanel.SuspendLayout();
-        try
-        {
-            _cropPanel.Padding = new Padding(Px(8));
-            foreach (Control control in _cropPanel.Controls)
-                control.Margin = new Padding(Px(4), Px(control is Label ? 7 : 3), Px(8), Px(3));
-            foreach (var frame in _cropPanel.Controls.OfType<FluentInputFrame>())
-                frame.Size = new Size(Px(94), Px(32));
-            _cropAction.Size = new Size(TextRenderer.MeasureText(_cropAction.Text, _cropAction.Font).Width + Px(24), Px(32));
-        }
-        finally { _cropPanel.ResumeLayout(true); }
+        _cropPanel.PerformLayout();
     }
 
     private void UpdateZoomButtons()
@@ -230,29 +234,81 @@ internal sealed class PluginImagePreview : Form
         _tools.Items["zoom-out"]!.Enabled = _viewport.Zoom > ZoomImageViewport.MinZoom + .00001;
     }
 
-    private void UpdateCropLimits()
+    private void UpdateDocument()
     {
-        _top.Value = _bottom.Value = 0;
-        _top.Maximum = _bottom.Maximum = Math.Max(0, Current.Height - 1);
+        RefreshEditor();
         Text = $"{_previewTitle} — {Current.Width} × {Current.Height}";
     }
 
-    private void Crop()
+    private EditState Snapshot() => EditState.Capture(_retained, _shapes);
+
+    private void Record(EditState? previous = null)
     {
-        var top = (int)_top.Value;
-        var bottom = (int)_bottom.Value;
-        if (top + bottom == 0 || top + bottom >= Current.Height) return;
-        var next = Current.Clone(new Rectangle(0, top, Current.Width, Current.Height - top - bottom), PixelFormat.Format32bppArgb);
-        _viewport.ClearImage();
-        _cropped?.Dispose();
-        _cropped = next;
-        UpdateCropLimits();
-        _viewport.SetImage(Current);
+        ExitRecognition();
+        _overlayKey = null;
+        _undo.Push(previous ?? Snapshot());
+        _redo.Clear();
+    }
+
+    private void Restore(Stack<EditState> from, Stack<EditState> to)
+    {
+        if (from.TryPeek(out var state)) ApplyEdit(state.Selection, state.Shapes, from, to);
+    }
+
+    private void ApplyEdit(Rectangle bounds, List<Shape> shapes, Stack<EditState>? from = null, Stack<EditState>? to = null)
+    {
+        // Allocate before changing history. A failed crop must leave the current document usable.
+        var changed = bounds != _retained;
+        var next = changed && bounds.Size != _input.Image.Size ? _input.Image.Clone(bounds, PixelFormat.Format32bppArgb) : null;
+        if (from is null) Record();
+        else
+        {
+            ExitRecognition();
+            to!.Push(Snapshot());
+            from.Pop();
+        }
+        _selected = null;
+        if (!ReferenceEquals(_shapes, shapes))
+        {
+            _overlayKey = null;
+            _shapes.Clear();
+            _shapes.AddRange(shapes);
+        }
+        if (changed)
+        {
+            _retained = bounds;
+            _viewport.ClearImage();
+            _cropped?.Dispose();
+            _cropped = next;
+            _viewport.SetImage(Current);
+        }
+        EndCrop(applied: true);
+        UpdateDocument();
+    }
+
+    private void RefreshEditor()
+    {
+        Bar.CanUndo = _undo.Count > 0;
+        Bar.CanRedo = _redo.Count > 0;
+        _tools.Items["image-reset"]!.Enabled = _cropped is not null || _shapes.Count > 0;
+        _tools.Items["undo"]!.Enabled = Bar.CanUndo;
+        _tools.Items["redo"]!.Enabled = Bar.CanRedo;
+        foreach (var button in _tools.Items.OfType<PreviewButton>())
+            button.Checked = button.Name == "crop" ? _cropPanel.Visible : Bar.ItemSelected(button.Name!);
+        var translation = _tools.Items["translate"]!;
+        translation.AccessibleName = translation.ToolTipText = UiText.T(Bar.TranslationMode ? "关闭截图翻译（Esc）" : "图片翻译");
+        var ocr = _tools.Items["ocr"]!;
+        ocr.AccessibleName = ocr.ToolTipText = AnnotationBar.Hint("ocr", Bar.OcrMode);
+        _toolbar.RefreshBar();
+        _viewport.Invalidate();
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        if (_busy) return base.ProcessCmdKey(ref msg, keyData);
+        if (HandleCropKey(keyData)) return true;
+        if (_cropPanel.EditingNumber && keyData != (Keys.Control | Keys.S)) return base.ProcessCmdKey(ref msg, keyData);
+        if (HandleEditKey(keyData)) return true;
+        if (_textBox is not null) return base.ProcessCmdKey(ref msg, keyData);
         switch (keyData)
         {
             case Keys.Escape:
@@ -270,7 +326,7 @@ internal sealed class PluginImagePreview : Form
                 return true;
         }
 
-        if (!_top.ContainsFocus && !_bottom.ContainsFocus)
+        if (!_cropPanel.EditingNumber)
         {
             var key = keyData & Keys.KeyCode;
             if ((key is Keys.Add or Keys.Oemplus or Keys.Subtract or Keys.OemMinus) &&
@@ -287,6 +343,13 @@ internal sealed class PluginImagePreview : Form
     {
         if (disposing)
         {
+            _cropScroll.Dispose();
+            _translation?.Close();
+            _recognition?.Cancel();
+            CloseText();
+            _measure.Dispose();
+            _overlay?.Dispose();
+            _workingLayer?.Dispose();
             _viewport.ClearImage();
             _cropped?.Dispose();
             _cropped = null;
@@ -296,20 +359,55 @@ internal sealed class PluginImagePreview : Form
         if (disposing) _interfaceFont.Dispose();
     }
 
-    private sealed class PreviewButton(string icon) : ToolStripButton
+    private sealed class PreviewRenderer : ToolStripRenderer
+    {
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) =>
+            e.Graphics.Clear(e.ToolStrip is ToolStripDropDown ? AppTheme.Current.Card : AppTheme.Current.Window);
+
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        {
+            if (e.ToolStrip is not ToolStripDropDown) return;
+            using var pen = new Pen(AppTheme.Current.Border);
+            e.Graphics.DrawRectangle(pen, 0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1);
+        }
+
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        {
+            if (!e.Vertical) return;
+            var x = e.Item.Width / 2;
+            var inset = e.Item.Height / 4;
+            using var pen = new Pen(AppTheme.Current.Border);
+            e.Graphics.DrawLine(pen, x, inset, x, e.Item.Height - inset);
+        }
+
+        protected override void OnRenderOverflowButtonBackground(ToolStripItemRenderEventArgs e)
+        {
+            var scale = (e.ToolStrip?.DeviceDpi ?? 96) / 96f;
+            var bounds = new Rectangle(Point.Empty, e.Item.Size);
+            FluentDrawing.ToolbarButton(e.Graphics, bounds, scale, false, e.Item.Selected, e.Item.Pressed);
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var brush = new SolidBrush(AppTheme.Current.Text);
+            for (var i = -1; i <= 1; i++)
+                e.Graphics.FillEllipse(brush, bounds.Width / 2f - 1.5f * scale,
+                    bounds.Height / 2f + (i * 5 - 1.5f) * scale, 3 * scale, 3 * scale);
+        }
+    }
+
+    private sealed class PreviewButton(string icon, AnnotationBar bar) : ToolStripButton
     {
         private int Px(int value) => (int)Math.Round(value * (Owner?.DeviceDpi ?? 96) / 96f);
 
-        public override Size GetPreferredSize(Size constrainingSize) => new(Px(34), Px(32));
+        public override Size GetPreferredSize(Size constrainingSize) => new(Px(AnnotationBar.RowButtonSize), Px(AnnotationBar.RowButtonSize));
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            base.OnPaint(e);
+            var bounds = new Rectangle(Point.Empty, Size);
+            var scale = (Owner?.DeviceDpi ?? 96) / 96f;
             var theme = AppTheme.Current;
-            var color = theme.HighContrast && Selected && Enabled ? SystemColors.HighlightText
-                : Enabled ? theme.Text : theme.Disabled;
-            var size = Px(18);
-            FluentIcons.Draw(e.Graphics, icon, new Rectangle((Width - size) / 2, (Height - size) / 2, size, size), color);
+            FluentDrawing.ToolbarButton(e.Graphics, bounds, scale, Checked, Selected && Enabled, Pressed);
+            var color = !Enabled ? theme.Disabled : theme.HighContrast && (Selected || Checked)
+                ? theme.OnAccent : Checked ? AppTheme.AdaptAccent(bar.Accent) : theme.Text;
+            FluentIcons.DrawToolbarIcon(e.Graphics, icon, bounds, scale, color);
         }
     }
 

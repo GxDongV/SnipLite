@@ -62,7 +62,6 @@ internal sealed class AnnotationBar
 
     private static Color IconColor => AppTheme.Current.Text;
     private static Color Divider => AppTheme.Current.Border;
-    private static Color SwatchBorder => AppTheme.Current.Border;
 
     /// <summary>Snipaste's default theme blue, also the fallback accent colour.</summary>
     public static readonly Color DefaultAccent = Color.FromArgb(0, 145, 234);
@@ -178,7 +177,7 @@ internal sealed class AnnotationBar
         _ => null
     };
 
-    private static int ButtonGroup(string id) => id switch
+    internal static int ButtonGroup(string id) => id switch
     {
         "rect" or "ellipse" or "arrow" or "pen" or "marker" or "mosaic" or "text" or "eraser" => 0,
         "undo" or "redo" => 1,
@@ -186,6 +185,33 @@ internal sealed class AnnotationBar
         "close" or "pin" or "save" or "copy" or "quicksave" => 4,
         _ => 3
     };
+
+    internal float ActiveWidth
+    {
+        get => Tool switch
+        {
+            ToolKind.Marker => MarkerWidth,
+            ToolKind.Mosaic or ToolKind.Eraser => BrushWidth,
+            _ => StrokeWidth
+        };
+        set
+        {
+            if (Tool == ToolKind.Marker) MarkerWidth = value;
+            else if (Tool is ToolKind.Mosaic or ToolKind.Eraser) BrushWidth = value;
+            else StrokeWidth = value;
+        }
+    }
+
+    internal Shape StartShape(Point start, float pixelScale)
+    {
+        var shape = Shape.Create(Tool, start, Color, ActiveWidth * pixelScale);
+        shape.Fill = Fill;
+        if (shape is ArrowShape arrow) arrow.Style = ArrowStyle;
+        if (shape is MosaicShape mosaic) mosaic.Block = Math.Max(2, (int)Math.Round(MosaicBlock * pixelScale));
+        if (shape is StrokeAreaShape area) area.Rectangular = RectangleMode;
+        if (shape is MarkerShape marker) marker.Opacity = MarkerOpacity;
+        return shape;
+    }
 
     public void Clear()
     {
@@ -196,8 +222,11 @@ internal sealed class AnnotationBar
         _options = Rectangle.Empty;
     }
 
-    public void Layout(Rectangle selection, Size screen)
+    internal bool DockedOptions { get; init; }
+
+    public void Layout(Rectangle selection, Size screen, Point origin = default)
     {
+        selection.Offset(-origin.X, -origin.Y);
         _items.Clear();
         _dividers.Clear();
 
@@ -209,7 +238,7 @@ internal sealed class AnnotationBar
         var rowHeight = Math.Max(Px(SecondaryRowHeight), (int)Math.Ceiling(actionFont.Size * 1.4f) + Px(10));
         var pad = Px(Pad);
         var group = Px(Group);
-        var rowLimit = Math.Max(button + 2 * pad, screen.Width - Px(4));
+        var rowLimit = DockedOptions ? screen.Width : Math.Max(button + 2 * pad, screen.Width - Px(4));
 
         var showOptions = !OcrMode && Tool != ToolKind.None;
 
@@ -221,8 +250,8 @@ internal sealed class AnnotationBar
             => _items.Add((new Rectangle(left, top, width, height), id));
 
         var previousGroup = -1;
-        var commands = OrderedButtons();
-        if (EnterAction == CaptureAction.QuickSave) commands = commands.Append("quicksave");
+        var commands = DockedOptions ? Enumerable.Empty<string>() : OrderedButtons();
+        if (!DockedOptions && EnterAction == CaptureAction.QuickSave) commands = commands.Append("quicksave");
         foreach (var id in commands)
         {
             if (HiddenButtons.Contains(id)) continue;
@@ -239,7 +268,7 @@ internal sealed class AnnotationBar
             previousGroup = currentGroup;
         }
 
-        var mainWidth = Math.Min(rowLimit, Math.Max(Px(240),
+        var mainWidth = DockedOptions ? rowLimit : Math.Min(rowLimit, Math.Max(Px(240),
             _items.Select(i => i.Rect.Right + pad).DefaultIfEmpty(0).Max()));
         var mainHeight = _items.Count == 0 ? 0 : y + button + pad;
 
@@ -336,7 +365,7 @@ internal sealed class AnnotationBar
                 }
             }
 
-            _options = new Rectangle(0, oy, right, rowTop - oy + rowHeight);
+            _options = new Rectangle(0, oy, DockedOptions ? rowLimit : right, rowTop - oy + rowHeight);
             totalHeight = _options.Bottom;
         }
         else
@@ -349,23 +378,32 @@ internal sealed class AnnotationBar
         if (status.Length > 0)
         {
             using var font = CreateInterfaceFont();
-            var maxWidth = Math.Max(1, Math.Min(mainWidth, screen.Width - Px(4)));
+            var maxWidth = DockedOptions ? rowLimit : Math.Max(1, Math.Min(mainWidth, screen.Width - Px(4)));
+            var height = DockedOptions ? Math.Max(Px(38), rowHeight - Px(6)) : rowHeight;
+            var buttonInset = (height - button) / 2;
+            var closeSpace = DockedOptions ? button + Px(4) : 0;
             var copyAction = StatusCopyAction;
             var copyInset = Px(6);
             var textPadding = Px(10);
             var copyWidth = copyAction is null ? 0 :
-                Math.Min(ResultButtonWidth(), Math.Max(0, maxWidth - textPadding - 2 * copyInset - 1));
+                Math.Min(ResultButtonWidth(), Math.Max(0, maxWidth - closeSpace - textPadding - 2 * copyInset - 1));
             var horizontalSpace = copyWidth > 0 ? textPadding + copyWidth + 2 * copyInset : 2 * textPadding;
-            var textWidth = TextRenderer.MeasureText(status, font, Size.Empty, StatusTextFlags).Width;
+            var width = DockedOptions ? maxWidth : Math.Min(maxWidth,
+                TextRenderer.MeasureText(status, font, Size.Empty, StatusTextFlags).Width + horizontalSpace);
             var messageTop = totalHeight > 0 ? totalHeight + rowGap : 0;
-            _message = new Rectangle(0, messageTop, Math.Min(maxWidth, textWidth + horizontalSpace), rowHeight);
+            _message = new Rectangle(0, messageTop, width, height);
+            if (DockedOptions)
+                Add(_message.Right - button - copyInset, _message.Top + buttonInset, button, button, "close");
             if (copyAction is not null && copyWidth > 0)
-            {
-                var buttonInset = (rowHeight - button) / 2;
-                Add(_message.Right - copyWidth - copyInset, _message.Top + buttonInset,
+                Add(_message.Right - closeSpace - copyWidth - copyInset, _message.Top + buttonInset,
                     copyWidth, button, copyAction);
-            }
             totalHeight = _message.Bottom;
+        }
+
+        if (DockedOptions)
+        {
+            Bounds = new Rectangle(0, 0, screen.Width, totalHeight);
+            return;
         }
 
         var left = selection.Left + (selection.Width - mainWidth) / 2;
@@ -380,6 +418,9 @@ internal sealed class AnnotationBar
         left = Math.Clamp(left, 2, Math.Max(2, screen.Width - mainWidth - 2));
         var optionsLeft = Math.Clamp(left, 2, Math.Max(2, screen.Width - _options.Width - 2));
         topPos = Math.Clamp(topPos, 2, lastTop);
+        left += origin.X;
+        optionsLeft += origin.X;
+        topPos += origin.Y;
 
         Bounds = Rectangle.FromLTRB(Math.Min(left, optionsLeft), topPos,
             Math.Max(left + Math.Max(mainWidth, _message.Width), optionsLeft + _options.Width), topPos + totalHeight);
@@ -422,6 +463,9 @@ internal sealed class AnnotationBar
 
     public static string Hint(string? id, bool ocrMode) => id switch
     {
+        "undo" => UiText.T("撤销（Ctrl+Z）"),
+        "redo" => UiText.T("重做（Ctrl+Y）"),
+        "fill" => UiText.T("实心 / 空心"),
         "ocr" => ocrMode ? UiText.T("退出文字选择（Esc）") : UiText.T("识别文字（OCR）"),
         "qr" => UiText.T("识别二维码 / 条码"),
         "translate" => UiText.T("截图翻译（默认英语 → 中文）"),
@@ -471,20 +515,22 @@ internal sealed class AnnotationBar
     public void Render(Graphics g, float mainProgress = 1, float optionsProgress = 1)
     {
         if (_items.Count == 0 && _message.Height == 0) return;
+        if (DockedOptions) FluentDrawing.DockedRow(g, Bounds);
         g.SmoothingMode = SmoothingMode.AntiAlias;
 
         if (_main.Height > 0) FluentDrawing.Toolbar(g, _main, Scale, mainProgress);
 
-        if (_options.Height > 0)
+        if (!DockedOptions && _options.Height > 0)
             FluentDrawing.Toolbar(g, _options, Scale, optionsProgress);
 
         if (_message.Height > 0)
         {
-            FluentDrawing.Toolbar(g, _message, Scale);
+            if (!DockedOptions) FluentDrawing.Toolbar(g, _message, Scale);
             using var font = CreateInterfaceFont();
             var text = Rectangle.Inflate(_message, -Px(10), 0);
-            if (StatusCopyAction is { } copyAction && ItemBounds(copyAction) is { Width: > 0 } copyButton)
-                text.Width = copyButton.Left - Px(6) - text.Left;
+            var firstAction = StatusCopyAction ?? (DockedOptions ? "close" : null);
+            if (firstAction is not null && ItemBounds(firstAction) is { Width: > 0 } action)
+                text.Width = action.Left - Px(6) - text.Left;
             if (text.Width > 0)
                 TextRenderer.DrawText(g, StatusLine, font, text, IconColor, StatusTextFlags | TextFormatFlags.EndEllipsis);
         }
@@ -492,10 +538,16 @@ internal sealed class AnnotationBar
         {
             var hovered = id == HoveredItem;
             var pressed = id == PressedItem;
-            if (PluginButtons.Any(p => p.Id == id))
+            if (PluginButtons.FirstOrDefault(p => p.Id == id) is { Id: not null } plugin)
             {
                 FluentDrawing.ToolbarButton(g, rect, Scale, false, hovered, pressed);
-                Plugins.PluginIcon.Draw(g, PluginButtons.First(p => p.Id == id).Icon, Rectangle.Inflate(rect, -Px(8), -Px(8)), IconColor);
+                FluentIcons.DrawToolbarIcon(g, "plugin", rect, Scale, IconColor, plugin.Icon);
+                continue;
+            }
+            if (DockedOptions && id == "close")
+            {
+                FluentDrawing.ToolbarButton(g, rect, Scale, false, hovered, pressed);
+                FluentDrawing.ToolbarGlyph(g, id, rect, Scale, IconColor);
                 continue;
             }
             if (id is "resultcopy" or "ocrtextcopy")
@@ -509,15 +561,9 @@ internal sealed class AnnotationBar
             }
             if (id.StartsWith("color", StringComparison.Ordinal))
             {
-                if (id == "colorcur")
-                {
-                    DrawCurrentColor(g, rect);
-                    continue;
-                }
-
-                var index = int.Parse(id[5..]);
-                var swatch = Palette[index];
-                DrawSwatch(g, rect, swatch, swatch.ToArgb() == Color.ToArgb());
+                var current = id == "colorcur";
+                var swatch = current ? Color : Palette[int.Parse(id.AsSpan(5))];
+                DrawSwatch(g, rect, swatch, current, hovered, pressed);
                 continue;
             }
 
@@ -563,7 +609,7 @@ internal sealed class AnnotationBar
                 g.DrawLine(indicator, rect.Left + rect.Width / 2f - Px(5), selected.Bottom - Px(1), rect.Left + rect.Width / 2f + Px(5), selected.Bottom - Px(1));
             }
 
-            DrawIcon(g, id == "quicksave" ? "save" : id, rect, active, hovered || pressed);
+            DrawIcon(g, id, rect, active, hovered || pressed);
         }
 
         using var divider = new Pen(Divider, 1f);
@@ -573,47 +619,50 @@ internal sealed class AnnotationBar
 
     // -------------------------------------------------------------- options
 
-    private void DrawSwatch(Graphics g, Rectangle rect, Color color, bool selected)
+    private void DrawSwatch(Graphics g, Rectangle rect, Color color, bool current, bool hovered, bool pressed)
     {
+        var theme = AppTheme.Current;
+        var radius = (current ? 5 : 3) * Scale;
+        var selected = !current && color.ToArgb() == Color.ToArgb();
+        if (selected || hovered || pressed)
+        {
+            var outline = selected ? theme.Muted : pressed ? theme.Accent : theme.Border;
+            FluentDrawing.Surface(g, rect, radius + SwatchInset * Scale, null, outline);
+        }
+
         rect.Inflate(-Px(SwatchInset), -Px(SwatchInset));
-        using (var brush = new SolidBrush(color))
-            g.FillRectangle(brush, rect);
+        var transparent = current && Tool == ToolKind.Marker;
+        if (transparent)
+        {
+            DrawCheckerboard(g, rect, radius);
+            color = Color.FromArgb((int)(255 * MarkerOpacity / 100d), color);
+        }
+        var needsEdge = theme.HighContrast || transparent || AppTheme.ContrastRatio(color, theme.Card) < 1.5;
+        FluentDrawing.Surface(g, rect, radius, color, needsEdge ? theme.Border : null);
 
-        using (var border = new Pen(SwatchBorder, 1f))
-            g.DrawRectangle(border, rect.X, rect.Y, rect.Width - 1, rect.Height - 1);
-
-        if (!selected) return;
-
-        var inset = Math.Max(1, Px(1));
-        using var ring = new Pen(Color.White, Math.Max(2f, 2f * Scale));
-        g.DrawRectangle(ring, rect.X + inset, rect.Y + inset, rect.Width - 1 - inset * 2, rect.Height - 1 - inset * 2);
-
-        using var outline = new Pen(Accent, Math.Max(1f, Scale));
-        g.DrawRectangle(outline, rect.X + inset, rect.Y + inset, rect.Width - 1 - inset * 2, rect.Height - 1 - inset * 2);
+        if (current)
+        {
+            var indicator = new Rectangle(rect.Right - Px(18), rect.Bottom - Px(18), Px(16), Px(16));
+            FluentDrawing.Surface(g, indicator, Px(4), theme.Card);
+            FluentIcons.Draw(g, "palette", indicator, IconColor);
+        }
     }
 
-    private void DrawCurrentColor(Graphics g, Rectangle rect)
+    private void DrawCheckerboard(Graphics g, Rectangle rect, float radius)
     {
-        rect.Inflate(-Px(SwatchInset), -Px(SwatchInset));
-        if (Tool == ToolKind.Marker)
+        using var clip = FluentDrawing.Rounded(RectangleF.Inflate(rect, -.5f, -.5f), radius);
+        using var gray = new SolidBrush(Color.FromArgb(210, 210, 210));
+        var cell = Math.Max(2, Px(6));
+        var state = g.Save();
+        try
         {
-            using var white = new SolidBrush(Color.White);
-            using var gray = new SolidBrush(Color.FromArgb(210, 210, 210));
-            var cell = Math.Max(2, Px(6));
+            g.SetClip(clip, CombineMode.Intersect);
+            g.FillRectangle(Brushes.White, rect);
             for (var y = 0; y < rect.Height; y += cell)
-                for (var x = 0; x < rect.Width; x += cell)
-                    g.FillRectangle((x / cell + y / cell) % 2 == 0 ? white : gray,
-                        rect.X + x, rect.Y + y, Math.Min(cell, rect.Width - x), Math.Min(cell, rect.Height - y));
+                for (var x = (y / cell % 2) * cell; x < rect.Width; x += 2 * cell)
+                    g.FillRectangle(gray, rect.X + x, rect.Y + y, cell, cell);
         }
-        using (var brush = new SolidBrush(Tool == ToolKind.Marker ? Color.FromArgb((int)(255 * MarkerOpacity / 100d), Color) : Color))
-            g.FillRectangle(brush, rect);
-
-        using (var border = new Pen(SwatchBorder, 1f))
-            g.DrawRectangle(border, rect.X, rect.Y, rect.Width - 1, rect.Height - 1);
-
-        var indicator = new Rectangle(rect.Right - Px(17), rect.Bottom - Px(17), Px(16), Px(16));
-        FluentDrawing.Surface(g, indicator, Px(3), AppTheme.Current.Card);
-        FluentIcons.Draw(g, "palette", indicator, IconColor);
+        finally { g.Restore(state); }
     }
 
     /// <summary>Fill style cell: hatch = outline only, solid square = filled.</summary>
@@ -686,45 +735,10 @@ internal sealed class AnnotationBar
 
     private void DrawIcon(Graphics g, string id, Rectangle rect, bool active, bool highlighted)
     {
-        var s = Scale;
-        var cx = rect.X + rect.Width / 2f;
-        var cy = rect.Y + rect.Height / 2f;
         var theme = AppTheme.Current;
         var color = id == "undo" && !CanUndo || id == "redo" && !CanRedo ? theme.Disabled :
             theme.HighContrast && (active || highlighted) ? theme.OnAccent : active ? AppTheme.AdaptAccent(Accent) : IconColor;
 
-        FluentIcons.Draw(g, id, new RectangleF(cx - 10 * s, cy - 10 * s, 20 * s, 20 * s), color);
+        FluentIcons.DrawToolbarIcon(g, id, rect, Scale, color);
     }
-
-    private void DrawHistory(Graphics g, Rectangle rect, Pen pen, bool redo)
-    {
-        var s = Scale;
-        var cx = rect.X + rect.Width / 2f;
-        var cy = rect.Y + rect.Height / 2f;
-
-        var rx = 7f * s;
-        var ry = 5.5f * s;
-        var centerY = cy + 1.5f * s;
-
-        using (var path = new GraphicsPath())
-        {
-            path.AddArc(cx - rx, centerY - ry, rx * 2, ry * 2, redo ? 340f : 200f, redo ? -140f : 140f);
-            g.DrawPath(pen, path);
-        }
-
-        var angle = (redo ? 340f : 200f) * MathF.PI / 180f;
-        var tip = new PointF(cx + rx * MathF.Cos(angle), centerY + ry * MathF.Sin(angle));
-        var dir = new PointF(redo ? 0.42f : -0.42f, 0.91f);
-
-        var head = 4.2f * s;
-        var baseAngle = MathF.Atan2(dir.Y, dir.X);
-        var center = new PointF(tip.X + dir.X * head * 0.5f, tip.Y + dir.Y * head * 0.5f);
-
-        for (var side = -1; side <= 1; side += 2)
-        {
-            var a = baseAngle + MathF.PI + side * 0.55f;
-            g.DrawLine(pen, center, new PointF(center.X + MathF.Cos(a) * head, center.Y + MathF.Sin(a) * head));
-        }
-    }
-
 }

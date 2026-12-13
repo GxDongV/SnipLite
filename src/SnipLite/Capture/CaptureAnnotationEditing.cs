@@ -5,7 +5,7 @@ namespace SnipLite;
 internal sealed partial class CaptureForm
 {
     private sealed record AnnotationDrag(Shape Shape, Shape Original, RectangleF Bounds, Point Start,
-        int Handle, bool Duplicate, List<Shape>? Before = null);
+        int Handle, bool Duplicate, EditState? Before = null);
 
     private static Shape? _copiedAnnotation;
     private Shape? _selectedAnnotation;
@@ -40,21 +40,8 @@ internal sealed partial class CaptureForm
     private int HitAnnotationHandle(Shape? shape, RectangleF bounds, Point point)
     {
         if (bounds.IsEmpty) return -1;
-        var handles = AnnotationHandles(shape, bounds);
         var tolerance = Math.Max(1, (int)Math.Round(2 * Ui));
-        var nearest = -1;
-        var distance = double.MaxValue;
-        for (var i = 0; i < handles.Length; i++)
-        {
-            if (!Rectangle.Inflate(AnnotationHandleBounds(handles[i]), tolerance, tolerance).Contains(point)) continue;
-            var dx = (double)handles[i].X - point.X;
-            var dy = (double)handles[i].Y - point.Y;
-            var squared = dx * dx + dy * dy;
-            if (squared >= distance) continue;
-            distance = squared;
-            nearest = i;
-        }
-        return nearest;
+        return AnnotationGeometry.NearestHandle(AnnotationHandles(shape, bounds), point, AnnotationHandleBounds, tolerance);
     }
 
     private void DrawAnnotationSelection(Graphics graphics)
@@ -127,6 +114,7 @@ internal sealed partial class CaptureForm
             if (AnnotationFrame(AnnotationGeometry.Bounds(current, graphics)).Contains(point))
                 hit = current;
         }
+        if (hit is null && !_selection.Contains(point)) return false;
         SelectAnnotation(hit);
         if (hit is null) return false;
         StartAnnotationDrag(hit, point, -1, clone);
@@ -193,52 +181,10 @@ internal sealed partial class CaptureForm
         InvalidateAnnotations();
     }
 
-    private RectangleF ResizeAnnotation(RectangleF bounds, int handle, int dx, int dy, bool constrain, bool preserveRatio)
-    {
-        var movesLeft = handle is 0 or 3 or 5;
-        var movesRight = handle is 2 or 4 or 7;
-        var movesTop = handle is 0 or 1 or 2;
-        var movesBottom = handle is 5 or 6 or 7;
-        var limits = RectangleF.Union(_selection, bounds);
-        var minWidth = Math.Min(2, bounds.Width);
-        var minHeight = Math.Min(2, bounds.Height);
-        var left = movesLeft ? Math.Clamp(bounds.Left + dx, limits.Left, bounds.Right - minWidth) : bounds.Left;
-        var right = movesRight ? Math.Clamp(bounds.Right + dx, bounds.Left + minWidth, limits.Right) : bounds.Right;
-        var top = movesTop ? Math.Clamp(bounds.Top + dy, limits.Top, bounds.Bottom - minHeight) : bounds.Top;
-        var bottom = movesBottom ? Math.Clamp(bounds.Bottom + dy, bounds.Top + minHeight, limits.Bottom) : bounds.Bottom;
-        if (!constrain) return RectangleF.FromLTRB(left, top, right, bottom);
+    private RectangleF ResizeAnnotation(RectangleF bounds, int handle, int dx, int dy, bool constrain, bool preserveRatio) =>
+        AnnotationGeometry.Resize(_selection, bounds, handle, dx, dy, constrain, preserveRatio);
 
-        var horizontal = movesLeft || movesRight;
-        var vertical = movesTop || movesBottom;
-        var centerX = bounds.Left + bounds.Width / 2;
-        var centerY = bounds.Top + bounds.Height / 2;
-        var widthLimit = horizontal
-            ? movesLeft ? right - limits.Left : limits.Right - left
-            : 2 * Math.Min(centerX - limits.Left, limits.Right - centerX);
-        var heightLimit = vertical
-            ? movesTop ? bottom - limits.Top : limits.Bottom - top
-            : 2 * Math.Min(centerY - limits.Top, limits.Bottom - centerY);
-        var ratio = preserveRatio ? bounds.Width / bounds.Height : 1f;
-        var heightFromWidth = (right - left) / ratio;
-        var heightFromHeight = bottom - top;
-        var requestedHeight = Math.Max(horizontal ? heightFromWidth : 0, vertical ? heightFromHeight : 0);
-        if (preserveRatio)
-        {
-            var useWidth = horizontal && (!vertical || Math.Abs(heightFromWidth - bounds.Height) >= Math.Abs(heightFromHeight - bounds.Height));
-            requestedHeight = Math.Max(useWidth ? heightFromWidth : heightFromHeight, Math.Max(minWidth / ratio, minHeight));
-        }
-        var height = Math.Min(requestedHeight, Math.Min(widthLimit / ratio, heightLimit));
-        var width = height * ratio;
-
-        // Corners pivot around the opposite corner. Edge handles keep the other axis centered.
-        var resizedLeft = horizontal ? (movesLeft ? right - width : left) : MathF.Floor(centerX - width / 2);
-        var resizedTop = vertical ? (movesTop ? bottom - height : top) : MathF.Floor(centerY - height / 2);
-        return new RectangleF(resizedLeft, resizedTop, width, height);
-    }
-
-    private PointF AnnotationLocation(RectangleF bounds, int dx, int dy) => new(
-        Math.Clamp(bounds.X + dx, Math.Min(bounds.X, _selection.Left), Math.Max(bounds.X, _selection.Right - bounds.Width)),
-        Math.Clamp(bounds.Y + dy, Math.Min(bounds.Y, _selection.Top), Math.Max(bounds.Y, _selection.Bottom - bounds.Height)));
+    private PointF AnnotationLocation(RectangleF bounds, int dx, int dy) => AnnotationGeometry.Location(_selection, bounds, dx, dy);
 
     private void FinishAnnotationDrag(bool cancel)
     {
@@ -248,7 +194,7 @@ internal sealed partial class CaptureForm
         if (drag.Before is { } before && cancel)
         {
             var index = _shapes.IndexOf(drag.Shape);
-            RestoreShapes(before);
+            RestoreEdit(before);
             if (index >= 0) SelectAnnotation(_shapes[index]);
         }
         else if (drag.Before is { } undo)
@@ -354,13 +300,7 @@ internal sealed partial class CaptureForm
             var handle = HitAnnotationHandle(shape, bounds, point);
             if (handle >= 0)
             {
-                Cursor = shape is ArrowShape ? Cursors.Cross : handle switch
-                {
-                    0 or 7 => Cursors.SizeNWSE,
-                    1 or 6 => Cursors.SizeNS,
-                    2 or 5 => Cursors.SizeNESW,
-                    _ => Cursors.SizeWE
-                };
+                Cursor = shape is ArrowShape ? Cursors.Cross : AnnotationGeometry.ResizeCursor(handle);
                 return true;
             }
             if (!bounds.IsEmpty && _selection.Contains(point) && AnnotationFrame(bounds, text: _bar.Tool == ToolKind.Text).Contains(point)

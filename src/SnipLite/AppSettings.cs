@@ -72,29 +72,54 @@ internal sealed partial class AppSettings
     public void MoveConfiguration(string path)
     {
         path = Path.GetFullPath(path);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, JsonSerializer.Serialize(this, JsonOptions));
+        SaveTo(path);
         Directory.CreateDirectory(Dir);
         File.WriteAllText(LocationFile, path);
     }
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    private static readonly object SaveLock = new();
+    internal string? RecoveryNotice { get; private set; }
 
-    public static AppSettings Load()
+    public static AppSettings Load() => LoadFrom(FilePath);
+
+    internal static AppSettings LoadFrom(string path)
     {
+        var primary = TryLoad(path);
+        if (primary is not null) return primary;
+        var backup = TryLoad(path + ".bak");
+        if (backup is not null)
+        {
+            backup.RecoveryNotice = "无法读取主配置，已从备份恢复设置。";
+            return backup;
+        }
+        var defaults = new AppSettings();
+        if (File.Exists(path) || File.Exists(path + ".bak"))
+            defaults.RecoveryNotice = "无法读取配置和备份，正在使用默认设置。";
+        return defaults;
+    }
+
+    private static AppSettings? TryLoad(string path)
+    {
+        if (!File.Exists(path)) return null;
+        try { return ReadSettings(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Write("无法读取配置文件", ex);
+            return null;
+        }
+    }
+
+    private static AppSettings? ReadSettings(string path)
+    {
+        var json = File.ReadAllText(path);
         try
         {
-            if (File.Exists(FilePath))
-            {
-                var loaded = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath));
-                if (loaded is not null) return loaded.Normalized();
-            }
+            return JsonSerializer.Deserialize<AppSettings>(json)?.Normalized();
         }
-        catch
+        catch (JsonException)
         {
-            // a corrupt settings file must never block startup
+            return null;
         }
-
-        return new AppSettings();
     }
 
     /// <summary>Keep values the UI can produce but the engine cannot survive.</summary>
@@ -142,18 +167,35 @@ internal sealed partial class AppSettings
 
     public void Save()
     {
-        try
-        {
-            var path = FilePath;
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            if (AutoBackup && File.Exists(path)) File.Copy(path, path + ".bak", true);
-            File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(this, JsonOptions));
-            File.Move(path + ".tmp", path, true);
-        }
+        try { SaveTo(FilePath); }
         catch (Exception ex)
         {
             AppLog.Write("无法保存设置", ex);
             Toast.Error(UiText.T("设置保存失败：") + ex.Message);
+        }
+    }
+
+    internal void SaveTo(string path)
+    {
+        lock (SaveLock)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temporary, JsonSerializer.Serialize(this, JsonOptions));
+                if (!File.Exists(path))
+                {
+                    File.Move(temporary, path);
+                    return;
+                }
+                // An unreadable file must abort the write. Only malformed JSON is quarantined.
+                var previous = ReadSettings(path) is null
+                    ? path + ".corrupt." + Guid.NewGuid().ToString("N")
+                    : AutoBackup ? path + ".bak" : null;
+                File.Replace(temporary, path, previous);
+            }
+            finally { File.Delete(temporary); }
         }
     }
 }

@@ -8,12 +8,21 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
 {
     private readonly string _heightLabel;
     private readonly string _keptLabel;
+    private readonly string _followLabel;
     private readonly ToolTip _tips = new();
     private ScrollImageStore? _store;
-    private enum Gesture { None, Navigate, Top, Bottom }
+    private enum Gesture { None, Navigate, Top, Bottom, Follow }
     private Gesture _gesture;
     private int _dragY;
     private int _dragRow;
+    private int _wheelRemainder;
+    private Gesture _activeGrip;
+    internal int? TrimRow => _activeGrip switch
+    {
+        Gesture.Top => _store?.KeepTop,
+        Gesture.Bottom => _store?.KeepBottom,
+        _ => null
+    };
     internal event Action? ReviewRequested;
     internal event Action? ReviewEnded;
     private readonly Dictionary<int, Bitmap> _thumbnails = new();
@@ -51,8 +60,10 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
         Text = new PluginText("Capture progress", "长截图进度", "長截圖進度").Get(host.Language);
         _heightLabel = new PluginText("Captured {0:N0} px", "已截 {0:N0} 像素", "已截 {0:N0} 像素").Get(host.Language);
         _keptLabel = new PluginText("Keep {0:N0} px", "保留 {0:N0} 像素", "保留 {0:N0} 像素").Get(host.Language);
-        _tips.SetToolTip(this, new PluginText("Click to review. Drag the top or bottom grip to trim.",
-            "点击定位，拖动上下手柄调整保留范围", "點擊定位，拖動上下把手調整保留範圍").Get(host.Language));
+        _followLabel = new PluginText("Locked · Follow latest", "底部已锁定 · 跟随最新", "底部已鎖定 · 跟隨最新").Get(host.Language);
+        _tips.SetToolTip(this, new PluginText("Scroll to review. Drag a grip to trim. Use the wheel over a grip or ↑ / ↓ while paused to adjust by 1 px.",
+            "滚动缩略图回看。拖动手柄裁剪，在手柄上滚动可微调 1 像素。暂停后可用 ↑ / ↓ 微调。",
+            "捲動縮圖回看。拖動把手裁剪，在把手上捲動可微調 1 像素。暫停後可用 ↑ / ↓ 微調。").Get(host.Language));
         host.StyleWindow(this);
     }
 
@@ -60,6 +71,8 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
 
     private Rectangle ImageArea => new(Px(9), Px(42), Math.Max(1, ClientSize.Width - Px(18)),
         Math.Max(1, ClientSize.Height - Px(80)));
+
+    private Rectangle Footer => new(ImageArea.X, ImageArea.Bottom + Px(12), ImageArea.Width, Px(21));
 
     internal Rectangle ImageBounds
     {
@@ -118,8 +131,11 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
             using var graphics = Graphics.FromImage(thumbnail);
             graphics.CompositingMode = CompositingMode.SourceCopy;
             graphics.InterpolationMode = InterpolationMode.HighQualityBilinear;
+            // Sample the edge pixels instead of transparent black at strip seams.
+            using var edges = new ImageAttributes();
+            edges.SetWrapMode(WrapMode.TileFlipXY);
             graphics.DrawImage(source, new Rectangle(Point.Empty, thumbnail.Size), 0, source.Height - height - skipBottom,
-                source.Width, height, GraphicsUnit.Pixel);
+                source.Width, height, GraphicsUnit.Pixel, edges);
             return thumbnail;
         }
         catch { thumbnail.Dispose(); throw; }
@@ -133,31 +149,42 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
             using var graphics = Graphics.FromImage(overview);
             graphics.Clear(Color.White);
             graphics.InterpolationMode = InterpolationMode.HighQualityBilinear;
-            var scale = size.Width / (float)_imageWidth;
-            int Row(int row) => (int)Math.Round(row * (double)size.Height / _imageHeight);
-            var top = 0;
-            for (var index = 0; index < _stripCount; index++)
-            {
-                var height = _store!.PreviewStrip(index).Height;
-                var bottom = top + height - (index == 0 ? _edges.Bottom : 0);
-                var y = Row(top);
-                if (Row(bottom) > y)
-                {
-                    var left = index == 0 ? 0 : _edges.Left * scale;
-                    var right = index == 0 ? size.Width : size.Width - _edges.Right * scale;
-                    graphics.SetClip(RectangleF.FromLTRB(left, y, right, Row(bottom)));
-                    graphics.DrawImage(_thumbnails[index], new Rectangle(0, y, size.Width, Row(top + height) - y));
-                }
-                top = bottom;
-            }
-            if (_footer is not null && Row(top) < size.Height)
-            {
-                graphics.ResetClip();
-                graphics.DrawImage(_footer, new Rectangle(0, Row(top), size.Width, size.Height - Row(top)));
-            }
+            DrawStrips(graphics, new Rectangle(Point.Empty, size), 0, _imageHeight);
             return overview;
         }
         catch { overview.Dispose(); throw; }
+    }
+
+    // The live preview can paint from the in-memory strips while native rows load.
+    internal void DrawStrips(Graphics graphics, Rectangle target, int firstRow, int rows)
+    {
+        var scale = target.Width / (float)_imageWidth;
+        int Row(int row) => target.Top + (int)Math.Round((row - firstRow) * (double)target.Height / rows);
+        var top = 0;
+        for (var index = 0; index < _stripCount && top < firstRow + rows; index++)
+        {
+            var height = _store!.PreviewStrip(index).Height;
+            var bottom = top + height - (index == 0 ? _edges.Bottom : 0);
+            var y = Row(top);
+            if (bottom > firstRow && Row(bottom) > y)
+            {
+                var left = index == 0 ? 0 : _edges.Left * scale;
+                var right = index == 0 ? 0 : _edges.Right * scale;
+                var state = graphics.Save();
+                graphics.SetClip(RectangleF.FromLTRB(target.Left + left, Math.Max(target.Top, y),
+                    target.Right - right, Math.Min(target.Bottom, Row(bottom))), CombineMode.Intersect);
+                graphics.DrawImage(_thumbnails[index], new Rectangle(target.Left, y, target.Width, Row(top + height) - y));
+                graphics.Restore(state);
+            }
+            top = bottom;
+        }
+        if (_footer is not null && Row(top) < target.Bottom)
+        {
+            var state = graphics.Save();
+            graphics.SetClip(target, CombineMode.Intersect);
+            graphics.DrawImage(_footer, new Rectangle(target.Left, Row(top), target.Width, Row(_imageHeight) - Row(top)));
+            graphics.Restore(state);
+        }
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -174,11 +201,11 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
         var width = imageBounds.Width;
         var x = imageBounds.Left;
         var scale = imageBounds.Height / (float)_imageHeight;
-        TextRenderer.DrawText(graphics, AccessibleName, Font, new Rectangle(area.X, Px(6), area.Width, Px(25)),
+        var kept = string.Format(_keptLabel, _store.KeepBottom - _store.KeepTop);
+        TextRenderer.DrawText(graphics, _store.FollowsLatest ? AccessibleName : kept, Font, new Rectangle(area.X, Px(6), area.Width, Px(25)),
             palette.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-        TextRenderer.DrawText(graphics, string.Format(_keptLabel, _store.KeepBottom - _store.KeepTop), Font,
-            new Rectangle(area.X, area.Bottom + Px(12), area.Width, Px(21)),
-            palette.Muted, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        TextRenderer.DrawText(graphics, _store.FollowsLatest ? kept : _followLabel, Font, Footer,
+            _store.FollowsLatest ? palette.Muted : palette.Accent, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
         var state = graphics.Save();
         graphics.SetClip(imageBounds);
@@ -213,7 +240,8 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
             using var brush = new SolidBrush(palette.Accent);
             graphics.FillRectangle(brush, x, top ? edge : edge - thickness, width, thickness);
             using var notch = new SolidBrush(palette.OnAccent);
-            FillPill(brush, Px(30), Px(8));
+            var active = _activeGrip == (top ? Gesture.Top : Gesture.Bottom);
+            FillPill(brush, Px(active ? 38 : 30), Px(active ? 10 : 8));
             FillPill(notch, Px(12), Px(2));
 
             void FillPill(Brush fill, float w, float h)
@@ -238,6 +266,7 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
     private Gesture Hit(Point point)
     {
         if (_store is null) return Gesture.None;
+        if (!_store.FollowsLatest && Footer.Contains(point)) return Gesture.Follow;
         if (Grip(true).Contains(point)) return Gesture.Top;
         if (Grip(false).Contains(point)) return Gesture.Bottom;
         return ImageArea.Contains(point) && point.Y < ImageBounds.Bottom ? Gesture.Navigate : Gesture.None;
@@ -248,7 +277,15 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
         base.OnMouseDown(e);
         if (e.Button != MouseButtons.Left || _store is null) return;
         _gesture = Hit(e.Location);
+        SelectGrip(_gesture);
         if (_gesture == Gesture.None) return;
+        if (_gesture == Gesture.Follow)
+        {
+            _gesture = Gesture.None;
+            _store.Trim(false, _store.Height);
+            EndPreview();
+            return;
+        }
         _dragY = e.Y;
         _dragRow = _gesture == Gesture.Top ? _store.KeepTop : _store.KeepBottom;
         Capture = true;
@@ -262,9 +299,37 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
         else Cursor = Hit(e.Location) switch
         {
             Gesture.Top or Gesture.Bottom => Cursors.SizeNS,
-            Gesture.Navigate => Cursors.Hand,
+            Gesture.Navigate or Gesture.Follow => Cursors.Hand,
             _ => Cursors.Default
         };
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        var grip = Hit(e.Location);
+        if (_store is null || _gesture != Gesture.None || grip is Gesture.None or Gesture.Follow) return;
+        SelectGrip(grip);
+        var step = grip == Gesture.Navigate ? Math.Max(1, _store.FrameHeight / 6) : 1;
+        _wheelRemainder += e.Delta * step;
+        var rows = _wheelRemainder / SystemInformation.MouseWheelScrollDelta;
+        _wheelRemainder %= SystemInformation.MouseWheelScrollDelta;
+        if (rows == 0) return;
+        if (grip == Gesture.Navigate) ReviewAt(_store.ViewTop - rows);
+        else NudgeGrip(-rows);
+    }
+
+    private void SelectGrip(Gesture gesture)
+    {
+        var next = gesture is Gesture.Top or Gesture.Bottom ? gesture : Gesture.None;
+        if (_activeGrip != next) _wheelRemainder = 0;
+        _activeGrip = next;
+    }
+
+    internal bool NudgeGrip(int rows)
+    {
+        if (TrimRow is not int row || _gesture != Gesture.None) return false;
+        TrimAndReview(row + rows);
+        return true;
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
@@ -274,13 +339,13 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
         UpdateGesture(e.Y);
         _gesture = Gesture.None;
         Capture = false;
-        if (!ClientRectangle.Contains(e.Location)) ReviewEnded?.Invoke();
+        if (!ClientRectangle.Contains(e.Location)) EndPreview();
     }
 
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
-        if (_gesture == Gesture.None) ReviewEnded?.Invoke();
+        if (_gesture == Gesture.None) EndPreview();
     }
 
     protected override void OnMouseCaptureChanged(EventArgs e)
@@ -289,8 +354,15 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
         if (!Capture && _gesture != Gesture.None)
         {
             _gesture = Gesture.None;
-            ReviewEnded?.Invoke();
+            EndPreview();
         }
+    }
+
+    private void EndPreview()
+    {
+        SelectGrip(Gesture.None);
+        ReviewEnded?.Invoke();
+        Invalidate();
     }
 
     private void UpdateGesture(int y)
@@ -298,33 +370,58 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
         if (_store is null) return;
         var image = ImageBounds;
         var rowsPerPixel = _imageHeight / (double)image.Height;
-        int focus;
         if (_gesture == Gesture.Navigate)
-            focus = (int)Math.Round((y - image.Top) * rowsPerPixel);
+            ReviewAt((int)Math.Round((y - image.Top) * rowsPerPixel) - _store.FrameHeight / 2);
         else
-        {
-            var top = _gesture == Gesture.Top;
-            _store.Trim(top, _dragRow + (int)Math.Round((y - _dragY) * rowsPerPixel));
-            focus = top ? _store.KeepTop : _store.KeepBottom;
-        }
-        _store.MoveView(focus - _store.FrameHeight / 2);
+            TrimAndReview(_dragRow + (int)Math.Round((y - _dragY) * rowsPerPixel));
+    }
+
+    private void TrimAndReview(int row)
+    {
+        if (_store is null) return;
+        _store.Trim(_activeGrip == Gesture.Top, row);
+        if (TrimRow is int focus) ReviewAt(focus - _store.FrameHeight / 2);
+    }
+
+    private void ReviewAt(int top)
+    {
+        if (_store is null) return;
+        _store.MoveView(top);
         ReviewRequested?.Invoke();
         Invalidate();
     }
 
-    internal static Rectangle? FindBounds(Rectangle selection, Rectangle toolbar, IEnumerable<Rectangle> workAreas, int dpi)
+    internal static Rectangle? FindBounds(Rectangle selection, Rectangle toolbar, IEnumerable<Rectangle> workAreas, int dpi,
+        bool paused = false)
     {
         int Scale(int value) => (int)Math.Round(value * dpi / 96f);
         var gap = Scale(9);
         var width = Scale(194);
         var minimumHeight = Scale(142);
         var maximumHeight = Math.Max(Scale(410), selection.Height);
-        var areas = workAreas.ToArray();
-        foreach (var placeRight in new[] { true, false })
+        var areas = PreferredWorkAreas(selection, workAreas).ToArray();
         foreach (var area in areas)
         {
+            var bounds = Beside(area, true) ?? Beside(area, false) ?? AboveOrBelow(area, true) ?? AboveOrBelow(area, false);
+            if (bounds.HasValue) return bounds;
+        }
+        if (paused)
+        {
+            foreach (var area in areas)
+            {
+                var slot = Rectangle.Intersect(area, selection);
+                slot.Inflate(-gap, -gap);
+                if (slot.Width < width || slot.Height < minimumHeight) continue;
+                var overlay = new Rectangle(slot.Right - width, slot.Top, width, Math.Min(slot.Height, maximumHeight));
+                if (!toolbar.IntersectsWith(overlay)) return overlay;
+            }
+        }
+        return null;
+
+        Rectangle? Beside(Rectangle area, bool placeRight)
+        {
             var x = placeRight ? Math.Max(area.Left, selection.Right + gap) : Math.Min(area.Right, selection.Left - gap) - width;
-            if (x < area.Left || x + width > area.Right) continue;
+            if (x < area.Left || x + width > area.Right) return null;
             var column = new Rectangle(x, area.Top, width, area.Height);
             var blocked = Rectangle.Intersect(column, Rectangle.Inflate(toolbar, gap, gap));
             var slots = blocked.IsEmpty
@@ -337,13 +434,14 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
                 var y = Math.Clamp(selection.Top, slot.Top, slot.Bottom - height);
                 return new Rectangle(x, y, width, height);
             }
+            return null;
         }
-        foreach (var placeBelow in new[] { true, false })
-        foreach (var area in areas)
+
+        Rectangle? AboveOrBelow(Rectangle area, bool placeBelow)
         {
             var top = placeBelow ? Math.Max(area.Top, selection.Bottom + gap) : area.Top;
             var bottom = placeBelow ? area.Bottom : Math.Min(area.Bottom, selection.Top - gap);
-            if (bottom - top < minimumHeight || area.Width < width) continue;
+            if (bottom - top < minimumHeight || area.Width < width) return null;
             var height = Math.Min(maximumHeight, bottom - top);
             var y = placeBelow ? top : bottom - height;
             var preferredX = Math.Clamp(selection.Right - width, area.Left, area.Right - width);
@@ -353,8 +451,8 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
                 var candidate = new Rectangle(x, y, width, height);
                 if (area.Contains(candidate) && !avoid.IntersectsWith(candidate)) return candidate;
             }
+            return null;
         }
-        return null;
     }
 
     protected override void Dispose(bool disposing)

@@ -11,6 +11,7 @@ DefaultDirName={localappdata}\Programs\SnipLite
 DefaultGroupName=SnipLite
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
+ChangesAssociations=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.19041
@@ -53,7 +54,18 @@ var
   RunCommand: String;
 begin
   if CurUninstallStep = usUninstall then
+  begin
+    { A portable copy may have taken over the same user registration. }
+    if RegQueryStringValue(HKCU, 'Software\Classes\SnipLite.Image\shell\open\command', '', RunCommand) then
+      if CompareText(RunCommand, '"' + ExpandConstant('{app}\SnipLite.exe') + '" --open "%1"') = 0 then
+      begin
+        RegDeleteValue(HKCU, 'Software\Classes\.png\OpenWithProgids', 'SnipLite.Image');
+        RegDeleteValue(HKCU, 'Software\Classes\.jpg\OpenWithProgids', 'SnipLite.Image');
+        RegDeleteValue(HKCU, 'Software\Classes\.jpeg\OpenWithProgids', 'SnipLite.Image');
+        RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\SnipLite.Image');
+      end;
     if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'SnipLite', RunCommand) then
       if CompareText(RunCommand, '"' + ExpandConstant('{app}\SnipLite.exe') + '"') = 0 then
         RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'SnipLite');
+  end;
 end;

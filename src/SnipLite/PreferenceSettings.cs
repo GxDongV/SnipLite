@@ -105,6 +105,7 @@ internal sealed partial class AppSettings
     public Keys TogglePinsHotkey { get; set; } = Keys.None;
     public Keys SwitchGroupHotkey { get; set; } = Keys.None;
     public Keys MouseThroughHotkey { get; set; } = Keys.None;
+    [JsonIgnore] internal Keys RegisteredMouseThroughHotkey { get; set; }
     public Keys CopyCoordinatesHotkey { get; set; } = Keys.Control | Keys.Shift | Keys.C;
     public Keys TranslationHotkey { get; set; } = Keys.Control | Keys.Alt | Keys.T;
     public Keys OcrHotkey { get; set; } = Keys.Control | Keys.Alt | Keys.O;

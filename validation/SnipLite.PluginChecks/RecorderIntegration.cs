@@ -129,6 +129,13 @@ internal static class RecorderIntegration
                 Check(true, "preparing a recording leaves the desktop available");
                 Check(PrivateField(panel, "_session") is null && manager.IsRunning && !manager.BlocksScreenshots,
                     "ready mode waits for Start and permits a new screenshot");
+                if (Environment.GetEnvironmentVariable("SNIPLITE_CHECK_RECORDER_COLLAPSE_ONLY") == "1")
+                {
+                    await VerifyInputPreviewTransition(panel, target, selection, root);
+                    panel.Close();
+                    if (commandTask is not null) await commandTask;
+                    return;
+                }
                 await VerifyInputPreview(panel, target, selection);
                 if (Environment.GetEnvironmentVariable("SNIPLITE_CHECK_RECORDER_PREVIEW_ONLY") == "1")
                 {
@@ -1330,6 +1337,8 @@ internal static class RecorderIntegration
             Check(PrivateField(panel, "_session") is not null && !HasVisuals(),
                 "starting a session clears pending preview effects before recording");
             await WaitFor(() => (bool)PrivateField(panel, "_ready"), "The recording did not receive its first frame.");
+            await VerifyCollapsedEffects(panel, target, selection);
+            VerifyElapsedLayout(panel);
             stop.PerformClick();
             await WaitFor(() => PrivateField(panel, "_session") is null, "The recording did not stop.");
             PressKey();
@@ -1337,6 +1346,103 @@ internal static class RecorderIntegration
             Check(Directory.GetFiles(root, "*.mp4").Length == 1, "the recording saves and the selected preview resumes");
         }
         finally { Cursor.Position = previousCursor; }
+    }
+
+    private static async Task VerifyCollapsedEffects(Form panel, Form target, Rectangle selection)
+    {
+        var status = VisibleOverlay("RecorderStatusWindow");
+        var collapse = (Button)PrivateField(status, "_collapse");
+        var handle = (Button)PrivateField(status, "_handle");
+        var trail = Feature(panel, "Trail");
+        var clicks = Feature(panel, "Clicks");
+        trail.PerformClick();
+        clicks.PerformClick();
+        try
+        {
+            await Click(collapse);
+            Check(!collapse.Visible, "the status bar is collapsed while recording");
+            await AdvanceEffects();
+            Win32.SetWindowPos(target.Handle, new nint(-2), 0, 0, 0, 0, Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
+            await Click(handle);
+            Check(collapse.Visible, "the status bar expands while recording");
+            await AdvanceEffects();
+        }
+        finally
+        {
+            trail.PerformClick();
+            clicks.PerformClick();
+        }
+
+        static async Task Click(Button button)
+        {
+            Cursor.Position = button.PointToScreen(new Point(button.Width / 2, button.Height / 2));
+            await Task.Delay(70);
+
+            mouse_event(0x0002, 0, 0, 0, 0);
+            mouse_event(0x0004, 0, 0, 0, 0);
+            await Task.Delay(50);
+        }
+
+        async Task AdvanceEffects()
+        {
+            Cursor.Position = selection.Location + new Size(160, 120);
+            await Task.Delay(70);
+            Cursor.Position += new Size(40, 0);
+            mouse_event(0x0002, 0, 0, 0, 0);
+            mouse_event(0x0004, 0, 0, 0, 0);
+            keybd_event((byte)Keys.J, 0, 0, 0);
+            keybd_event((byte)Keys.J, 0, 2, 0);
+            await WaitFor(() =>
+            {
+                var overlay = panel.OwnedForms.FirstOrDefault(window => window.Visible && window.GetType().Name == "EffectWindow");
+                var session = PrivateField(panel, "_session");
+                using var frame = (Bitmap?)session.GetType().GetMethod("CopyLatest")!.Invoke(session, null);
+                if (overlay is null || frame is null) return false;
+                return HasColor(frame, new Rectangle(180, 95, 48, 49), color => color.R > 220 && color.G > 160 && color.B < 100)
+                    && HasColor(frame, new Rectangle(160, 116, 40, 9), color => color.R < 175 && color.B > 220 && color.B > color.G + 12)
+                    && HasColor(frame, new Rectangle(selection.Width - 72, selection.Height - 40, 72, 36),
+                        color => color.R < 70 && color.G < 75 && color.B < 90);
+            }, "The keyboard, click, and trail effects did not stay visible after changing status layout.");
+            var window = panel.OwnedForms.Single(form => form.GetType().Name == "EffectWindow");
+            var area = new Rectangle(selection.Location + new Size(156, 90), new Size(76, 60));
+            using var desktop = new Bitmap(area.Width, area.Height);
+            using var graphics = Graphics.FromImage(desktop);
+            Check(SetWindowDisplayAffinity(window.Handle, 0), "the test can sample the desktop effect pixels");
+            try
+            {
+                var deadline = Stopwatch.StartNew();
+                var ringVisible = false;
+                do
+                {
+                    CopyLayeredDesktop(graphics, area);
+                    ringVisible = HasColor(desktop, new Rectangle(Point.Empty, area.Size),
+                        color => color.R > 220 && color.G > 160 && color.B < 100);
+                    if (!ringVisible) await Task.Delay(16);
+                } while (!ringVisible && deadline.Elapsed < TimeSpan.FromMilliseconds(180));
+                Check(ringVisible, "the click ring stays visible on the desktop after changing status layout");
+            }
+            finally { SetWindowDisplayAffinity(window.Handle, 0x11); }
+        }
+    }
+
+    private static void VerifyElapsedLayout(Form panel)
+    {
+        var time = (Label)PrivateField(panel, "_time");
+        var previous = time.Font;
+        using var larger = new Font(previous.FontFamily, 16);
+        try
+        {
+            time.Font = larger;
+            var width = TextRenderer.MeasureText("00:00:05", time.Font, Size.Empty,
+                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
+            Check(time.Width >= width, $"the toolbar reserves one line for the timer at larger font sizes ({time.Width} >= {width})");
+            const int workWidth = 1024;
+            panel.GetType().GetMethod("ArrangeControls", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(panel, [workWidth]);
+            Check(panel.ClientSize.Width <= workWidth && panel.ClientRectangle.Contains(time.Bounds) && time.Width >= width,
+                "a 1024-pixel workspace fits the toolbar with a complete one-line timer");
+        }
+        finally { time.Font = previous; }
     }
 
     private static void VerifyKeyLifetime(Form panel)

@@ -41,6 +41,7 @@ internal sealed partial class PreferencesForm : Form
     private (int Page, int Subpage)? _shownPage;
 
     private readonly AppSettings _s;
+    private readonly ImageOpenWith _openWith;
     private Font? _interfaceFont;
     private Font? _sectionFont;
     private Font? _hintFont;
@@ -71,9 +72,10 @@ internal sealed partial class PreferencesForm : Form
     /// <summary>Raised after an option changed, so the tray can re-apply hotkeys etc.</summary>
     public event Action? Applied;
 
-    public PreferencesForm(AppSettings settings, int startTab = 0, Plugins.PluginManager? plugins = null)
+    public PreferencesForm(AppSettings settings, int startTab = 0, Plugins.PluginManager? plugins = null, ImageOpenWith? openWith = null)
     {
         _s = settings;
+        _openWith = openWith ?? ImageOpenWith.Current;
         _plugins = plugins;
         if (_plugins is not null) _plugins.Changed += RefreshPlugins;
         Localization.LanguageService.Configure(settings.DisplayLanguage);

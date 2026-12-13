@@ -28,7 +28,6 @@ internal static class PluginUi
 internal sealed class PluginHostServices(AppSettings settings, Action<PluginImage, bool> publish) : IPluginHost, IPluginSettingsUi, IPluginIconUi
 {
     private readonly List<Form> _screenshotOverlays = [];
-    public PluginManager? Manager { get; set; }
     public string Language => Localization.LanguageService.CurrentLanguage;
     internal Rectangle? PendingSelection { get; set; }
 
@@ -62,10 +61,12 @@ internal sealed class PluginHostServices(AppSettings settings, Action<PluginImag
         return ScreenCapture.Capture(physicalBounds);
     }
 
+    internal PluginImagePreview CreatePreview(PluginImage image, string? fileName = null) => new(image, settings, publish, this, fileName);
+
     public Task PreviewImageAsync(PluginImage image, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var form = new PluginImagePreview(image, settings, publish, this, Manager, cancellationToken);
+        using var form = CreatePreview(image);
         using var registration = PluginUi.CloseOnCancellation(form, cancellationToken);
         form.ShowDialog();
         cancellationToken.ThrowIfCancellationRequested();

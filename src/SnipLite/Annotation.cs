@@ -336,7 +336,7 @@ internal sealed class MosaicShape : StrokeAreaShape
 
         var sample = area;
         sample.Offset(-sourceOrigin.X, -sourceOrigin.Y);
-        var data = screen.LockBits(sample, ImageLockMode.ReadOnly, screen.PixelFormat);
+        var data = screen.LockBits(sample, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
 
         try
         {
@@ -433,6 +433,12 @@ internal sealed class MarkerShape : StrokeAreaShape
     }
 }
 
+internal sealed record EditState(Rectangle Selection, List<Shape> Shapes)
+{
+    internal static EditState Capture(Rectangle selection, IEnumerable<Shape> shapes) =>
+        new(selection, shapes.Select(shape => shape.Clone()).ToList());
+}
+
 internal static class AnnotationRenderer
 {
     public static void RenderLayer(Bitmap layer, Rectangle crop, Bitmap screenshot, IEnumerable<Shape> shapes, Shape? current = null, Point sourceOrigin = default)
@@ -442,6 +448,11 @@ internal static class AnnotationRenderer
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TranslateTransform(-crop.X, -crop.Y);
         g.SetClip(crop);
+        RenderShapes(g, screenshot, shapes, current, sourceOrigin);
+    }
+
+    internal static void RenderShapes(Graphics g, Bitmap screenshot, IEnumerable<Shape> shapes, Shape? current, Point sourceOrigin = default)
+    {
         foreach (var shape in shapes) Render(shape);
         if (current is not null) Render(current);
 

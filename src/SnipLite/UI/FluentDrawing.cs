@@ -4,6 +4,17 @@ namespace SnipLite;
 
 internal static class FluentDrawing
 {
+    // A docked row spans the window. Only its interactive controls get rounded corners.
+    internal static void DockedRow(Graphics graphics, Rectangle bounds)
+    {
+        var palette = AppTheme.Current;
+        using var background = new SolidBrush(palette.Window);
+        graphics.FillRectangle(background, bounds);
+        using var separator = new Pen(palette.Border);
+        graphics.DrawLine(separator, bounds.Left, bounds.Top, bounds.Right, bounds.Top);
+        graphics.DrawLine(separator, bounds.Left, bounds.Bottom - 1, bounds.Right, bounds.Bottom - 1);
+    }
+
     public static void Toolbar(Graphics graphics, RectangleF bounds, float scale, float progress = 1)
     {
         if (progress < 1)
@@ -20,6 +31,13 @@ internal static class FluentDrawing
     {
         var palette = AppTheme.Current;
         return pressed || selected ? palette.AccentSoft : hovered ? palette.Hover : normal;
+    }
+
+    internal static void ToolbarGlyph(Graphics graphics, string id, Rectangle bounds, float scale, Color ink)
+    {
+        var size = 20 * scale;
+        FluentIcons.Draw(graphics, id, new RectangleF(bounds.Left + (bounds.Width - size) / 2,
+            bounds.Top + (bounds.Height - size) / 2, size, size), ink);
     }
 
     internal static void ToolbarButton(Graphics graphics, Rectangle bounds, float scale,

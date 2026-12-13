@@ -1,5 +1,6 @@
 # Local references and development notes
 /.local/
+/.remotion/
 /video/
 /tests/
 /启动最新版.cmd

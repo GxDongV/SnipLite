@@ -45,7 +45,7 @@ internal static class AppTheme
         return (background, palette.OnAccent);
     }
 
-    private static double ContrastRatio(Color first, Color second)
+    internal static double ContrastRatio(Color first, Color second)
     {
         static double Linearize(byte channel)
         {
@@ -104,7 +104,7 @@ internal static class AppTheme
     {
         var p = Current;
         var swatch = control.Tag as string == "color-swatch";
-        if (!swatch) control.ForeColor = p.Text;
+        if (!swatch) control.ForeColor = control.AccessibleRole == AccessibleRole.Alert ? p.ErrorText : p.Text;
         if (!swatch) control.BackColor = control switch
         {
             FluentCard => p.Card,

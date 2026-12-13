@@ -10,10 +10,7 @@ internal sealed class CaptureResult
     /// <summary>Selection in physical screen coordinates.</summary>
     public required Rectangle Bounds { get; init; }
 
-    /// <summary>True when the user asked for a pinned window instead of a copy.</summary>
-    public bool Pin { get; init; }
-    public CaptureAction? Action { get; init; }
-    public bool KeepOpen { get; init; }
+    public required CaptureAction Action { get; init; }
 }
 
 internal sealed partial class CaptureForm
@@ -24,7 +21,7 @@ internal sealed partial class CaptureForm
         CommitText();
         if (action == CaptureAction.None) { if (exit) Cancel(); return; }
         var crop = Crop; if (crop.Width < 1 || crop.Height < 1) return;
-        FinishSelection(crop, pin: action == CaptureAction.Pin, action: action, keepOpen: !exit);
+        FinishSelection(crop, action, exit);
     }
 
     private Rectangle Crop =>
@@ -47,16 +44,7 @@ internal sealed partial class CaptureForm
         return image;
     }
 
-    private void Copy()
-    {
-        if (!_hasSelection) return;
-        CommitText();
-
-        var crop = Crop;
-        if (crop.Width < 1 || crop.Height < 1) return;
-
-        FinishSelection(crop, pin: _resultPin, action: CaptureAction.Copy);
-    }
+    private void Copy() => ExecuteAction(CaptureAction.Copy, exit: true);
 
     private void SaveAs()
     {
@@ -66,19 +54,10 @@ internal sealed partial class CaptureForm
         var crop = Crop;
         if (crop.Width < 1 || crop.Height < 1) return;
 
-        using var dialog = Services.CreateImageSaveDialog(_settings);
-
-        if (dialog.ShowDialog(this) != DialogResult.OK)
-            return;
-
         try
         {
             using var image = RenderComposite(crop);
-            var jpeg = dialog.FilterIndex == 2;
-            Services.SaveImage(image, dialog.FileName, jpeg, _settings.JpegQuality);
-            if (_settings.SoundOnSave) _ = Services.PlaySoundAsync(_settings.CaptureSound);
-            Services.RememberImageSaveFormat(_settings, jpeg);
-            Toast.Show(UiText.T("已保存：") + Path.GetFileName(dialog.FileName));
+            Services.SaveImageAs(this, image, _settings, playSound: true);
         }
         catch (Exception ex)
         {
@@ -108,53 +87,37 @@ internal sealed partial class CaptureForm
         return true;
     }
 
-    private void Confirm()
-    {
-        if (_finished || !_hasSelection) return;
-
-        CommitText();
-
-        var crop = Crop;
-        if (crop.Width < 1 || crop.Height < 1) return;
-
-        FinishSelection(crop, pin: _resultPin);
-    }
-
     internal bool TryPinSelection()
     {
         if (_finished || _sizeEditorOpen || !_hasSelection || IsPickingRegion || _current is not null || _annotationDrag is not null || _dragMode != 0)
             return false;
         if (Crop.Width < 1 || Crop.Height < 1) return false;
-        _resultPin = true;
-        Confirm();
+        ExecuteAction(CaptureAction.Pin, exit: true);
         return true;
     }
 
-    private void FinishSelection(Rectangle crop, bool pin, CaptureAction? action = null, bool keepOpen = false)
+    private void FinishSelection(Rectangle crop, CaptureAction action, bool exit)
     {
+        if (_closeAfterRecording || OutputRequested is null) return;
         var bounds = crop;
         bounds.Offset(_virtual.Location);
-        var result = new CaptureResult
+        Bitmap image;
+        try { image = RenderComposite(crop); }
+        catch (Exception ex)
         {
-            Image = RenderComposite(crop),
-            Bounds = bounds,
-            Pin = pin,
-            Action = action,
-            KeepOpen = keepOpen
-        };
+            AppLog.Write("截图合成失败", ex);
+            Toast.Error(UiText.T("截图输出失败：") + ex.Message);
+            return;
+        }
+        // The output handler owns the rendered bitmap, including on failure.
+        if (!OutputRequested(new CaptureResult { Image = image, Bounds = bounds, Action = action }) || !exit) return;
+        if (!CloseRecordingPanel(Complete)) Complete();
 
-        Finish(result);
-    }
-
-    private void Finish(CaptureResult result)
-    {
-        if (!result.KeepOpen && CloseRecordingPanel(() => Finish(result))) return;
-        if (!result.KeepOpen)
+        void Complete()
         {
             _finished = true;
             Close();
         }
-        Done?.Invoke(result);
     }
 
     private void Cancel()
@@ -164,6 +127,5 @@ internal sealed partial class CaptureForm
         CommitText();
         _finished = true;
         Close();
-        Done?.Invoke(null);
     }
 }

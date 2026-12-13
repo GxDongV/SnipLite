@@ -12,6 +12,7 @@ internal sealed partial class CaptureForm
     private bool _selectingText;
     private Rectangle _ocrCrop;
     private string? _qrText;
+    private bool _qrStatusVisible;
 
     private async Task RecognizeSelectionAsync(bool ocr)
     {
@@ -61,6 +62,7 @@ internal sealed partial class CaptureForm
         {
             if (IsDisposed || version != _recognitionVersion) return;
             _recognitionBusy = false;
+            _qrStatusVisible = !ocr;
             _bar.SetStatus(() => UiText.T("识别失败：") + ex.Message);
             Toast.Error(_bar.Status);
         }
@@ -100,6 +102,7 @@ internal sealed partial class CaptureForm
     private void ShowInlineQr(string? text)
     {
         _recognitionBusy = false;
+        _qrStatusVisible = true;
         _qrText = string.IsNullOrEmpty(text) ? null : text;
         _bar.SetStatus(() => _qrText ?? UiText.T("未检测到二维码 / 条码，请调整选区后重试"));
         _bar.ResultCopyVisible = _qrText is not null;
@@ -108,8 +111,10 @@ internal sealed partial class CaptureForm
     }
     private void ClearQrResult()
     {
-        if (_qrText is null && !_bar.ResultCopyVisible) return;
+        if (!_qrStatusVisible) return;
+        _qrStatusVisible = false;
         _qrText = null; _bar.ResultCopyVisible = false; _bar.ResultCopied = false; _bar.Status = "";
+        Invalidate();
     }
     private void CopyInlineQr()
     {
@@ -121,8 +126,8 @@ internal sealed partial class CaptureForm
 
     private void CopyOcrText(bool allIfUnselected = false)
     {
-        var text = allIfUnselected && (_ocrAnchor < 0 || _ocrEnd < 0)
-            ? _ocrDocument?.Text ?? "" : _ocrDocument?.GetText(_ocrAnchor, _ocrEnd) ?? "";
+        var copyAll = allIfUnselected && (_ocrAnchor < 0 || _ocrEnd < 0);
+        var text = copyAll ? _ocrDocument?.Text ?? "" : _ocrDocument?.GetText(_ocrAnchor, _ocrEnd) ?? "";
         if (text.Length == 0)
         {
             _bar.SetStatus(() => UiText.T("请先拖动选择文字，或按 Ctrl+A 全选"));
@@ -133,7 +138,10 @@ internal sealed partial class CaptureForm
             {
                 Clipboard.SetText(text);
                 _bar.ResultCopied = true;
-                _bar.SetStatus(() => UiText.T("已复制选中文字，可继续划词 · Esc 返回标注"));
+                var fullRange = copyAll || Math.Min(_ocrAnchor, _ocrEnd) == 0
+                    && Math.Max(_ocrAnchor, _ocrEnd) == _ocrDocument!.Characters.Count - 1;
+                _bar.SetStatus(() => fullRange ? UiText.T("已复制全部文字 · Esc 返回标注")
+                    : UiText.T("已复制选中文字，可继续划词 · Esc 返回标注"));
             }
             catch { _bar.SetStatus(() => UiText.T("复制失败，请重试")); }
         }
@@ -143,20 +151,6 @@ internal sealed partial class CaptureForm
     private void DrawOcrSelection(Graphics g)
     {
         if (!_ocrMode || _ocrDocument is null) return;
-        using var fill = new SolidBrush(Color.FromArgb(100, _bar.Accent));
-        using var line = new Pen(Color.FromArgb(150, _bar.Accent), Math.Max(1, Ui));
-        var start = Math.Min(_ocrAnchor, _ocrEnd);
-        var end = Math.Max(_ocrAnchor, _ocrEnd);
-        for (var i = 0; i < _ocrDocument.Characters.Count; i++)
-        {
-            var bounds = _ocrDocument.Characters[i].Bounds;
-            bounds.Offset(_ocrCrop.Location);
-            if (start >= 0 && i >= start && i <= end)
-            {
-                bounds.Inflate(Math.Max(1, bounds.Height * .12f), Math.Max(1, Ui));
-                g.FillRectangle(fill, bounds);
-            }
-            else g.DrawLine(line, bounds.Left, bounds.Bottom, bounds.Right, bounds.Bottom);
-        }
+        _ocrDocument.DrawSelection(g, _ocrCrop.Location, _ocrAnchor, _ocrEnd, _bar.Accent, Ui);
     }
 }

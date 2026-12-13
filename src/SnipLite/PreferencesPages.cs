@@ -146,6 +146,13 @@ internal sealed partial class PreferencesForm
         Flag("自动备份配置文件", nameof(_s.AutoBackup));
         Flag("保持快速响应", nameof(_s.KeepResponsive));
         Flag("增强版托盘菜单", nameof(_s.EnhancedTrayMenu));
+        Check("在图片的「打开方式」中显示 SnipLite", _openWith.Enabled, enabled =>
+        {
+            if (_openWith.TrySet(enabled)) return;
+            Toast.Error(UiText.T("无法更新图片的打开方式。"));
+            ShowTab(_selected);
+        }, iconId: "image");
+        HintText("仅为当前用户添加 PNG 和 JPEG 图片入口，保留默认看图程序。移动便携版后请重新开启。");
         Section("配置与日志", () => { });
         Choice("日志级别", nameof(_s.LogLevel), new[] { "关闭", "仅错误", "普通", "调试" }, new object[] { "Off", "Error", "Normal", "Debug" });
         AddButton(_controlX, "打开日志文件", () => OpenFile(AppLog.FilePath));
@@ -561,28 +568,77 @@ internal sealed partial class PreferencesForm
             RefreshHotkeyRows();
         }
     }
-    private void ModifierRow(string label, string property)
-        => Choice(label, property, new[] { "无", "Ctrl", "Alt", "Shift", "Ctrl+Shift", "Ctrl+Alt" },
-            new object[] { Keys.None, Keys.Control, Keys.Alt, Keys.Shift, Keys.Control | Keys.Shift, Keys.Control | Keys.Alt });
-    private void MouseRow(string label, string name)
-    {
-        var binding = (MouseBinding)Value(name);
-        var modifiers = new[] { Keys.None, Keys.Control, Keys.Alt, Keys.Shift, Keys.Control | Keys.Shift, Keys.Control | Keys.Alt };
-        var gestures = Enum.GetValues<PointerGesture>();
-        var mod = MakeChooser(new[] { "无", "Ctrl", "Alt", "Shift", "Ctrl+Shift", "Ctrl+Alt" }, Math.Max(0, Array.IndexOf(modifiers, binding.Modifiers)), i =>
-        { binding = binding with { Modifiers = modifiers[i] }; Set(name, binding); });
-        mod.Width = Px(115);
-        var action = MakeChooser(new[] { "无", "左键双击", "中键单击", "右键单击", "左键单击" }, Array.IndexOf(gestures, binding.Gesture), i =>
-        { binding = binding with { Gesture = gestures[i] }; Set(name, binding); });
-        Row(label, mod, MakeStatic("+"), action);
-    }
+    private static readonly (Keys Keys, string Label)[] PointerModifiers =
+    [
+        (Keys.None, "无"), (Keys.Control, "Ctrl"), (Keys.Alt, "Alt"), (Keys.Shift, "Shift"),
+        (Keys.Control | Keys.Shift, "Ctrl+Shift"), (Keys.Control | Keys.Alt, "Ctrl+Alt")
+    ];
+
+    private Button ModifierChooser(Keys selected, Action<Keys> changed) =>
+        MakeChooser(PointerModifiers.Select(item => item.Label).ToArray(),
+            Math.Max(0, Array.FindIndex(PointerModifiers, item => item.Keys == selected)),
+            index => changed(PointerModifiers[index].Keys));
+
     private void MousePage()
     {
-        ModifierRow("贴图缩放（滚轮 / +/-）", nameof(_s.PinZoomModifiers));
-        ModifierRow("调整透明度（滚轮 / +/-）", nameof(_s.PinOpacityModifiers));
-        MouseRow("关闭贴图", nameof(_s.PinCloseMouse)); MouseRow("重置贴图", nameof(_s.PinResetMouse));
-        MouseRow("快速缩略图", nameof(_s.PinThumbnailMouse)); MouseRow("复制文本", nameof(_s.PinCopyTextMouse));
+        var opacityWarning = ConflictLabel();
+        var gestures = Enum.GetValues<PointerGesture>();
+        var rows = new List<(string Label, string Property, Label Warning)>();
+
+        Button Modifier(string property) => ModifierChooser((Keys)Value(property), keys => SaveBinding(property, keys));
+        Row("贴图缩放（滚轮 / +/-）", Modifier(nameof(_s.PinZoomModifiers)));
+        Row("调整透明度（滚轮 / +/-）", Modifier(nameof(_s.PinOpacityModifiers)), opacityWarning);
+        MouseRow("关闭贴图", nameof(_s.PinCloseMouse));
+        MouseRow("重置贴图", nameof(_s.PinResetMouse));
+        MouseRow("快速缩略图", nameof(_s.PinThumbnailMouse));
+        MouseRow("复制文本", nameof(_s.PinCopyTextMouse));
+        RefreshConflicts();
         HintText("冲突时按上方功能优先匹配；可在任意页面恢复当前分组默认值。");
+
+        static Label ConflictLabel()
+        {
+            var warning = (Label)MakeStatic("");
+            warning.AccessibleRole = AccessibleRole.Alert;
+            warning.Visible = false;
+            warning.TextChanged += (_, _) =>
+            {
+                warning.AccessibleName = warning.Text;
+                warning.Visible = warning.Text.Length > 0;
+            };
+            return warning;
+        }
+
+        void MouseRow(string label, string property)
+        {
+            MouseBinding Read() => (MouseBinding)Value(property);
+            var mod = ModifierChooser(Read().Modifiers, keys => SaveBinding(property, Read() with { Modifiers = keys }));
+            mod.Width = Px(115);
+            var action = MakeChooser(["无", "左键双击", "中键单击", "右键单击", "左键单击"],
+                Array.IndexOf(gestures, Read().Gesture), i => SaveBinding(property, Read() with { Gesture = gestures[i] }));
+            var warning = ConflictLabel();
+            rows.Add((label, property, warning));
+            Row(label, mod, MakeStatic("+"), action, warning);
+        }
+
+        void SaveBinding(string property, object value)
+        {
+            Set(property, value);
+            RefreshConflicts();
+            ReflowPage();
+        }
+
+        void RefreshConflicts()
+        {
+            opacityWarning.Text = _s.PinZoomModifiers == _s.PinOpacityModifiers
+                ? UiText.T("缩放与透明度的按键重复，缩放优先。") : "";
+            var firstActions = new Dictionary<MouseBinding, string>();
+            foreach (var (label, property, warning) in rows)
+            {
+                var binding = (MouseBinding)Value(property);
+                warning.Text = binding.Gesture != PointerGesture.None && !firstActions.TryAdd(binding, label)
+                    ? Localization.LanguageService.Format("手势重复，优先执行“{0}”。", UiText.T(firstActions[binding])) : "";
+            }
+        }
     }
     private static void OpenFile(string path)
     {

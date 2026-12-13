@@ -93,6 +93,15 @@ API v1 的现有接口保持兼容。新增能力应使用可选接口，破坏�
 
 将版本化的 `.snipplugin` 上传到 GitHub Releases。可在自己的插件仓库发布，也可由维护者发布到 [官方插件目录](https://github.com/GxDongV/SnipLite-Plugin-Catalog)。计算已发布文件的 SHA-256，再更新官方目录。目录中的插件 ID、版本、API 版本、最低宿主版本和架构应与包内清单一致。客户端在「首选项 → 插件 → 发现插件」读取目录，下载后先校验摘要，再校对清单并安装。
 
+发布后按[目录收录规则](https://github.com/GxDongV/SnipLite-Plugin-Catalog#发布和收录插件)提交目录 PR，使用从 Release 下载的原包验证。合并且 GitHub Pages 部署完成后，再以 `live` 验证实际下载和安装。两次检查均使用独立的临时插件目录。若线上检查失败，需核对目录分支、Pages 部署和附件摘要。请在通过线上检查后再标记目录更新完成。
+
+```powershell
+dotnet run --project validation/SnipLite.PluginChecks -c Release -- --catalog-package .\catalog.json .\release.snipplugin
+dotnet run --project validation/SnipLite.PluginChecks -c Release -- --catalog-package live .\release.snipplugin
+```
+
+将示例中的路径替换为实际文件路径。验证升级时在命令末尾追加旧版插件包路径，检查版本比较、重启前待更新状态和重启后安装版本。
+
 ## 7. 接入验收
 
 用干净的用户配置导入、启用，检查托盘和 F1 工具栏入口、图标、关闭和取消。在「首选项 → 控制 → 全局快捷键」底部设置插件命令的快捷键，重启后核对绑定。测试处理器的输入生命周期，以及预览中的复制、保存和贴图。仓库回归可用以下命令运行。

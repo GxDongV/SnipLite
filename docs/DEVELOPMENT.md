@@ -21,7 +21,7 @@ v0.3.15 起，长截图随所有 Windows 发行包交付，主程序启动时从
 
 插件图像结果通过宿主公共预览显示。预览使用与 F1 标注工具栏共享的背景绘制及 Fluent 图标；支持 1%–800% 缩放、Ctrl＋滚轮以鼠标位置缩放、加减键、Ctrl+0 原尺寸、适应宽度／窗口和拖动平移。长图只绘制可视源区域，不分配按缩放倍率放大的 Bitmap；复制、保存、贴图始终使用当前裁剪后的原始像素。此预览升级属于宿主，需运行新版主程序；长截图捕获操作窗仍由独立插件提供，SDK 无需变更。
 
-插件架构、分阶段验收与长截图算法见 [完整实施规划](PLUGINS_AND_SCROLL_CAPTURE.zh-CN.md)，SDK、安装与水印示例见 [插件开发说明](PLUGIN_DEVELOPMENT.zh-CN.md)。可运行以下验证；加 `-- --demo` 启动交互式编号正文测试窗口：
+SDK、安装与水印示例见 [插件开发说明](PLUGIN_DEVELOPMENT.zh-CN.md)。长截图的采集会话、拼接和裁剪实现位于 [内置插件](../src/SnipLite.ScrollCapture)。版本改动见 [发布记录](releases/)。可运行以下验证；加 `-- --demo` 启动交互式编号正文测试窗口：
 
 ```powershell
 dotnet run --project validation/SnipLite.PluginChecks/SnipLite.PluginChecks.csproj -c Release -p:CheckOutputSuffix=checks
@@ -38,7 +38,7 @@ dotnet build examples/SnipLite.WatermarkPlugin/SnipLite.WatermarkPlugin.csproj -
 | 标注与文字编辑 | `Capture/CaptureAnnotationEditing.cs`、`Capture/CaptureForm.TextEditing.cs`、`Annotation.cs`、`AnnotationBar.cs` |
 | OCR 与扫码 | `Capture/CaptureForm.Recognition.cs`、`Services.cs`、`SimdOcr.cs`、`OcrSelection.cs` |
 | 截图翻译 | `Capture/CaptureTranslation.cs`、`TranslationPanel.cs`、`TranslationOverlay.cs`、`TranslationService.cs` |
-| 贴图 | `PinForm.cs`、`PinShadowWindow.cs`、`TextImageRenderer.cs` |
+| 贴图 | `PinForm.cs`、`PinShadowWindow.cs`、`ClipboardText.cs`、`TextImageRenderer.cs` |
 | 首选项与持久化 | `PreferencesForm.cs`、`PreferencesPages.cs`、`AppSettings.cs`、`PreferenceSettings.cs` |
 | 界面语言适配 | `Localization/LanguageService.cs`、`Localization/LocalizedControls.cs`、`Localization/LanguageMonitor.cs` |
 

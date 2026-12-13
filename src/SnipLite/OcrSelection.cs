@@ -1,3 +1,4 @@
+using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.Text;
 
@@ -68,6 +69,31 @@ internal sealed class OcrDocument
             result.Append(Characters[i].Text);
         }
         return result.ToString();
+    }
+
+    internal void DrawSelection(Graphics g, Point origin, int anchor, int endIndex, Color accent, float pixelScale)
+    {
+        var start = Math.Min(anchor, endIndex);
+        var end = Math.Max(anchor, endIndex);
+        var scale = Math.Max(1, pixelScale);
+        using var line = new Pen(Color.FromArgb(150, accent), scale);
+        // Winding keeps overlapping glyph boxes filled with a single layer of tint.
+        using var highlight = start >= 0 ? new GraphicsPath(FillMode.Winding) : null;
+        for (var i = 0; i < Characters.Count; i++)
+        {
+            var bounds = Characters[i].Bounds;
+            bounds.Offset(origin);
+            if (highlight is not null && i >= start && i <= end)
+            {
+                bounds.Inflate(Math.Max(1, bounds.Height * .12f), scale);
+                highlight.AddRectangle(bounds);
+            }
+            else g.DrawLine(line, bounds.Left, bounds.Bottom, bounds.Right, bounds.Bottom);
+        }
+
+        if (highlight is null) return;
+        using var fill = new SolidBrush(Color.FromArgb(36, accent));
+        g.FillPath(fill, highlight);
     }
 
     public int HitTest(PointF point, bool nearest = false, float tolerance = 0)

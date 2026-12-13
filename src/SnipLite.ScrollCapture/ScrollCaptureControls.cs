@@ -49,17 +49,19 @@ internal static class ScrollDrawing
         var state = graphics.Save();
         try
         {
-            graphics.TranslateTransform(bounds.X, bounds.Y); graphics.ScaleTransform(bounds.Width / 24f, bounds.Height / 24f);
+            graphics.PixelOffsetMode = PixelOffsetMode.Half;
+            graphics.TranslateTransform(bounds.X, bounds.Y);
+            graphics.ScaleTransform(bounds.Width / 24f, bounds.Height / 24f);
             using var pen = new Pen(color, 1.7f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
             switch (id)
             {
-                case "pause": graphics.DrawLine(pen, 8, 5, 8, 19); graphics.DrawLine(pen, 16, 5, 16, 19); break;
-                case "resume": graphics.DrawPolygon(pen, new PointF[] { new(8, 4), new(19, 12), new(8, 20) }); break;
+                case "pause": graphics.DrawLine(pen, 8, 4, 8, 20); graphics.DrawLine(pen, 16, 4, 16, 20); break;
+                case "resume": graphics.DrawPolygon(pen, new PointF[] { new(6, 4), new(19, 12), new(6, 20) }); break;
                 case "undo":
                     graphics.DrawLines(pen, new PointF[] { new(8, 4), new(3, 9), new(8, 14) });
-                    graphics.DrawLines(pen, new PointF[] { new(3, 9), new(14, 9), new(19, 13), new(19, 17), new(15, 20), new(10, 20) }); break;
-                case "finish": graphics.DrawLines(pen, new PointF[] { new(4, 12), new(10, 18), new(20, 6) }); break;
-                case "close": graphics.DrawLine(pen, 6, 6, 18, 18); graphics.DrawLine(pen, 18, 6, 6, 18); break;
+                    graphics.DrawLines(pen, new PointF[] { new(3, 9), new(16, 9), new(21, 13), new(21, 17), new(17, 20), new(10, 20) }); break;
+                case "finish": graphics.DrawLines(pen, new PointF[] { new(3, 13), new(10, 20), new(21, 4) }); break;
+                case "close": graphics.DrawLine(pen, 4, 4, 20, 20); graphics.DrawLine(pen, 20, 4, 4, 20); break;
             }
         }
         finally { graphics.Restore(state); }

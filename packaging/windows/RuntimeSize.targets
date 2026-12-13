@@ -7,7 +7,8 @@
   <!-- Publish-only: keep build output intact. Never remove runtime files after publishing.
        These two design-time implementations are unused by SnipLite (no PropertyGrid,
        design host or editor discovery). Compatibility/type-forwarding facades remain.
-       Review docs/RUNTIME_SIZE_RESULTS.zh-CN.md before approving any new hash/version. -->
+       Before approving a new version/hash, compare the full and filtered publish outputs,
+       verify the generated deps.json and test all three Windows packages. -->
   <Target Name="SnipLiteAuditDesignerPayload"
           BeforeTargets="_ComputeResolvedCopyLocalPublishAssets;_ComputeUseBuildDependencyFile"
           DependsOnTargets="ResolveRuntimePackAssets"

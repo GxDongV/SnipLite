@@ -104,18 +104,47 @@ internal static partial class Services
         return new[] { ".png", ".jpg", ".jpeg" }.Contains(Path.GetExtension(stem).ToLowerInvariant())
             ? Path.ChangeExtension(stem, extension) : stem + extension;
     }
-    public static SaveFileDialog CreateImageSaveDialog(AppSettings settings) => new()
-    {
-        Filter = UiText.T("PNG 图片|*.png|JPEG 图片|*.jpg"),
-        FileName = ImageFileName(settings, settings.RememberImageExtension ? settings.LastImageExtension : ".png"),
-        FilterIndex = settings.RememberImageExtension && settings.LastImageExtension != ".png" ? 2 : 1
-    };
+    private static bool IsJpeg(string? extension) => extension?.ToLowerInvariant() is ".jpg" or ".jpeg";
 
-    public static void RememberImageSaveFormat(AppSettings settings, bool jpeg)
+    internal static int ImageFilter(string path, int fallback)
     {
-        if (!settings.RememberImageExtension) return;
-        settings.LastImageExtension = jpeg ? ".jpg" : ".png";
-        settings.Save();
+        var extension = Path.GetExtension(path);
+        if (IsJpeg(extension)) return 2;
+        return extension.Equals(".png", StringComparison.OrdinalIgnoreCase) ? 1 : fallback;
+    }
+
+    public static SaveFileDialog CreateImageSaveDialog(AppSettings settings)
+    {
+        var jpeg = settings.RememberImageExtension && IsJpeg(settings.LastImageExtension);
+        var dialog = new SaveFileDialog
+        {
+            Filter = UiText.T("PNG 图片|*.png|JPEG 图片|*.jpg") + ";*.jpeg",
+            FileName = Path.GetFileNameWithoutExtension(ImageFileName(settings, ".png")),
+            FilterIndex = jpeg ? 2 : 1,
+            AddExtension = true
+        };
+        dialog.FileOk += (_, _) => dialog.FilterIndex = ImageFilter(dialog.FileName, dialog.FilterIndex);
+        return dialog;
+    }
+
+    public static void SaveImageAs(IWin32Window owner, Bitmap image, AppSettings settings, bool playSound = false)
+    {
+        using var dialog = CreateImageSaveDialog(settings);
+        if (new ImageSaveFilter(dialog).ShowDialog(owner) != DialogResult.OK) return;
+        SaveSelectedImage(image, dialog.FileName, dialog.FilterIndex, settings);
+        if (playSound && settings.SoundOnSave) _ = PlaySoundAsync(settings.CaptureSound);
+        Toast.Show(UiText.T("已保存：") + Path.GetFileName(dialog.FileName));
+    }
+
+    internal static void SaveSelectedImage(Bitmap image, string path, int filterIndex, AppSettings settings)
+    {
+        var jpeg = ImageFilter(path, filterIndex) == 2;
+        SaveImage(image, path, jpeg, settings.JpegQuality);
+        if (settings.RememberImageExtension)
+        {
+            settings.LastImageExtension = jpeg ? ".jpg" : ".png";
+            settings.Save();
+        }
     }
 
     private static readonly object CaptureSaveLock = new();
@@ -128,7 +157,7 @@ internal static partial class Services
         lock (CaptureSaveLock)
         {
             for (var i = 2; File.Exists(path); i++) path = Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(filename)} ({i}){extension}");
-            SaveImage(image, path, extension is ".jpg" or ".jpeg", settings.JpegQuality);
+            SaveImage(image, path, IsJpeg(extension), settings.JpegQuality);
         }
         if (playSound && settings.SoundOnSave) _ = PlaySoundAsync(settings.CaptureSound);
         return path;

@@ -22,11 +22,19 @@ internal static class Program
         }
 
         Localization.LanguageService.Configure(AppSettings.Load().DisplayLanguage);
+        string? imagePath;
+        try { imagePath = ImageOpen.Argument(args); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException)
+        {
+            MessageBox.Show(ex.Message, "SnipLite", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
         using var mutex = new Mutex(false, @"Global\SnipLite.SingleInstance");
         try
         {
             if (!mutex.WaitOne(args.Contains("--wait-for-instance") ? 30000 : 0))
             {
+                if (imagePath is not null && ImageOpen.ForwardAsync(imagePath).GetAwaiter().GetResult()) return;
                 MessageBox.Show(Localization.LanguageService.Format("SnipLite 已有实例正在运行，本次没有启动新版。\n\n请先从托盘右键菜单退出旧版，再启动本文件。\n\n本文件版本：{0}\n本文件位置：{1}", AppInfo.Version, Application.ExecutablePath), UiText.T("SnipLite 已在运行"), MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
@@ -61,7 +69,7 @@ internal static class Program
             args.Contains("--capture"),
             prefsTab,
             args.Contains("--menu"),
-            args.Contains("--scroll-capture")));
+            args.Contains("--scroll-capture"), imagePath));
     }
 
     internal static void Report(Exception? ex)

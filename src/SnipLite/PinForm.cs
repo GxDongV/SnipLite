@@ -54,6 +54,7 @@ internal sealed class PinForm : Form
     public Bitmap Image => _image;
     public static bool AnyVisible => Open.Any(form => form.Visible);
     public static int OpenCount => Open.Count;
+    internal static bool HasMouseThrough => Open.Any(pin => pin._mouseThrough);
     public static int RecoverableCount => History.Count(entry => !Open.Any(pin => pin._historyEntry == entry));
 
     public PinForm(Bitmap image, Point? screenPoint = null, int opacityPercent = 100, AppSettings? settings = null)
@@ -132,7 +133,9 @@ internal sealed class PinForm : Form
     }
     public static void ToggleMouseThroughActive()
     {
-        var pin = Open.LastOrDefault(pin => pin.ContainsFocus) ?? Open.LastOrDefault(pin => pin.Visible);
+        var pin = Open.LastOrDefault(pin => pin.ContainsFocus)
+            ?? Open.LastOrDefault(pin => pin.Visible && pin._mouseThrough)
+            ?? Open.LastOrDefault(pin => pin.Visible);
         if (pin is null) { Toast.Show(UiText.T("当前没有贴图")); return; }
         pin.ToggleMouseThrough();
     }
@@ -380,8 +383,14 @@ internal sealed class PinForm : Form
     }
     protected override void OnMouseWheel(MouseEventArgs e)
     {
-        if (ModifierKeys == _settings.PinOpacityModifiers) { AdjustOpacity(Math.Sign(e.Delta)); return; }
-        if (_settings.PinWheelZoom && ModifierKeys == _settings.PinZoomModifiers) Zoom(e.Delta > 0 ? 1.1f : 1 / 1.1f);
+        AdjustImage(ModifierKeys, Math.Sign(e.Delta), _settings.PinWheelZoom);
+    }
+    private void AdjustImage(Keys modifiers, int direction, bool allowZoom)
+    {
+        if (direction == 0) return;
+        if (allowZoom && modifiers == _settings.PinZoomModifiers)
+            Zoom(direction > 0 ? 1.1f : 1 / 1.1f);
+        else if (modifiers == _settings.PinOpacityModifiers) AdjustOpacity(direction);
     }
     private void AdjustOpacity(int direction) { _opacity = Math.Clamp(_opacity + direction * .1, .1, 1); Opacity = _opacity; }
     private void Zoom(float factor)
@@ -411,8 +420,7 @@ internal sealed class PinForm : Form
         if (e.KeyCode is Keys.Add or Keys.Oemplus or Keys.Subtract or Keys.OemMinus)
         {
             var direction = e.KeyCode is Keys.Add or Keys.Oemplus ? 1 : -1;
-            if (e.Modifiers == _settings.PinOpacityModifiers) AdjustOpacity(direction);
-            else if (e.Modifiers == _settings.PinZoomModifiers) Zoom(direction > 0 ? 1.1f : 1 / 1.1f);
+            AdjustImage(e.Modifiers, direction, allowZoom: true);
             return;
         }
         base.OnKeyDown(e);
@@ -424,12 +432,29 @@ internal sealed class PinForm : Form
         _scale = _thumbnail ? Math.Min(_settings.ThumbnailWidth / (float)_image.Width, _settings.ThumbnailHeight / (float)_image.Height) : 1;
         ApplyLayout();
     }
-    private void ToggleMouseThrough()
+    internal static void RestoreMouseInput()
     {
-        _mouseThrough = !_mouseThrough;
+        foreach (var pin in Open.Where(pin => pin._mouseThrough).ToArray()) pin.SetMouseThrough(false);
+        Toast.Show(UiText.T("贴图鼠标穿透已关闭"));
+    }
+    private void SetMouseThrough(bool enabled)
+    {
+        _mouseThrough = enabled;
         var style = GetWindowLongPtr(Handle, -20).ToInt64();
         SetWindowLongPtr(Handle, -20, new IntPtr(_mouseThrough ? style | 0x20 : style & ~0x20));
-        Toast.Show(_mouseThrough ? UiText.T("贴图鼠标穿透已启用，可用全局快捷键关闭") : UiText.T("贴图鼠标穿透已关闭"));
+    }
+    private void ToggleMouseThrough()
+    {
+        SetMouseThrough(!_mouseThrough);
+        Toast.Show(_mouseThrough ? MouseThroughHint() : UiText.T("贴图鼠标穿透已关闭"));
+    }
+    internal string MouseThroughHint()
+    {
+        var hint = UiText.T("已开启鼠标穿透，可在托盘菜单恢复鼠标操作。");
+        var binding = _settings.RegisteredMouseThroughHotkey;
+        if (!_settings.HotkeysEnabled || binding == Keys.None || binding != _settings.MouseThroughHotkey)
+            return hint;
+        return $"{hint}\n{UiText.T("鼠标穿透开关")} · {HotkeyDefinitions.Format(binding)}";
     }
     private void Copy()
     {
@@ -438,15 +463,7 @@ internal sealed class PinForm : Form
     }
     private void SaveAs()
     {
-        using var dialog = Services.CreateImageSaveDialog(_settings);
-        if (dialog.ShowDialog(this) != DialogResult.OK) return;
-        try
-        {
-            var jpeg = dialog.FilterIndex == 2;
-            Services.SaveImage(_image, dialog.FileName, jpeg, _settings.JpegQuality);
-            Services.RememberImageSaveFormat(_settings, jpeg);
-            Toast.Show(UiText.T("已保存：") + Path.GetFileName(dialog.FileName));
-        }
+        try { Services.SaveImageAs(this, _image, _settings); }
         catch (Exception ex) { Toast.Error(UiText.T("保存失败：") + ex.Message); }
     }
     private bool HasTextSelection => _ocrDocument is not null && _textAnchor >= 0 && _textEnd >= 0;

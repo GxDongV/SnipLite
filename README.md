@@ -36,6 +36,18 @@ Preferences in English, rendered from the current application in light mode.
 - **Precise selection:** detect windows and accessible UI elements, select by click or drag, use the fullscreen crosshair and pixel magnifier, and copy RGB / HEX colors.
 - **Eight interface languages:** follow the Windows display language by default or choose a language manually. Light / dark themes follow Windows too.
 
+## Memory usage
+
+Measured on December 11, 2026 with SnipLite 0.3.36 (Windows x64 portable) and Screen Recorder 0.5.15 enabled. The test PC ran Windows 11 Pro build 26300 with an Intel Core i7-14700K, 32 GiB RAM, and one 3840 × 2160 display at 150% scaling.
+
+| Scenario | Workload | Median working set | Highest sampled working set |
+| --- | --- | ---: | ---: |
+| Tray idle | Running in the notification area with no windows open | 63.4 MiB | 63.5 MiB |
+| Screen recording | 1280 × 720 at 20 fps, MP4 (H.264), Windows Graphics Capture, animated test pattern | 418.3 MiB | 419.5 MiB |
+| Screenshot editing | 1280 × 720 selection with one rectangle annotation added per second | 211.0 MiB | 213.6 MiB |
+
+The working set measures resident system memory for `SnipLite.exe`. Each scenario ran three times in fresh processes. After a 5-second warm-up, each run sampled memory once per second for 10 seconds. The table summarizes all 30 samples per scenario.
+
 ## Download and run
 
 Get a Windows x64 package from [Releases](https://github.com/GxDongV/SnipLite/releases).
@@ -50,7 +62,7 @@ All three include the .NET runtime. The single-file version extracts native depe
 
 ## Plugins
 
-SnipLite bundles Scroll Capture 0.1.15 in all three packages and enables it by default.
+All three packages include Scroll Capture and enable it by default. See the [bundled plugin manifest](src/SnipLite.ScrollCapture/plugin.json) for the version shipped with this source tree.
 
 - **Install or update.** In **Preferences → Plugins**, choose **Import plugin…** for a downloaded `.snipplugin` file or **Download plugin…** for an HTTPS package URL. Enable newly installed plugins from the list. Restart SnipLite to apply an update.
 - **Manage.** In **Installed plugins**, use the switch to enable or disable a plugin. Choose **Uninstall plugin** at the right end of its row and confirm. For an updated Scroll Capture installation, choose **Restore bundled version** to roll back. Uninstall, update and restore take effect on restart and keep plugin settings and hotkeys.
@@ -60,8 +72,8 @@ SnipLite bundles Scroll Capture 0.1.15 in all three packages and enables it by d
 
 | Category | Plugin | Version | Requires SnipLite | Download |
 | --- | --- | --- | --- | --- |
-| Capture | [Scroll Capture](https://github.com/GxDongV/SnipLite-Plugin-Catalog/tree/main/plugins/capture/scroll-capture) | 0.1.15 | 0.3.16 or later | [`.snipplugin`](https://github.com/GxDongV/SnipLite-Plugin-Catalog/releases/download/scroll-capture-v0.1.15/sniplite.scroll-capture-0.1.15.snipplugin) |
-| Capture | [Screen Recorder](https://github.com/GxDongV/SnipLite-ScreenRecorder) | 0.5.12 | 0.3.31 or later (x64) | [`.snipplugin`](https://github.com/GxDongV/SnipLite-ScreenRecorder/releases/download/v0.5.12/sniplite.screen-recorder-0.5.12-win-x64.snipplugin) |
+| Capture | Scroll Capture | [Bundled version](src/SnipLite.ScrollCapture/plugin.json) | 0.3.16 or later | [Plugin catalog](https://github.com/GxDongV/SnipLite-Plugin-Catalog/tree/main/plugins/capture/scroll-capture) |
+| Capture | [Screen Recorder](https://github.com/GxDongV/SnipLite-ScreenRecorder) | [Latest release](https://github.com/GxDongV/SnipLite-ScreenRecorder/releases/latest) | Windows x64, see release notes | [Plugin catalog](https://github.com/GxDongV/SnipLite-Plugin-Catalog/tree/main/plugins/capture/screen-recorder) |
 
 [Official plugin catalog](https://github.com/GxDongV/SnipLite-Plugin-Catalog) · [Plugin integration specification (Simplified Chinese)](docs/PLUGIN_DEVELOPMENT.zh-CN.md)
 

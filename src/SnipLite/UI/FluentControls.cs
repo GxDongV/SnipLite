@@ -268,7 +268,7 @@ internal sealed class FluentToolbarButton : Button
         var color = !Enabled ? p.Disabled : p.HighContrast && highlighted ? p.OnAccent
             : Selected ? AppTheme.AdaptAccent(Accent) : p.Text;
         if (IconId.Length > 0)
-            FluentIcons.Draw(g, IconId, new RectangleF((Width - 20 * scale) / 2, (Height - 20 * scale) / 2, 20 * scale, 20 * scale), color);
+            FluentDrawing.ToolbarGlyph(g, IconId, ClientRectangle, scale, color);
         else TextRenderer.DrawText(g, Text, Font, ClientRectangle, color,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
     }

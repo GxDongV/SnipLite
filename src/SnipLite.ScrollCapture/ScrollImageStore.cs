@@ -17,6 +17,7 @@ internal sealed class ScrollImageStore : IDisposable
     public int Height { get; private set; }
     public int KeepTop { get; private set; }
     public int KeepBottom { get; private set; }
+    internal bool FollowsLatest => KeepBottom == Height;
     public int ViewTop { get; private set; }
     public int FrameHeight => LastSample.Height;
     public int Tail => Height - FrameHeight;
@@ -76,7 +77,7 @@ internal sealed class ScrollImageStore : IDisposable
             var bytes = new FileInfo(path).Length + sample.Gray.Length;
             if (_cacheBytes + bytes > MaxCacheBytes) { File.Delete(path); return false; }
             File.WriteAllBytes(path + ".sample", sample.Gray);
-            if (KeepBottom == Height) KeepBottom += height;
+            if (FollowsLatest) KeepBottom += height;
             _strips.Add((path, height, sample.Height, bytes)); Height += height; _cacheBytes += bytes; _lastSample = sample;
             ViewTop = Tail;
             return true;
