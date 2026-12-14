@@ -12,7 +12,8 @@ internal enum CaptureMode
     QuickOcr,
     Translation,
     Qr,
-    PluginRegion
+    PluginRegion,
+    QuickCopy
 }
 
 /// <summary>
@@ -32,6 +33,7 @@ internal sealed partial class CaptureForm : Form
     private readonly Rectangle _virtual;
     private readonly Rectangle _initialSizeViewport;
     private readonly Bitmap _screenshot;
+    private readonly SnipCompletion _snipCompletion;
     private readonly bool _ocrCapture;
     private readonly bool _translationCapture;
     private readonly bool _qrCaptureOnly;
@@ -161,6 +163,12 @@ internal sealed partial class CaptureForm : Form
         var initialPointer = Win32.CursorPosition();
         _initialSizeViewport = LocalTarget(Screen.FromPoint(initialPointer).Bounds);
         if (_initialSizeViewport.IsEmpty) _initialSizeViewport = new Rectangle(Point.Empty, _virtual.Size);
+        _snipCompletion = mode switch
+        {
+            CaptureMode.Snip => settings.AfterSelection,
+            CaptureMode.QuickCopy => SnipCompletion.CopyAndExit,
+            _ => SnipCompletion.Edit
+        };
         _ocrCapture = mode is CaptureMode.Ocr or CaptureMode.QuickOcr;
         _ocrCompletion = mode == CaptureMode.QuickOcr ? OcrCompletion.CopyAndExit : settings.CaptureOcrCompletion;
         _translationCapture = mode == CaptureMode.Translation;
@@ -1146,12 +1154,11 @@ internal sealed partial class CaptureForm : Form
         QueueMagnifierFrame();
         Invalidate();
         if (TranslationVisible) { RefreshTranslationSelection(); return; }
-        if (TryCopyAndExitAfterSelection()) return;
-        if (_hasSelection && _settings.CopyAfterCapture && !_ocrCapture && !_qrCaptureOnly && !_translationCapture)
-            CopySelectionToClipboard();
-        if (_translationCapture && _hasSelection) _ = TranslateSelectionAsync();
-        else if (_ocrCapture && _hasSelection) _ = RecognizeSelectionAsync(ocr: true);
-        else if (_qrCaptureOnly && _hasSelection) _ = RecognizeSelectionAsync(ocr: false);
+        if (!_hasSelection) return;
+        if (_translationCapture) _ = TranslateSelectionAsync();
+        else if (_ocrCapture || _qrCaptureOnly) _ = RecognizeSelectionAsync(ocr: _ocrCapture);
+        else if (_snipCompletion == SnipCompletion.CopyAndExit) Copy();
+        else if (_snipCompletion == SnipCompletion.CopyAndEdit) CopySelectionToClipboard();
     }
 
     private void EditSelectionSize()
@@ -1404,11 +1411,17 @@ internal sealed partial class CaptureForm : Form
             if (_pluginPanel is not null) return true;
             var fullScreen = new Rectangle(Point.Empty, _virtual.Size);
             if (_selection == fullScreen) return true;
+            var firstSelection = !_hasSelection;
             if (_hasSelection) SaveSelectionUndo(_selection);
             ClearQrResult();
             SelectionRatio = Size.Empty;
             _selection = fullScreen;
             _hasSelection = true;
+            if (firstSelection && _snipCompletion != SnipCompletion.Edit)
+            {
+                CompleteSelectionChange();
+                return true;
+            }
             UpdateCrosshair();
             QueueMagnifierFrame();
             RefreshTranslationSelection();

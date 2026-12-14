@@ -313,6 +313,10 @@ internal sealed partial class PreferencesForm
     }
     private void CaptureBehaviorPage()
     {
+        Choice("截屏框选后", nameof(_s.AfterSelection),
+            ["仅编辑", "复制并继续编辑", "复制并退出截屏"],
+            [SnipCompletion.Edit, SnipCompletion.CopyAndEdit, SnipCompletion.CopyAndExit]);
+        HintText("快速截屏始终在框选后复制并退出，不受此设置影响。");
         Flag("自动检测窗口", nameof(_s.DetectWindows)); Flag("隐藏 1×1 提示", nameof(_s.HideOnePixelHint));
         Flag("自动检测界面元素", nameof(_s.DetectElements));
         HintText("鼠标指向元素时，向上滚动选择父元素，向下滚动选择子元素。");
@@ -321,8 +325,6 @@ internal sealed partial class PreferencesForm
         Flag("捕捉鼠标指针", nameof(_s.CaptureCursor)); Flag("完全禁用鼠标指针捕捉", nameof(_s.DisableCursorCapture));
         Flag("其他程序窗口激活时退出截屏", nameof(_s.ExitCaptureOnDeactivate));
         Number("截图及贴图各自的历史上限", nameof(_s.HistoryImageLimit), 0, 100);
-        Flag("截图后自动复制", nameof(_s.CopyAfterCapture));
-        Flag("截图后自动复制并退出", nameof(_s.CopyAndExitAfterCapture));
         Choice("文字识别完成后", nameof(_s.CaptureOcrCompletion),
             ["显示结果", "自动复制全文", "自动复制全文并退出"], [OcrCompletion.Show, OcrCompletion.Copy, OcrCompletion.CopyAndExit]);
         var sound = MakeText((string)Value(nameof(_s.CaptureSound)), 0);
@@ -488,6 +490,7 @@ internal sealed partial class PreferencesForm
             Set(nameof(_s.HotkeysEnabled), value);
             RefreshHotkeyRows();
         });
+        HintText("截屏按「截屏 → 行为」中的设置执行。快速截屏直接复制并退出。");
         foreach (var (label, name) in HotkeyDefinitions.Items)
         {
             Value(name);

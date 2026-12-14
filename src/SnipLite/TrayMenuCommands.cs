@@ -16,7 +16,7 @@ internal sealed record TrayCommand(string Id, string Title, string Icon, TrayGro
         yield return new("capture", "截屏", "capture", TrayGroup.Main, s.CaptureHotkey);
         yield return new("pin", "贴图 / 恢复贴图", "pin", TrayGroup.Main, s.PinHotkey);
         yield return new("history", "截屏历史", "history", TrayGroup.Main);
-        yield return new("copy", "截屏并自动复制", "capture-copy", TrayGroup.Capture, s.CopyCaptureHotkey, s.EnhancedTrayMenu);
+        yield return new("copy", HotkeyDefinitions.QuickCopyLabel, "copy-exit", TrayGroup.Capture, s.CopyCaptureHotkey, s.EnhancedTrayMenu);
         yield return new("custom", "自定义截屏…", "crop", TrayGroup.Capture, s.CustomCaptureHotkey, s.EnhancedTrayMenu);
         yield return new("togglePins", "隐藏 / 显示所有贴图", "eye", TrayGroup.Pins, s.TogglePinsHotkey);
         yield return new("mouse", "恢复所有贴图鼠标操作", "cursor-through", TrayGroup.Pins);

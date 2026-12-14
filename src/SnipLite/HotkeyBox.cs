@@ -2,9 +2,10 @@ namespace SnipLite;
 
 internal static class HotkeyDefinitions
 {
+    internal const string QuickCopyLabel = "快速截屏";
     public static readonly (string Label, string Name)[] Items =
     {
-        ("截屏", nameof(AppSettings.CaptureHotkey)), ("截屏并自动复制", nameof(AppSettings.CopyCaptureHotkey)),
+        ("截屏", nameof(AppSettings.CaptureHotkey)), (QuickCopyLabel, nameof(AppSettings.CopyCaptureHotkey)),
         ("自定义截屏", nameof(AppSettings.CustomCaptureHotkey)), ("贴图", nameof(AppSettings.PinHotkey)),
         ("隐藏 / 显示所有贴图", nameof(AppSettings.TogglePinsHotkey)), ("切换到另一贴图分组", nameof(AppSettings.SwitchGroupHotkey)),
         ("鼠标穿透开关", nameof(AppSettings.MouseThroughHotkey)), ("文字识别", nameof(AppSettings.OcrHotkey)),

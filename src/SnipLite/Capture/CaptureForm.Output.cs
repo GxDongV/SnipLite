@@ -84,6 +84,8 @@ internal sealed partial class CaptureForm
         }
     }
 
+    internal Action<Bitmap, bool, AppSettings?> CopyPreview = Services.CopyImage;
+
     private void CopySelectionToClipboard()
     {
         var crop = Crop;
@@ -91,19 +93,9 @@ internal sealed partial class CaptureForm
         try
         {
             using var image = RenderComposite(crop);
-            Services.CopyImage(image, _settings.CaptureBitmapClipboard, _settings);
+            CopyPreview(image, _settings.CaptureBitmapClipboard, _settings);
         }
         catch (Exception ex) { AppLog.Write("自动复制截图失败", ex); Toast.Error(UiText.T("自动复制截图失败：") + ex.Message); }
-    }
-
-    private bool TryCopyAndExitAfterSelection()
-    {
-        if (!_hasSelection || !_settings.CopyAndExitAfterCapture || _ocrCapture || _qrCaptureOnly || _translationCapture)
-            return false;
-        var crop = Crop;
-        if (crop.Width < 1 || crop.Height < 1) return false;
-        ExecuteAction(CaptureAction.Copy, true);
-        return true;
     }
 
     internal bool TryPinSelection()

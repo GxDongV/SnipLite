@@ -146,6 +146,12 @@ internal static partial class Program
                 Console.WriteLine($"PASS: {_checks} DeepSeek checks.");
                 return 0;
             }
+            if (args.Contains("--snip-actions"))
+            {
+                SnipActions();
+                Console.WriteLine($"PASS: {_checks} snip action checks.");
+                return 0;
+            }
             if (args.Contains("--settings-ui"))
             {
                 SettingsUi();
@@ -4904,7 +4910,7 @@ internal static partial class Program
             settings.HistoryImageLimit = 5;
             typeof(TrayContext).GetField("_history", CaptureMembers)!.SetValue(tray, history);
             form.OutputRequested += result => (bool)typeof(TrayContext).GetMethod("HandleResult", CaptureMembers)!
-                .Invoke(tray, [result, false])!;
+                .Invoke(tray, [result])!;
             Key(Keys.Control | Keys.Shift | Keys.S);
             Check(folder.GetFiles("*.png").Length == 1, "failed auto-save does not block quick save");
             using var saved = new Bitmap(folder.GetFiles("*.png").Single().FullName);

@@ -22,7 +22,14 @@ internal static partial class Program
             Bounds = window, TopMost = true, ShowInTaskbar = false
         };
         target.Show();
-        Application.DoEvents();
+        // DWM may still report the previous foreground window during the first paint.
+        var ready = Environment.TickCount64 + 1500;
+        do
+        {
+            Application.DoEvents();
+            if (new DesktopTargets().NativeAt(new Point(window.Left + 140, window.Top + 110), false).Window == target.Handle) break;
+            Thread.Sleep(20);
+        } while (Environment.TickCount64 < ready);
         var point = new Point(window.Left + 140 - desktop.Left, window.Top + 110 - desktop.Top);
 
         Rectangle? Select(Action<CaptureForm> interact, CancellationToken token = default)
@@ -67,7 +74,7 @@ internal static partial class Program
             var full = display;
             full.Offset(-desktop.Left, -desktop.Top);
             Mouse(form, "OnMouseMove", point);
-            Check(Hover(form) == local, "plugin shortcut detects the window beneath the overlay");
+            Check(Hover(form) == local, $"plugin shortcut detects the window beneath the overlay: {Hover(form)} expected {local}, target {target.Bounds}, screen {display}");
             Mouse(form, "OnMouseWheel", point, 60);
             Check(Hover(form) == local, "a partial notch does not jump to fullscreen");
             Mouse(form, "OnMouseWheel", point, 60);

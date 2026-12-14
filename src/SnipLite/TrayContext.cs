@@ -47,7 +47,7 @@ internal sealed class TrayContext : ApplicationContext
                 : new Bitmap(image.Image),
             Bounds = image.SourceBounds ?? new Rectangle(Point.Empty, image.Image.Size),
             Action = pin ? CaptureAction.Pin : CaptureAction.Copy
-        }, forceCopy: !pin));
+        }));
         _plugins = new PluginManager(_pluginHost, () => !_exiting && _overlay is not { IsDisposed: false, Visible: true });
         _pluginHost.ScreenshotRequested += () =>
         {
@@ -236,7 +236,7 @@ internal sealed class TrayContext : ApplicationContext
         switch (id)
         {
             case "capture" or nameof(AppSettings.CaptureHotkey): StartCapture(CaptureMode.Snip); break;
-            case "copy" or nameof(AppSettings.CopyCaptureHotkey): StartCapture(CaptureMode.Snip, true); break;
+            case "copy" or nameof(AppSettings.CopyCaptureHotkey): StartCapture(CaptureMode.QuickCopy); break;
             case "custom" or nameof(AppSettings.CustomCaptureHotkey): CustomCapture(); break;
             case "pin" or nameof(AppSettings.PinHotkey): PasteFromClipboard(); break;
             case "togglePins" or nameof(AppSettings.TogglePinsHotkey): PinForm.ToggleAll(); break;
@@ -339,7 +339,7 @@ internal sealed class TrayContext : ApplicationContext
         if (bounds.Width < 1 || bounds.Height < 1) { Toast.Error(UiText.T("区域不在屏幕范围内")); return; }
         StartCapture(CaptureMode.Snip, preset: bounds, selectionRatio: dialog.SelectedRatio);
     }
-    private void StartCapture(CaptureMode mode, bool forceCopy = false, Rectangle? preset = null, Size selectionRatio = default)
+    private void StartCapture(CaptureMode mode, Rectangle? preset = null, Size selectionRatio = default)
     {
         if (_plugins.BlocksScreenshots || _exiting)
         {
@@ -370,7 +370,7 @@ internal sealed class TrayContext : ApplicationContext
             {
                 if (!_exiting) await _plugins.ExecuteFromSelectionAsync(id, bounds, _pluginHost);
             };
-            overlay.OutputRequested += result => HandleResult(result, forceCopy);
+            overlay.OutputRequested += HandleResult;
             overlay.SavedAs += (image, bounds) =>
             {
                 EnsureHistory();
@@ -389,7 +389,7 @@ internal sealed class TrayContext : ApplicationContext
         catch (Exception ex) { AppLog.Write("截屏历史记录失败", ex); }
     }
 
-    private bool HandleResult(CaptureResult result, bool forceCopy)
+    private bool HandleResult(CaptureResult result)
     {
         var transferred = false;
         try
@@ -411,7 +411,7 @@ internal sealed class TrayContext : ApplicationContext
                     var path = Services.SaveCaptureFile(result.Image, _settings, _settings.QuickSaveDirectory);
                     message = UiText.T("已保存：") + Path.GetFileName(path);
                 }
-                else if (forceCopy || result.Action == CaptureAction.Copy || _settings.CopyAfterCapture)
+                else if (result.Action == CaptureAction.Copy)
                 {
                     encoded = Services.CopyImageCore(result.Image, _settings.CaptureBitmapClipboard, _settings,
                         keepPng: _settings.HistoryImageLimit > 0);

@@ -4,6 +4,7 @@ namespace SnipLite;
 
 internal enum CaptureAction { Copy, Pin, QuickSave, None }
 internal enum AutoSaveRetentionMode { KeepAll, Count, Days }
+internal enum SnipCompletion { Edit, CopyAndEdit, CopyAndExit }
 internal enum OcrCompletion { Show, Copy, CopyAndExit }
 internal enum PointerGesture { None, LeftDoubleClick, MiddleClick, RightClick, LeftClick }
 internal sealed record MouseBinding(Keys Modifiers, PointerGesture Gesture);
@@ -78,7 +79,22 @@ internal sealed partial class AppSettings
     internal bool CanSelectPinText(Keys modifiers) =>
         modifiers == PinTextModifier || (PinDirectTextSelection && modifiers == Keys.None);
 
+    // Keep both on-disk keys compatible with previous releases. The UI and capture code use one choice.
+    public bool CopyAfterCapture { get; set; } = true;
     public bool CopyAndExitAfterCapture { get; set; }
+
+    [JsonIgnore]
+    public SnipCompletion AfterSelection
+    {
+        get => CopyAndExitAfterCapture ? SnipCompletion.CopyAndExit
+            : CopyAfterCapture ? SnipCompletion.CopyAndEdit : SnipCompletion.Edit;
+        set
+        {
+            CopyAfterCapture = value == SnipCompletion.CopyAndEdit;
+            CopyAndExitAfterCapture = value == SnipCompletion.CopyAndExit;
+        }
+    }
+
     public bool PinShadow { get; set; } = true;
     public int PinShadowColor { get; set; } = Color.Black.ToArgb();
     public bool PinMenuShortcuts { get; set; } = true;
@@ -148,6 +164,8 @@ internal sealed partial class AppSettings
         if (!Enum.IsDefined(OcrEngine)) OcrEngine = OcrEngineKind.SimdPaddle;
         TranslationSourceLanguage = TranslationLanguages.Normalize(TranslationSourceLanguage, allowAuto: true, "en");
         TranslationTargetLanguage = TranslationLanguages.Normalize(TranslationTargetLanguage, allowAuto: false, "zh-CN");
+        // Older versions allowed both boxes to be checked. Exit had priority.
+        if (CopyAndExitAfterCapture) CopyAfterCapture = false;
         if (!Enum.IsDefined(CaptureOcrCompletion)) CaptureOcrCompletion = OcrCompletion.Show;
         if (PinTextModifier is not (Keys.Control or Keys.Alt or Keys.Shift)) PinTextModifier = Keys.Control;
         if (!Enum.IsDefined(TranslationProvider)) TranslationProvider = TranslationProviderKind.Bing;

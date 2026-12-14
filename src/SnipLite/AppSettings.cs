@@ -26,9 +26,6 @@ internal sealed partial class AppSettings
     /// <summary>Pinned images keep their own zoom; this is the opacity they open with.</summary>
     public int PinOpacityPercent { get; set; } = 100;
 
-    /// <summary>Enter copies the result. Turn off to only save.</summary>
-    public bool CopyAfterCapture { get; set; } = true;
-
     /// <summary>Every capture is written to <see cref="SaveDirectory"/> automatically.</summary>
     public bool AutoSave { get; set; }
 
