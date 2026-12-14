@@ -75,6 +75,7 @@ internal static partial class Program
             }
             if (args.Contains("--scroll-progress"))
             {
+                BidirectionalScroll();
                 ProgressPreviewPaint();
                 ScrollReviewSession();
                 LongReviewDrag();
@@ -98,6 +99,12 @@ internal static partial class Program
                 Console.WriteLine($"PASS: {_checks} viewer color checks.");
                 return 0;
             }
+            if (args.Contains("--memory-lifetime"))
+            {
+                MemoryLifetime();
+                Console.WriteLine($"PASS: {_checks} memory lifetime checks.");
+                return 0;
+            }
             if (args.Contains("--capture-colors"))
             {
                 CaptureColors();
@@ -106,8 +113,81 @@ internal static partial class Program
             }
             if (args.Contains("--bundled-scroll-smoke"))
             {
-                BundledScrollSmoke();
+                BundledScrollSmoke(args.Contains("--preview-hotkey"));
                 Console.WriteLine($"PASS: {_checks} bundled scroll capture checks.");
+                return 0;
+            }
+            if (args.Contains("--ui-gallery"))
+            {
+                Application.Run(new UiGallery());
+                return 0;
+            }
+            if (args.Contains("--window-taskbar"))
+            {
+                WindowTaskbar();
+                Console.WriteLine($"PASS: {_checks} taskbar checks.");
+                return 0;
+            }
+            if (args is ["--ai-local", var address, var model])
+            {
+                Check(AiProvider.IsLocal(address), "local validation requires loopback");
+                LocalAiChecks(address, model).GetAwaiter().GetResult();
+                return 0;
+            }
+            if (args.Contains("--ai-providers"))
+            {
+                AiProviderChecks();
+                Console.WriteLine($"PASS: {_checks} AI provider checks.");
+                return 0;
+            }
+            if (args.Contains("--deepseek"))
+            {
+                DeepSeekChecks();
+                Console.WriteLine($"PASS: {_checks} DeepSeek checks.");
+                return 0;
+            }
+            if (args.Contains("--settings-ui"))
+            {
+                SettingsUi();
+                Console.WriteLine($"PASS: {_checks} settings UI checks.");
+                return 0;
+            }
+            if (args.Contains("--window-ui"))
+            {
+                WindowUi(args.Contains("--window-frames"));
+                Console.WriteLine($"PASS: {_checks} window checks.");
+                return 0;
+            }
+            if (args.Contains("--popup-ui"))
+            {
+                PopupUi();
+                Console.WriteLine($"PASS: {_checks} popup checks.");
+                return 0;
+            }
+            if (args.Contains("--step-ui"))
+            {
+                StepUi();
+                Console.WriteLine($"PASS: {_checks} step UI checks.");
+                return 0;
+            }
+            if (args.Contains("--tray-menu"))
+            {
+                CheckTrayStartup();
+                CheckTrayMenu();
+                CheckResidentCore();
+                Console.WriteLine($"PASS: {_checks} tray menu checks.");
+                return 0;
+            }
+            if (args.Contains("--toolbar-pixels"))
+            {
+                ToolbarDragPixels();
+                Console.WriteLine($"PASS: {_checks} toolbar pixel checks.");
+                return 0;
+            }
+            if (args.Contains("--issue-flow"))
+            {
+                IssueFlow();
+                Console.WriteLine($"PASS: {_checks} issue flow checks.");
                 return 0;
             }
             if (args.Contains("--hotkey-dialog"))
@@ -177,6 +257,18 @@ internal static partial class Program
                 Console.WriteLine($"PASS: {_checks} preferences navigation checks.");
                 return 0;
             }
+            if (args.Contains("--history"))
+            {
+                HistoryChecks();
+                Console.WriteLine($"PASS: {_checks} history checks.");
+                return 0;
+            }
+            if (args.Contains("--menu-corners"))
+            {
+                MenuCorners();
+                Console.WriteLine($"PASS: {_checks} cascading menu checks.");
+                return 0;
+            }
             if (args.Contains("--translation-panel"))
             {
                 CancelledTranslatorSelection();
@@ -191,6 +283,9 @@ internal static partial class Program
             if (args.Contains("--magnifier-motion"))
             {
                 MagnifierScreenEdges();
+                MagnifierGuides();
+                CaptureCrosshairFlow();
+                CaptureToolbarExpansion();
                 MagnifierFollowsPointerOverChild();
                 Console.WriteLine($"PASS: {_checks} magnifier checks.");
                 return 0;
@@ -208,6 +303,8 @@ internal static partial class Program
                 CaptureHoverPaintDamage();
                 CaptureHoverSizeBadge();
                 MagnifierScreenEdges();
+                MagnifierGuides();
+                CaptureToolbarExpansion();
                 CaptureHoverAcrossFileRows();
                 CaptureHoverAcrossWindows();
                 CaptureHoverSkipsUndrawnLayers();
@@ -231,6 +328,12 @@ internal static partial class Program
             {
                 ClipboardTextPins();
                 Console.WriteLine($"PASS: {_checks} clipboard text pin checks.");
+                return 0;
+            }
+            if (args.Contains("--pin-controls"))
+            {
+                PinControlChecks();
+                Console.WriteLine($"PASS: {_checks} pin controls and capture size checks.");
                 return 0;
             }
             if (args.Contains("--pin-desktop"))
@@ -276,6 +379,7 @@ internal static partial class Program
             ScrollModePreference();
             ScrollTargetRecovery();
             ScrollUi();
+            BidirectionalScroll();
             ProgressPreviewPaint();
             PreviewUi();
             PreviewForeground();
@@ -286,6 +390,7 @@ internal static partial class Program
             TextAnnotationHandles();
             MouseSettings();
             PreferencesIntegration();
+            IssueFlow();
             HotkeyDialog();
             PreferencesNavigation();
             AnnotationFlow();
@@ -293,6 +398,7 @@ internal static partial class Program
             ClipboardTextPins();
             PinDesktopChecks();
             TranslationPanelCorners();
+            MenuCorners();
             TranslationLanguageScrolling();
             PreferencesChooserSelection();
             AnnotationChooserSelection();
@@ -987,7 +1093,9 @@ internal static partial class Program
         var candidates = (HashSet<Rectangle>)type.GetField("_targetCandidates", flags)!.GetValue(capture)!;
         foreach (var target in new[] { second, folder, window })
             candidates.Add(new Rectangle(target.X + screen.X, target.Y + screen.Y, target.Width, target.Height));
-        foreach (var (direction, target) in new[] { (1, folder), (1, window), (-1, folder), (-1, second) })
+        var displayBounds = new Rectangle(Point.Empty, screen.Size);
+        foreach (var (direction, target) in new[] { (1, folder), (1, window), (1, displayBounds),
+            (1, displayBounds), (-1, window), (-1, folder), (-1, second) })
         {
             step.SetValue(capture, direction);
             scroll.Invoke(capture, null);
@@ -1421,21 +1529,6 @@ internal static partial class Program
                 $"opening translation keeps the main toolbar at its anchor and the translation row on screen ({selection})");
         }
 
-        var sample = Color.FromArgb(99, 110, 123);
-        using var image = new Bitmap(60, 60);
-        using var graphics = Graphics.FromImage(image);
-        graphics.Clear(sample);
-        var lens = new Rectangle(10, 10, 40, 40);
-        var pixel = new Rectangle(27, 27, 6, 6);
-        MagnifierReticle.Draw(graphics, lens, pixel, sample);
-        var line = MagnifierReticle.LineColor(sample).ToArgb();
-        Check(image.GetPixel(12, pixel.Top).ToArgb() == line && image.GetPixel(12, pixel.Bottom).ToArgb() == line,
-            "the two horizontal guides meet the edges of one sample cell");
-        Check(image.GetPixel(pixel.Left, 12).ToArgb() == line && image.GetPixel(pixel.Right, 12).ToArgb() == line,
-            "the two vertical guides meet the edges of one sample cell");
-        Check(image.GetPixel(30, 30).ToArgb() == sample.ToArgb() && image.GetPixel(12, 30).ToArgb() == sample.ToArgb(),
-            "the center sample has no additional reticle or center frame");
-
         const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
         var screen = Screen.FromPoint(Cursor.Position).Bounds;
         using var capture = new CaptureForm(screen, CaptureMode.Snip, new AppSettings
@@ -1475,7 +1568,7 @@ internal static partial class Program
         using var form = new PreferencesForm(new AppSettings { DisplayLanguage = "zh-CN", InterfaceFontSize = 14 }, PreferencesForm.ControlTab);
         form.Show();
         var navigation = form.Controls.OfType<FluentSettingsLayout.NavigationButton>().ToArray();
-        Check(navigation.Length == 9 && navigation.All(item => item.TabStop && item.CanFocus),
+        Check(navigation.Length == 10 && navigation.All(item => item.TabStop && item.CanFocus),
             "every preferences category has a keyboard-focusable navigation item");
         form.Width = form.MinimumSize.Width;
         var page = form.Controls.OfType<Panel>().Single(panel => panel.AutoScroll);
@@ -1512,6 +1605,8 @@ internal static partial class Program
         var list = popup?.Items.OfType<ToolStripControlHost>().Select(host => host.Control).OfType<ListBox>().SingleOrDefault();
         Check(list is { ScrollAlwaysVisible: true } && list.Items.Count * list.ItemHeight > list.Height,
             "a long language list shows a vertical scrollbar");
+        var source = panel.Controls.OfType<FluentButton>().Where(b => b.DropDown).MinBy(b => b.Left)!;
+        CheckDropdownSpacing(source, popup!, list!);
         Check(list!.Items.Cast<string>().Any(option => option.Contains("日本語", StringComparison.Ordinal)),
             "translation language options include their native names");
         var widestOption = list.Items.Cast<string>().Max(option => TextRenderer.MeasureText(option, list.Font,
@@ -1532,6 +1627,27 @@ internal static partial class Program
         var target = (ListBox)((ToolStripControlHost)popup!.Items[0]).Control;
         CloseChooser(target, Keys.Escape);
         Check(!popup.Visible && panel.TargetLanguage == "zh-CN", "Escape keeps the selected target language");
+    }
+
+    private static void CheckDropdownSpacing(Button owner, ContextMenuStrip popup, ListBox list)
+    {
+        var anchor = owner.RectangleToScreen(owner.ClientRectangle);
+        var gap = (int)Math.Round(FluentChooser.Gap * owner.DeviceDpi / 96f);
+        Check(Math.Max(popup.Top - anchor.Bottom, anchor.Top - popup.Bottom) >= gap,
+            "the dropdown is separated from its trigger at the current DPI");
+        using var row = new Bitmap(list.ClientSize.Width, list.ItemHeight, PixelFormat.Format24bppRgb);
+        using var graphics = Graphics.FromImage(row);
+        var args = new DrawItemEventArgs(graphics, list.Font, new Rectangle(Point.Empty, row.Size),
+            list.SelectedIndex, DrawItemState.Selected | DrawItemState.Focus, list.ForeColor, list.BackColor);
+        typeof(ListBox).GetMethod("OnDrawItem", CaptureMembers)!.Invoke(list, [args]);
+        var surface = AppTheme.Current.Card.ToArgb();
+        Check(row.GetPixel(0, row.Height / 2).ToArgb() == surface
+            && row.GetPixel(row.Width - 1, row.Height / 2).ToArgb() == surface
+            && row.GetPixel(row.Width / 2, 0).ToArgb() == surface
+            && row.GetPixel(row.Width / 2, row.Height - 1).ToArgb() == surface,
+            "the highlighted row keeps a gutter on all four sides");
+        Check(row.GetPixel(row.Width - 12, row.Height / 2).ToArgb() == SnipMenuRenderer.Hover.ToArgb(),
+            "the focused row uses the shared menu highlight");
     }
 
     private static void CancelledTranslatorSelection()
@@ -1654,6 +1770,57 @@ internal static partial class Program
         CloseChooser(arrows, Keys.Enter);
         Check(bar.ArrowStyle == ArrowStyle.TaperedOutline, "the capture toolbar applies the confirmed arrow style");
         Application.DoEvents();
+
+        var shapes = (List<Shape>)typeof(CaptureForm).GetField("_shapes", flags)!.GetValue(capture)!;
+        var selected = typeof(CaptureForm).GetField("_selectedAnnotation", flags)!;
+        foreach (var id in new[] { "width", "stepsize" })
+        {
+            if (id == "stepsize") command.Invoke(capture, ["step"]);
+            var shape = bar.StartShape(new Point(120, 120), bar.Scale);
+            shape.DragTo(new Point(180, 150));
+            var original = shape.Width;
+            shapes.Add(shape);
+            selected.SetValue(capture, shape);
+            Application.DoEvents();
+            command.Invoke(capture, [id]);
+            Application.DoEvents();
+            var slider = (AnnotationSizeSlider)Control.FromHandle(GetFocus())!;
+            var menu = (ContextMenuStrip)slider.Parent!;
+            Check(menu.ClientRectangle.Contains(slider.Bounds), $"{id} popup fits its slider");
+            var rows = capture.RectangleToScreen(bar.Bounds);
+            var gap = bar.OptionsBounds.Top - bar.MainBounds.Bottom;
+            Check(gap > 0 && (menu.Top == rows.Bottom + gap || menu.Bottom == rows.Top - gap),
+                $"{id} popup matches the gap between the two toolbar rows");
+            void Mouse(string name, int x) => typeof(AnnotationSizeSlider).GetMethod(name, flags)!.Invoke(slider,
+                [new MouseEventArgs(MouseButtons.Left, 1, x, slider.Height / 3, 0)]);
+            Mouse("OnMouseDown", slider.Width / 3);
+            Mouse("OnMouseMove", slider.Width / 2);
+            Check(bar.SizePreview.Popup == menu.Bounds, $"{id} previews on the canvas");
+            Mouse("OnMouseUp", slider.Width * 2 / 3);
+            Check(bar.SizePreview.Popup == null && shape.Width == bar.ActiveWidth * bar.Scale && shape.Width != original,
+                $"{id} release clears preview and updates the selected shape at capture DPI");
+            menu.Close();
+            Application.DoEvents();
+            command.Invoke(capture, ["undo"]);
+            Check(shapes[^1].Width == original, $"{id} entire drag undoes in one step");
+        }
+
+        var work = Screen.FromControl(capture).WorkingArea;
+        foreach (var scale in new[] { 1f, 1.25f, 1.5f, 2f })
+        {
+            var docked = new AnnotationBar { DockedOptions = true, Tool = ToolKind.Rectangle, Scale = scale };
+            docked.Layout(Rectangle.Empty, work.Size);
+            var origin = capture.PointToClient(new Point(work.Left + 8, work.Bottom - docked.Bounds.Height - 2));
+            using var host = new Panel { Location = origin, Size = docked.Bounds.Size };
+            capture.Controls.Add(host);
+            ContextMenuStrip? widthMenu = null;
+            AnnotationOptions.ShowWidthPicker(host, docked, "width", menu => widthMenu = menu, _ => { });
+            Application.DoEvents();
+            Check(widthMenu is { Visible: true } && widthMenu.Bottom == host.PointToScreen(Point.Empty).Y - docked.RowGap,
+                $"bottom edge opens above docked toolbar with matching gap at {scale}");
+            widthMenu!.Close();
+            Application.DoEvents();
+        }
     }
 
     private static void CloseChooser(ListBox list, Keys key)
@@ -1700,9 +1867,20 @@ internal static partial class Program
                     $"the screenshot shows through all translation panel corners (dark={dark}, scale={scale}, width={width})");
                 Check(image.GetPixel(image.Width / 2, image.Height - 3).ToArgb() == AppTheme.Current.Card.ToArgb(),
                     "the translation panel still fills its interior with the toolbar surface color");
+                var label = panel.Controls.OfType<Label>().Single();
+                foreach (var status in new[] { "已翻译", "未识别到文字，请调整选区。\r\n请重试。" })
+                {
+                    panel.SetError(status);
+                    using var text = new Bitmap(label.Width, label.Height);
+                    label.DrawToBitmap(text, label.ClientRectangle);
+                    var lines = Enumerable.Range(0, text.Height).Where(y => Enumerable.Range(0, text.Width)
+                        .Any(x => text.GetPixel(x, y).ToArgb() != label.BackColor.ToArgb())).ToArray();
+                    Check(lines.Length > 0 && Math.Abs(lines[0] + lines[^1] + 1 - text.Height) <= 4,
+                        $"single-line translation status stays centered ({scale}, {width}, {label.Text})");
+                }
                 panel.SetResult(new TranslationResult("Translated", "en"));
                 foreach (var action in panel.Controls.OfType<Button>()
-                    .Where(button => button.Tag is "重新翻译" or "复制识别文字"))
+                    .Where(button => button.Tag is "重新翻译" or "复制译文"))
                 {
                     typeof(Control).GetMethod("OnMouseEnter", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                         .Invoke(action, [EventArgs.Empty]);
@@ -1883,6 +2061,8 @@ internal static partial class Program
 
     private static void PinDesktopChecks()
     {
+        PinFlashChecks();
+        LongPinChecks();
         const System.Reflection.BindingFlags instancePrivate =
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
         var settings = new AppSettings { PinShadow = false, ActivateNewPin = false };
@@ -2354,7 +2534,7 @@ internal static partial class Program
         var a = new FrameSample(first); var b = new FrameSample(second); var c = new FrameSample(third);
         Check(FrameMatcher.Match(a, b) == new FrameMatch(MatchKind.Forward, 37), "known forward offset");
         Check(FrameMatcher.Match(b, c) == new FrameMatch(MatchKind.Forward, 44), "variable forward offset");
-        Check(FrameMatcher.Match(b, a).Kind == MatchKind.Reverse, "reverse scrolling rejected");
+        Check(FrameMatcher.Match(b, a) == new FrameMatch(MatchKind.Reverse, 37), "known reverse offset");
         Check(FrameMatcher.Match(a, a).Kind == MatchKind.Unchanged, "stationary frame not appended");
         Check(FrameMatcher.Match(a, new FrameSample(far)).Kind == MatchKind.Uncertain, "missing overlap rejected");
         using (var textSource = new Bitmap(900, 3000))
@@ -2379,6 +2559,8 @@ internal static partial class Program
                 using var next = textSource.Clone(new Rectangle(0, 13 + offset, 900, height), PixelFormat.Format32bppArgb);
                 var match = FrameMatcher.Match(new(baseline), new(next));
                 Check(match == new FrameMatch(MatchKind.Forward, offset), $"text viewport height={height}, offset={offset}, actual={match}");
+                var reverse = FrameMatcher.Match(new(next), new(baseline));
+                Check(reverse == new FrameMatch(MatchKind.Reverse, offset), $"upward text viewport height={height}, offset={offset}, actual={reverse}");
             }
         }
         using var blank = new Bitmap(160, 120); using (var g = Graphics.FromImage(blank)) g.Clear(Color.White);
@@ -2461,7 +2643,7 @@ internal static partial class Program
         {
             var a = Sample(0, left, right); var b = Sample(offset, left, right);
             Check(FrameMatcher.Match(a, b) == new FrameMatch(MatchKind.Forward, offset), $"narrow long capture aligns with fixed edges: {left}/{right}, offset={offset}");
-            Check(FrameMatcher.Match(b, a).Kind == MatchKind.Reverse, "fixed edge matching still rejects reverse scrolling");
+            Check(FrameMatcher.Match(b, a) == new FrameMatch(MatchKind.Reverse, offset), "fixed edge matching retains reverse distance");
             Check(FrameMatcher.Match(a, a).Kind == MatchKind.Unchanged, "stationary matching keeps full frame comparison");
         }
         Check(FrameMatcher.Match(Sample(0, 0, 6), Sample(2400, 0, 6)).Kind == MatchKind.Uncertain, "fixed scrollbar does not create a match when content has no overlap");
@@ -3431,7 +3613,7 @@ internal static partial class Program
                 PumpUntil(() => task.IsCompleted);
                 task.GetAwaiter().GetResult();
             }
-            using (File.Open(store.PreviewStrip(0).Path, FileMode.Open, FileAccess.Read, FileShare.None))
+            using (File.Open(store.Strips[0].Path, FileMode.Open, FileAccess.Read, FileShare.None))
                 Finish();
             Check(!completion.IsCompleted && store.KeepTop == 5 && store.Height == 120,
                 "failed composition preserves the session and retained rows");
@@ -3561,7 +3743,7 @@ internal static partial class Program
         outline.DrawToBitmap(rendered, outline.ClientRectangle);
         Check(host.Captures == captures && rendered.GetPixel(33, 93) == source.GetPixel(30, 150),
             "review renders the requested rows in the capture frame without sampling the desktop");
-        using (File.Open(store.PreviewStrip(0).Path, FileMode.Open, FileAccess.Read, FileShare.None))
+        using (File.Open(store.Strips[0].Path, FileMode.Open, FileAccess.Read, FileShare.None))
         {
             Mouse("OnMouseDown", clickY);
             foreach (var delta in new[] { 8, -12, 25, -20 })
@@ -3620,7 +3802,7 @@ internal static partial class Program
         outline.DrawToBitmap(rendered, outline.ClientRectangle);
         Check(rendered.GetPixel(83, 7) == source.GetPixel(80, 4) && rendered.GetPixel(84, 7) == source.GetPixel(81, 4),
             "trim preview preserves native pixels across the old lens area");
-        using (File.Open(store.PreviewStrip(0).Path, FileMode.Open, FileAccess.Read, FileShare.None))
+        using (File.Open(store.Strips[0].Path, FileMode.Open, FileAccess.Read, FileShare.None))
         {
             Key(Keys.Down);
             Tick();
@@ -3915,6 +4097,17 @@ internal static partial class Program
         Check(tools.Items["test/plugin"] is null && tools.Items["translate"] is not null && view.ContextMenuStrip!.Items.Count == 2,
             "preview excludes plugins and keeps built-in translation even with custom F1 order");
         var main = tools.Bounds;
+        Click("step");
+        view.SetZoom(2);
+        view.AutoScrollPosition = new Point(50, 300);
+        Draw(180, 240, 180, 240);
+        Draw(240, 240, 240, 240);
+        var steps = (List<Shape>)typeof(PluginImagePreview).GetField("_shapes", CaptureMembers)!.GetValue(form)!;
+        Check(steps is [StepShape { Number: 1 }, StepShape { Number: 2 }], "image viewer places consecutive steps");
+        Click("copy");
+        Check(sample.A > 0, "step is in the exported image");
+        Click("undo"); Click("undo");
+        Check(steps.Count == 0 || !Button("undo").Enabled, "viewer can undo both steps");
         Click("rect");
         Check(options.Height > 0 && options.Bar.MainBounds.Height == 0 && tools.Bounds == main && Button("rect").Checked,
             "only contextual options expand when selecting a tool");
@@ -4091,10 +4284,12 @@ internal static partial class Program
             g.DrawString("Sample text 456", font, Brushes.Black, 40, 4010);
         }
         var translator = new PreviewTranslator();
+        var marked = false;
         var host = new PluginHostServices(settings, (_, _) => { });
         var changed = false;
         using var form = new PluginImagePreview(input, settings, (output, _) =>
         {
+            marked = output.Image.GetPixel(500, 155).ToArgb() != Color.White.ToArgb();
             changed = false;
             for (var y = 120; y < 200 && !changed; y++)
             for (var x = 40; x < 410; x++)
@@ -4120,23 +4315,57 @@ internal static partial class Program
         using (AppTheme.Override(true)) CheckDockedRow(panel, "translation-dark");
         tools.Items["copy"]!.PerformClick();
         Check(changed, "export includes the visible translation layer");
+        var compare = panel.Controls.OfType<FluentToolbarButton>().Single(b => b.Tag is "对照");
+        compare.PerformClick();
+        Application.DoEvents();
+        var reader = form.Controls.OfType<TranslationComparison>().Single();
+        Check(form.OwnedForms.Length == 0 && view.Bounds.Contains(reader.Bounds) && !panel.Bounds.IntersectsWith(reader.Bounds),
+            "comparison is embedded in the image viewport below its toolbar");
+        tools.Items["copy"]!.PerformClick();
+        Check(!changed, "comparison keeps the original image and does not export the reader");
+        typeof(PluginImagePreview).GetMethod("ProcessCmdKey", CaptureMembers)!.Invoke(form, [new Message(), Keys.Escape]);
+        Check(!reader.Visible && panel.Comparing && panel.Visible && !compare.Selected, "Escape folds comparison without changing mode");
+        tools.Items["copy"]!.PerformClick();
+        Check(!changed, "folding comparison still exports original");
+        var inline = panel.Controls.OfType<FluentToolbarButton>().Single(b => b.Tag is "原位翻译");
+        inline.PerformClick();
+        tools.Items["copy"]!.PerformClick();
+        Check(changed, "leaving comparison restores the inline translation layer");
         using (var snapshot = new Bitmap(form.Width, form.Height))
         {
             form.DrawToBitmap(snapshot, new Rectangle(Point.Empty, form.Size));
             snapshot.Save(Path.Combine(Path.GetDirectoryName(ScrollPluginRoot())!, "preview-ui-checks", "translation.png"));
         }
-        panel.ToggleView();
-        tools.Items["copy"]!.PerformClick();
-        Check(!changed, "show original hides the translation from output");
+        void Press(string name) => typeof(FluentToolbarButton).GetMethod(name, CaptureMembers)!.Invoke(inline,
+            [new MouseEventArgs(MouseButtons.Left, 1, 10, 10, 0)]);
+        var session = (ImageTranslation)typeof(PluginImagePreview).GetField("_translation", CaptureMembers)!.GetValue(form)!;
+        var layer = session.DisplayLayer;
+        Check(layer is not null, "in-place mode has a rendered translation");
+        Press("OnMouseDown");
+        Check(panel.ShowOriginal && session.DisplayLayer is null && session.Layer == layer,
+            "holding inline temporarily hides only the displayed translation");
+        Press("OnMouseUp");
+        Check(!panel.ShowOriginal && session.DisplayLayer == layer && translator.Calls == 2,
+            "release restores the same rendered translation without a new request");
+        Press("OnMouseDown");
+        inline.Capture = false;
+        Check(!panel.ShowOriginal, "lost capture ends original preview");
+        CheckPreviewAnnotations(form, tools, view, panel, session, () => (changed, marked));
+        Check(translator.Calls == 2, "annotation edits reuse the existing translation");
         form.Size = form.MinimumSize;
         Application.DoEvents();
         Check(panel.Controls.Cast<Control>().All(c => panel.ClientRectangle.Contains(c.Bounds)), "narrow translation panel fits");
         CheckDockedRow(panel, "translation-small");
         panel.Controls.OfType<FluentToolbarButton>().Single(b => b.IconId == "close").PerformClick();
         Check(!button.Checked && !panel.Visible && tools.Bottom == view.Top, "closing translation reclaims the options row");
+        tools.Items["step"]!.PerformClick();
         button.PerformClick();
+        Check(panel.Visible && button.Checked && ((ToolStripButton)tools.Items["step"]!).Checked,
+            "starting translation keeps the current annotation tool");
         tools.Items["pen"]!.PerformClick();
-        Check(!panel.Visible && !button.Checked, "switching tools cancels a pending translation");
+        Check(panel.Visible && button.Checked, "switching tools keeps pending translation");
+        button.PerformClick();
+        Check(!panel.Visible && ((ToolStripButton)tools.Items["pen"]!).Checked, "translation closes independently");
         form.Close();
     }
 
@@ -4287,7 +4516,7 @@ internal static partial class Program
                 iconsFit =
                     actions.Select(button => button.Name).SequenceEqual(
                         new[] { "copy", "save", "fit-width", "fit-image", "actual", "zoom-out", "zoom-in",
-                            "crop", "image-reset", "rect", "ellipse", "arrow", "pen", "marker", "mosaic",
+                            "crop", "image-reset", "rect", "ellipse", "arrow", "step", "pen", "marker", "mosaic",
                             "text", "eraser", "undo", "redo", "ocr", "translate", "qr", "pin" }) &&
                     actions.All(button => button.Placement == ToolStripItemPlacement.Main && button.Bounds.Top == actions[0].Bounds.Top) &&
                     Descendants(preview).OfType<PreviewToolbar>().Single().Height == 0 &&
@@ -4541,6 +4770,16 @@ internal static partial class Program
         var original = new Rectangle(200, 200, 300, 200);
         bool Original() => Field<Rectangle>("_selection") == original && shapes is [ArrowShape];
         Drag(200, 200, 500, 400);
+        Key(Keys.N);
+        Drag(245, 245, 245, 245);
+        Drag(350, 300, 350, 300);
+        Check(shapes is [StepShape { Number: 1 }, StepShape { Number: 2 }], "F1 click places consecutive steps");
+        Key(Keys.Control | Keys.Z);
+        Check(shapes is [StepShape { Number: 1 }], "undo removes one step");
+        Key(Keys.Control | Keys.Y);
+        Check(shapes is [StepShape { Number: 1 }, StepShape { Number: 2 }], "redo restores the step number");
+        Key(Keys.Control | Keys.Z);
+        Key(Keys.Control | Keys.Z);
         Key(Keys.A);
         Drag(245, 245, 340, 330);
         Check(Original(), "draw an arrow in the initial selection");
@@ -4702,7 +4941,7 @@ internal static partial class Program
         Check(buttons.Any(button => button.Role == AccessibleRole.PushButton), "capture exposes its toolbar actions to assistive technology");
         Check(buttons.Length == AnnotationBar.BuiltInButtons.Length && buttons.All(button => !string.IsNullOrWhiteSpace(button.Name)),
             "every visible command has an accessible name");
-        Check(buttons[8].State.HasFlag(AccessibleStates.Unavailable), "undo is disabled before any annotation");
+        Check(buttons[Array.FindIndex(AnnotationBar.BuiltInButtons, item => item.Id == "undo")].State.HasFlag(AccessibleStates.Unavailable), "undo is disabled before any annotation");
         var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
         var handler = typeof(CaptureForm).GetMethod("ProcessCmdKey", flags)!;
         bool Key(Keys key) => (bool)handler.Invoke(form, [Message.Create(form.Handle, 0x0100, IntPtr.Zero, IntPtr.Zero), key])!;
@@ -4755,8 +4994,8 @@ internal static partial class Program
         Check(enterProbe.Focused && Key(Keys.Enter) && invoked && !form.IsDisposed,
             "Enter invokes the focused translation action without confirming the capture");
         form.Focus();
-        Check(Key(Keys.Control | Keys.A) && !panel.Visible && shapes is [MarkerShape],
-            "select all closes the stale translation panel and retains annotations");
+        Check(Key(Keys.Control | Keys.A) && panel.Visible && shapes is [MarkerShape],
+            "select all keeps translation open and retains annotations");
         form.Close();
 
         using var ocr = new CaptureForm(screen, CaptureMode.Ocr, settings, selection);
@@ -4774,8 +5013,8 @@ internal static partial class Program
         Application.DoEvents();
 
         var categories = form.Controls.OfType<FluentSettingsLayout.NavigationButton>().OrderBy(category => category.TabIndex).ToArray();
-        var labels = new[] { "常规", "界面", "截屏", "贴图", "输出", "控制", "插件", "更新", "关于" };
-        Check(categories.Length == labels.Length, "all nine preferences categories expose focusable controls");
+        var labels = new[] { "常规", "界面", "截屏", "截屏历史", "贴图", "输出", "控制", "插件", "更新", "关于" };
+        Check(categories.Length == labels.Length, "all ten preferences categories expose focusable controls");
         Check(categories.Select(category => category.AccessibilityObject.Name)
             .SequenceEqual(labels.Select(label => UiText.T(label, "en-US"))), "categories expose localized names in visual order");
         Check(categories.All(category => category.TabStop && category.CanSelect), "every category can receive keyboard focus");
@@ -4788,7 +5027,7 @@ internal static partial class Program
             "the accessible action selects the category exclusively");
         Check(categories[1].AccessibilityObject.State.HasFlag(AccessibleStates.Checked), "selected category exposes its state");
         form.SelectTab(PreferencesForm.PluginsTab);
-        Check(categories[6].Checked && categories.Count(category => category.Checked) == 1,
+        Check(categories[7].Checked && categories.Count(category => category.Checked) == 1,
             "programmatic navigation updates the accessible selection");
 
         var settings = new AppSettings { ToolbarButtonOrder = ["rect", "unavailable", "ellipse", "arrow"] };
@@ -4828,7 +5067,7 @@ internal static partial class Program
             foreach (var control in Descendants(form)) _ = control.Handle;
             form.PerformLayout();
             var navigation = form.Controls.OfType<FluentSettingsLayout.NavigationButton>().ToArray();
-            Check(navigation.Length == 9 && navigation.Any(button => button.Text == UiText.T("插件")) &&
+            Check(navigation.Length == 10 && navigation.Any(button => button.Text == UiText.T("插件")) &&
                 navigation.All(button => form.ClientRectangle.Contains(button.Bounds)), "navigation: " + language.Code);
             Check(Descendants(form).Any(control => control.Text == language.NativeName), "selected language: " + language.Code);
             using var image = new Bitmap(form.ClientSize.Width, form.ClientSize.Height);
@@ -4921,7 +5160,7 @@ internal static partial class Program
                     form.ClientSize = size; Application.DoEvents();
                     Check(controls.SequenceEqual(Descendants(form)), "new preference pages retain controls during resize");
                     var tabs = form.Controls.OfType<FluentSettingsLayout.NavigationButton>().ToArray();
-                    Check(tabs.Length == 9 && tabs.All(t => t.Bottom < form.ClientSize.Height - (int)(34 * scale)), "all nine navigation tabs fit");
+                    Check(tabs.Length == 10 && tabs.All(t => t.Bottom < form.ClientSize.Height - (int)(34 * scale)), "all ten navigation tabs fit");
                     Check(!tabs.Any(a => tabs.Any(b => a != b && a.Bounds.IntersectsWith(b.Bounds))), "plugin navigation does not overlap");
                     var scroller = form.Controls.OfType<Panel>().Single(panel => panel.AutoScroll);
                     Check(!scroller.HorizontalScroll.Visible, $"the preferences page reflows without horizontal scrolling ({tab}, {language.Code}, {scroller.ClientSize}, {scroller.DisplayRectangle}; {string.Join(", ", scroller.Controls.Cast<Control>().OrderByDescending(control => control.Right).Take(3).Select(control => $"{control.GetType().Name} {control.Bounds} {control.Text}"))})");
@@ -5099,10 +5338,26 @@ internal static partial class Program
         Check(Row(title).Controls.OfType<HotkeyKeycaps>().Any(caps => caps.Text == HotkeyDefinitions.Format(Keys.None)), "enabling the plugin adds its shortcut row");
     }
 
-    private static void BundledScrollSmoke()
+    private static void BundledScrollSmoke(bool testHotkey = false)
     {
         var directory = Path.Combine(Path.GetTempPath(), "SnipLite-BundledSmoke-" + Guid.NewGuid().ToString("N"));
-        using var target = new ScrollDemo();
+        using var target = new ScrollDemo { TopMost = true };
+        var area = Screen.PrimaryScreen!.WorkingArea;
+        void PlaceTarget(Form form) => form.Location = new Point(Math.Max(area.Left, area.Right - form.Width - 16), area.Top + 16);
+        PlaceTarget(target);
+        // Wait for the real window to become the hit target before sending any input.
+        static async Task<WindowScrollTarget> WaitForTarget(Form expected, Rectangle region)
+        {
+            var deadline = Environment.TickCount64 + 2500;
+            WindowScrollTarget scroll;
+            do
+            {
+                await Task.Delay(50);
+                scroll = new WindowScrollTarget(region);
+                if (scroll.Window == expected.Handle && scroll.IsAvailable()) return scroll;
+            } while (Environment.TickCount64 < deadline);
+            throw new TimeoutException($"Expected window 0x{expected.Handle:X} at capture point, got {scroll.Description}.");
+        }
         var host = new PluginHostServices(new AppSettings(), (_, _) => { });
         using var manager = new PluginManager(host, () => true,
             Path.Combine(directory, "plugins.json"), Path.Combine(directory, "plugins"));
@@ -5112,51 +5367,129 @@ internal static partial class Program
 
         Exception? failure = null;
         var finished = false;
-        var previewShown = false;
+        var rounds = 0;
         const System.Reflection.BindingFlags fields = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
         using var timer = new System.Windows.Forms.Timer { Interval = 50 };
-        var deadline = System.Diagnostics.Stopwatch.StartNew();
+        var deadline = new System.Diagnostics.Stopwatch();
         timer.Tick += (_, _) =>
         {
             try
             {
-                if (Application.OpenForms.OfType<PluginImagePreview>().FirstOrDefault() is { Visible: true } preview)
-                {
-                    previewShown = true;
-                    timer.Stop();
-                    preview.Close();
-                }
-                else if (!finished && Application.OpenForms.Cast<Form>()
-                    .FirstOrDefault(form => form.GetType().Name == nameof(ScrollCaptureForm)) is { } capture
+                if (deadline.Elapsed > TimeSpan.FromSeconds(14))
+                    throw new TimeoutException("Capture did not release the plugin after presenting the result.");
+                if (Application.OpenForms.Cast<Form>().FirstOrDefault(form => form.GetType().Name == nameof(ScrollCaptureForm)) is { } capture
                     && capture.GetType().GetField("_finish", fields)?.GetValue(capture) is Button { Enabled: true } finish)
                 {
+                    Check(manager.BlocksScreenshots, "active collection blocks nested capture even with prior previews");
+                    if (rounds == 1 && capture.GetType().GetField("_undo", fields)?.GetValue(capture) is not Button { Enabled: true })
+                        return; // The second result must include stitched pixels from the first preview.
                     finished = true;
+                    timer.Stop();
                     finish.PerformClick();
                 }
-                else if (deadline.Elapsed > TimeSpan.FromSeconds(12))
-                    throw new TimeoutException("The bundled plugin did not open the host image preview.");
             }
             catch (Exception error)
             {
                 failure = error;
                 timer.Stop();
                 manager.Cancel();
+                host.CloseResults();
             }
         };
+        async Task Collect(Rectangle selection)
+        {
+            finished = false;
+            deadline.Restart();
+            timer.Start();
+            await manager.ExecuteFromSelectionAsync(command.Id, selection, host);
+            timer.Stop();
+            Check(finished && !manager.IsRunning && !manager.BlocksScreenshots && manager.WhenIdle.IsCompleted,
+                "completed capture releases plugin while result stays open");
+            Check(Application.OpenForms.OfType<PluginImagePreview>().Count() == ++rounds, "each capture gets a separate window");
+        }
         target.Shown += async (_, _) =>
         {
             try
             {
-                var selection = target.RectangleToScreen(new Rectangle(40, 64, 360, 280));
-                timer.Start();
-                await manager.ExecuteFromSelectionAsync(command.Id, selection, host);
+                target.BringToFront();
+                target.Refresh();
+                await Task.Delay(200);
+                var initial = target.RectangleToScreen(new Rectangle(40, 64, 580, 560));
+                Check((await WaitForTarget(target, initial)).Window == target.Handle, "initial capture sees the demo document");
+                await Collect(initial);
+                target.TopMost = false;
+                var preview = Application.OpenForms.OfType<PluginImagePreview>().Single();
+                Check(!preview.Modal && preview.Enabled && preview.Visible && target.Enabled, "preview does not disable any other window");
+                PlaceTarget(preview);
+                if (testHotkey) CheckPreviewHotkey(host, manager, preview);
+                var view = preview.Controls.OfType<ZoomImageViewport>().Single();
+                view.SetZoom(3);
+                view.AutoScrollPosition = Point.Empty;
+                await Task.Delay(150);
+                var selection = view.RectangleToScreen(new Rectangle(40, 48, 500, 380));
+                var scroll = await WaitForTarget(preview, selection);
+                Check(scroll.Window == preview.Handle && scroll.SendWheel(1), "the first result can be targeted by the scroll plugin");
+                await Task.Delay(100);
+                Check(view.AutoScrollPosition.Y < 0, "native scroll input moves the preview");
+                var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                void OpenCapture()
+                {
+                    var settings = new AppSettings { DetectWindows = false, DetectElements = false };
+                    var overlay = new CaptureForm(SystemInformation.VirtualScreen, CaptureMode.Snip, settings, selection)
+                    {
+                        PluginButtons = manager.Commands.Select(c => (c.Id, c.Title.Get(host.Language), c.Icon)).ToArray()
+                    };
+                    overlay.PluginRequested += async (id, area) =>
+                    {
+                        try
+                        {
+                            Check(id == command.Id && area == selection, $"F1 forwards the selected preview region {area} vs {selection}");
+                            await Collect(area);
+                            second.SetResult();
+                        }
+                        catch (Exception ex) { second.SetException(ex); }
+                    };
+                    overlay.Shown += (_, _) => overlay.BeginInvoke(() =>
+                        typeof(CaptureForm).GetMethod("Command", CaptureMembers)!.Invoke(overlay, [command.Id]));
+                    host.ShowScreenshot(overlay);
+                }
+                host.ScreenshotRequested += OpenCapture;
+                try { typeof(PluginImagePreview).GetMethod("ProcessCmdKey", CaptureMembers)!.Invoke(preview, [new Message(), Keys.F1]); }
+                finally { host.ScreenshotRequested -= OpenCapture; }
+                await second.Task.WaitAsync(TimeSpan.FromSeconds(18));
+                var newer = Application.OpenForms.OfType<PluginImagePreview>().Single(f => f != preview);
+                var stitched = (PluginImage)typeof(PluginImagePreview).GetField("_input", fields)!.GetValue(newer)!;
+                Check(stitched.Image.Height > selection.Height, "recapture stitched multiple frames of the old preview");
+                preview.Close();
+                Check(newer.Visible && newer.Enabled && host.ShowingResult, "closing the original leaves the new preview usable");
+                newer.Controls.OfType<ZoomImageViewport>().Single().Refresh();
+                using (var borrowed = new PluginImage(new Bitmap(240, 160)))
+                {
+                    borrowed.Image.SetPixel(5, 10, Color.Blue);
+                    await host.PreviewImageAsync(borrowed, default);
+                    Check(borrowed.Image.GetPixel(5, 10).ToArgb() == Color.Blue.ToArgb(), "public preview keeps caller ownership");
+                }
+                var extra = Application.OpenForms.OfType<PluginImagePreview>().Single(f => f != newer);
+                var snapshot = (PluginImage)typeof(PluginImagePreview).GetField("_input", fields)!.GetValue(extra)!;
+                Check(snapshot.Image.GetPixel(5, 10).ToArgb() == Color.Blue.ToArgb(), "preview survives borrowed image disposal");
+                extra.Close();
+                try { _ = snapshot.Image.Width; Check(false, "preview should release its owned bitmap"); }
+                catch (ArgumentException) { Check(true, "preview released owned bitmap"); }
             }
-            catch (Exception error) { failure = error; }
-            finally { target.Close(); }
+            catch (Exception error) { failure ??= error; }
+            finally { host.CloseResults(); target.Close(); }
         };
         Application.Run(target);
         if (failure is not null) throw failure;
-        Check(finished && previewShown, "the bundled plugin captures from a host selection and opens the host image preview");
+        Check(!host.ShowingResult && !manager.IsRunning, "all preview windows were released");
+        if (testHotkey)
+        {
+            using var input = new PluginImage(new Bitmap(500, 300));
+            using var viewer = host.CreatePreview(input, "SnipLite.png");
+            viewer.Show();
+            Application.DoEvents();
+            CheckPreviewHotkey(host, manager, viewer);
+        }
     }
 
     private static void BundledPlugin()

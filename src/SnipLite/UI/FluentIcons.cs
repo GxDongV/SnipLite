@@ -40,11 +40,11 @@ internal static class FluentIcons
         try { return new FontFamily("Segoe Fluent Icons"); }
         catch (ArgumentException) { return new FontFamily("Segoe MDL2 Assets"); }
     });
-    public static bool Supports(string id) => id is "rect" or "ellipse" or "arrow" or "pen" or "marker" or "eraser" or "text" or "mosaic" or "ocr" or "qr" or "translate" or "undo" or "redo" or "close" or "pin" or "save" or "copy";
+    public static bool Supports(string id) => id is "step" or "rect" or "ellipse" or "arrow" or "pen" or "marker" or "eraser" or "text" or "mosaic" or "ocr" or "qr" or "translate" or "undo" or "redo" or "close" or "pin" or "save" or "copy";
 
-    internal static bool HasIcon(string id) => MaskIndex.ContainsKey(id) || id is "gear" or "settings" or "capture"
+    internal static bool HasIcon(string id) => MaskIndex.ContainsKey(id) || id is "compare" or "step" or "gear" or "settings" or "capture"
         or "fit-width" or "fit-height" or "fill" or "translation-view" or "translation-copy" or "finish"
-        or "scroll-undo" or "scroll-close" or "retry";
+        or "scroll-undo" or "scroll-close" or "retry" or "power";
 
     private static readonly Rectangle[] ToolbarMasks = new Rectangle[MaskIndex.Count];
     private sealed record Artwork(Rectangle Bounds);
@@ -83,6 +83,19 @@ internal static class FluentIcons
 
     internal static void DrawToolbarIcon(Graphics g, string id, Rectangle button, float scale, Color color, Image? plugin = null)
     {
+        if (id == "modebrush" && plugin is null)
+        {
+            // The atlas tile has a flat top. Keep the whole stroke inside a 16-unit circle.
+            var state = g.Save();
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            using var pen = new Pen(color, 2 * scale);
+            var radius = 7 * scale;
+            g.DrawEllipse(pen, button.Left + button.Width / 2f - radius, button.Top + button.Height / 2f - radius,
+                2 * radius, 2 * radius);
+            g.Restore(state);
+            return;
+        }
         Rectangle ink;
         if (plugin is Bitmap bitmap)
             ink = PluginArtwork.GetValue(bitmap, static image =>
@@ -116,6 +129,29 @@ internal static class FluentIcons
 
     public static void Draw(Graphics g, string id, RectangleF bounds, Color color)
     {
+        if (id == "compare")
+        {
+            var unit = bounds.Width / 20f;
+            using var line = new Pen(color, 1.4f * unit);
+            var box = RectangleF.Inflate(bounds, 2 * -unit, 3 * -unit);
+            using var frame = FluentDrawing.Rounded(box, 2 * unit);
+            g.DrawPath(line, frame);
+            g.DrawLine(line, box.Left + box.Width / 2, box.Top, box.Left + box.Width / 2, box.Bottom);
+            return;
+        }
+        if (id == "step")
+        {
+            var stepState = g.Save();
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var s = bounds.Height / 22f;
+            using var pen = new Pen(color, 1.55f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            g.TranslateTransform(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2);
+            g.DrawEllipse(pen, -7.3f * s, -7.3f * s, 14.6f * s, 14.6f * s);
+            g.DrawLine(pen, -1.8f * s, -2 * s, .5f * s, -3.5f * s);
+            g.DrawLine(pen, .5f * s, -3.5f * s, .5f * s, 3.5f * s);
+            g.Restore(stepState);
+            return;
+        }
         if (id is "gear" or "settings")
         {
             using var font = new Font(SettingsFont.Value, bounds.Height, GraphicsUnit.Pixel);
@@ -144,6 +180,10 @@ internal static class FluentIcons
             switch (id)
             {
                 case "capture": Corners(); Line(9, 15, 15, 9); break;
+                case "power":
+                    g.DrawArc(pen, 3, 3, 18, 18, -58, 296);
+                    Line(12, 2.5f, 12, 12);
+                    break;
                 case "fit-width":
                 case "fit-height":
                     if (id == "fit-width")
@@ -231,7 +271,7 @@ internal static class FluentIcons
         "显示锚点" or "页边距" => "anchors",
         "放大镜中显示遮罩" => "magnifier-mask",
         "放大镜中显示锚点" or "自动检测界面元素" or "使用截屏时的位置" => "target",
-        "显示全屏十字线" or "复制坐标（截图中）" => "crosshair",
+        "显示全屏十字线" or "显示单像素准心" or "复制坐标（截图中）" => "crosshair",
         "显示快捷键提示" or "在右键菜单显示助记键" or "启用全局快捷键" => "keyboard",
         "自动检测窗口" or "贴出新图片时激活" => "window",
         "隐藏 1×1 提示" or "预览" or "隐藏 / 显示所有贴图" => "eye",

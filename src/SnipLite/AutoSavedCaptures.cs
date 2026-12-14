@@ -10,8 +10,8 @@ namespace SnipLite;
 /// <summary>Tracks auto-save outputs independently of the screenshot filenames and user settings.</summary>
 internal sealed class AutoSavedCaptures(string indexDirectory)
 {
-    private record Entry(string Name, DateTime SavedAt, DateTime CreatedAt, DateTime LastWrite, long Length, string Hash);
-    private static readonly AutoSavedCaptures UserStore = new(Path.Combine(
+    internal record Entry(string Name, DateTime SavedAt, DateTime CreatedAt, DateTime LastWrite, long Length, string Hash);
+    internal static readonly AutoSavedCaptures UserStore = new(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SnipLite", "auto-save-retention"));
     private readonly object _indexLock = new();
 
@@ -40,6 +40,61 @@ internal sealed class AutoSavedCaptures(string indexDirectory)
         catch (Exception ex) when (IsFileError(ex)) { AppLog.Write("无法记录自动保存截图", ex); }
     }
 
+    private static bool Matches(FileInfo file, Entry entry) =>
+        file.Exists && (file.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) == 0 &&
+        file.CreationTimeUtc == entry.CreatedAt && file.LastWriteTimeUtc == entry.LastWrite && file.Length == entry.Length;
+
+    internal Entry[] ListSaved(string folder)
+    {
+        folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        List<Entry> entries;
+        lock (_indexLock) entries = ReadIndex(IndexPath(folder));
+        return entries.Where(e => IsPngName(e.Name) && Matches(new FileInfo(Path.Combine(folder, e.Name)), e))
+            .OrderByDescending(e => e.SavedAt).ToArray();
+    }
+
+    internal static Bitmap Load(string folder, Entry entry)
+    {
+        var file = new FileInfo(Path.Combine(folder, entry.Name));
+        if (!IsPngName(entry.Name) || !Matches(file, entry)) throw new IOException(UiText.T("文件已更改或移除"));
+        using var stream = file.OpenRead();
+        if (Convert.ToHexString(SHA256.HashData(stream)) != entry.Hash) throw new IOException(UiText.T("文件已更改或移除"));
+        stream.Position = 0;
+        using var image = new Bitmap(stream);
+        return new Bitmap(image);
+    }
+
+    internal int DeleteSaved(string folder, IEnumerable<Entry> selection)
+    {
+        var index = IndexPath(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)));
+        var requested = selection.ToHashSet();
+        List<Entry> entries;
+        lock (_indexLock) entries = ReadIndex(index);
+        var removed = new HashSet<Entry>();
+        foreach (var entry in entries.Where(requested.Contains))
+        {
+            if (!IsPngName(entry.Name)) continue;
+            try
+            {
+                if (DeleteIfUnchanged(Path.Combine(folder, entry.Name), entry)) removed.Add(entry);
+            }
+            catch (Exception ex) when (IsFileError(ex) || ex is Win32Exception) { AppLog.Write("无法删除自动保存截图", ex); }
+        }
+        Forget(index, removed);
+        return removed.Count;
+    }
+
+    private void Forget(string index, HashSet<Entry> removed)
+    {
+        if (removed.Count == 0) return;
+        lock (_indexLock)
+        {
+            var current = ReadIndex(index);
+            current.RemoveAll(removed.Contains);
+            WriteIndex(index, current);
+        }
+    }
+
     internal void Apply(string folder, AutoSaveRetentionMode mode, int limit, DateTime now)
     {
         if (limit < 1 || mode is not (AutoSaveRetentionMode.Count or AutoSaveRetentionMode.Days)) return;
@@ -66,8 +121,7 @@ internal sealed class AutoSavedCaptures(string indexDirectory)
                 var file = new FileInfo(Path.Combine(folder, entry.Name));
                 try
                 {
-                    if ((file.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0 ||
-                        file.CreationTimeUtc != entry.CreatedAt || file.LastWriteTimeUtc != entry.LastWrite || file.Length != entry.Length)
+                    if (!Matches(file, entry))
                     {
                         removed.Add(entry);
                         continue;
@@ -82,15 +136,7 @@ internal sealed class AutoSavedCaptures(string indexDirectory)
                 catch (Exception ex) when (IsFileError(ex) || ex is Win32Exception) { AppLog.Write("无法清理自动保存截图", ex); }
             }
 
-            if (removed.Count > 0)
-            {
-                lock (_indexLock)
-                {
-                    var current = ReadIndex(index);
-                    current.RemoveAll(removed.Contains);
-                    WriteIndex(index, current);
-                }
-            }
+            Forget(index, removed);
         }
         catch (Exception ex) when (IsFileError(ex)) { AppLog.Write("无法清理自动保存截图", ex); }
     }
@@ -99,7 +145,7 @@ internal sealed class AutoSavedCaptures(string indexDirectory)
         !string.IsNullOrEmpty(name) && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0
         && string.Equals(Path.GetExtension(name), ".png", StringComparison.OrdinalIgnoreCase);
 
-    private static void DeleteIfUnchanged(string path, Entry entry)
+    private static bool DeleteIfUnchanged(string path, Entry entry)
     {
         const uint readAndDelete = 0x80010000; // GENERIC_READ | DELETE
         const uint openReparsePoint = 0x00200000;
@@ -107,19 +153,20 @@ internal sealed class AutoSavedCaptures(string indexDirectory)
         if (handle.IsInvalid)
         {
             var error = Marshal.GetLastPInvokeError();
-            if (error is 2 or 3) return; // The file was removed since enumeration.
+            if (error is 2 or 3) return false; // The file was removed since enumeration.
             throw new Win32Exception(error);
         }
 
         using var stream = new FileStream(handle, FileAccess.Read);
         if ((File.GetAttributes(handle) & FileAttributes.ReparsePoint) != 0 ||
             File.GetCreationTimeUtc(handle) != entry.CreatedAt || File.GetLastWriteTimeUtc(handle) != entry.LastWrite ||
-            stream.Length != entry.Length || Convert.ToHexString(SHA256.HashData(stream)) != entry.Hash) return;
+            stream.Length != entry.Length || Convert.ToHexString(SHA256.HashData(stream)) != entry.Hash) return false;
 
         // Delete the verified file through its open handle, even if a path has changed.
         const int fileDispositionInfo = 4;
         if (!SetFileInformationByHandle(handle, fileDispositionInfo, [1], 1))
             throw new Win32Exception(Marshal.GetLastPInvokeError());
+        return true;
     }
 
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]

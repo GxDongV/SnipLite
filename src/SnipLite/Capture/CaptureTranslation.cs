@@ -11,6 +11,10 @@ internal sealed partial class CaptureForm
     {
         if (_translation is not null) return;
         _translation = new ImageTranslation(_settings, Ui, _bar.Typography, () => Invalidate(_selection), TranslateSelectionAsync);
+        _translation.Panel.ComparisonArea = () => _selection;
+        _translation.Panel.ComparisonViewport = () => LocalTarget(Screen.FromRectangle(RectangleToScreen(_selection)).WorkingArea);
+        _translation.Panel.ComparisonObstacle = () => Rectangle.Union(_bar.Bounds, _translation.Panel.Bounds);
+        _translation.Panel.ComparisonRows = () => new(_bar.MainBounds, _bar.OptionsBounds, _bar.MessageBounds);
         _translation.Panel.MenuOpening += menu =>
         {
             _optionMenus.Add(menu);
@@ -19,7 +23,9 @@ internal sealed partial class CaptureForm
         Controls.Add(_translation.Panel);
     }
 
-    private async Task TranslateSelectionAsync()
+    private Task TranslateSelectionAsync() => TranslateSelectionAsync(0);
+
+    private async Task TranslateSelectionAsync(int delayMs)
     {
         if (!_hasSelection || _recognitionBusy || _ocrMode || _finished) return;
         CommitText();
@@ -32,16 +38,19 @@ internal sealed partial class CaptureForm
         _bar.TranslationMode = true;
         _bar.Status = "";
         _showMagnifier = false;
+        UpdateCrosshair();
         var work = _translation.StartAsync(() => _screenshot.Clone(crop, System.Drawing.Imaging.PixelFormat.Format32bppArgb),
-            Services.RecognizeTextAsync);
+            Services.RecognizeTextAsync, delayMs);
         Invalidate();
         await work;
         if (!IsDisposed && !_finished) { UpdateCursor(); Invalidate(); }
     }
 
-    private void DrawTranslationOverlay(Graphics graphics, Point offset)
+    private void DrawTranslationOverlay(Graphics graphics, Point offset, bool display = false)
     {
-        if (Crop == _translationCrop && _translation?.Layer is { } layer)
+        if (Crop != _translationCrop || _translation is null) return;
+        if (display) _translation.DrawHighlight(graphics, _translationCrop);
+        if ((display ? _translation.DisplayLayer : _translation.Layer) is { } layer)
             graphics.DrawImageUnscaled(layer, _translationCrop.X + offset.X, _translationCrop.Y + offset.Y);
     }
 
@@ -50,13 +59,14 @@ internal sealed partial class CaptureForm
         if (!TranslationVisible) return;
         var bounds = new Rectangle(_bar.MainBounds.Left, _bar.AttachedPanelTop, _bar.MainBounds.Width, _translationPanel!.Height);
         if (_translationPanel.Bounds != bounds) _translationPanel.Bounds = bounds;
+        _translationPanel.ArrangeComparison();
     }
 
     private void RefreshTranslationSelection()
     {
         if (!TranslationVisible) return;
         if (!_hasSelection) CloseTranslation();
-        else if (Crop != _translationCrop) _ = TranslateSelectionAsync();
+        else if (Crop != _translationCrop) _ = TranslateSelectionAsync(180);
     }
 
     private void CloseTranslation()

@@ -4,6 +4,7 @@ namespace SnipLite;
 
 internal enum CaptureAction { Copy, Pin, QuickSave, None }
 internal enum AutoSaveRetentionMode { KeepAll, Count, Days }
+internal enum OcrCompletion { Show, Copy, CopyAndExit }
 internal enum PointerGesture { None, LeftDoubleClick, MiddleClick, RightClick, LeftClick }
 internal sealed record MouseBinding(Keys Modifiers, PointerGesture Gesture);
 
@@ -19,7 +20,9 @@ internal sealed partial class AppSettings
     public bool StartAsAdministrator { get; set; }
     public bool AutoBackup { get; set; } = true;
     public bool KeepResponsive { get; set; } = true;
+    // Retained for older profiles that opted out of the extended commands.
     public bool EnhancedTrayMenu { get; set; } = true;
+    public Dictionary<string, bool> TrayMenuVisibility { get; set; } = new(StringComparer.Ordinal);
     public HashSet<string> HiddenToolbarButtons { get; set; } = new(StringComparer.Ordinal);
     public string[] ToolbarButtonOrder { get; set; } = [];
     public string LogLevel { get; set; } = "Normal";
@@ -38,10 +41,12 @@ internal sealed partial class AppSettings
     public int CaptureMaskColor { get; set; } = Color.Black.ToArgb();
     public bool CaptureAnchors { get; set; } = true;
     public int CaptureAnchorColor { get; set; } = Color.White.ToArgb();
+    public bool ShowMagnifierReticle { get; set; } = true;
     public bool MagnifierMask { get; set; } = true;
     public bool MagnifierBorder { get; set; } = true;
     public bool MagnifierAnchors { get; set; }
     public bool CaptureShortcutHints { get; set; } = true;
+    public bool KeepSelectionAspectRatio { get; set; }
     public bool DetectWindows { get; set; } = true;
     public bool DetectElements { get; set; } = true;
     public bool HideOnePixelHint { get; set; } = true;
@@ -65,6 +70,14 @@ internal sealed partial class AppSettings
     public bool EnterExit { get; set; } = true;
     internal CaptureAction ToolbarEnterAction =>
         !EnterExit && EnterAction is CaptureAction.Copy or CaptureAction.Pin ? CaptureAction.None : EnterAction;
+    public bool PreferTranslationComparison { get; set; }
+    public OcrCompletion CaptureOcrCompletion { get; set; }
+    public bool PinAutoOcr { get; set; } = true;
+    public bool PinDirectTextSelection { get; set; } = true;
+    public Keys PinTextModifier { get; set; } = Keys.Control;
+    internal bool CanSelectPinText(Keys modifiers) =>
+        modifiers == PinTextModifier || (PinDirectTextSelection && modifiers == Keys.None);
+
     public bool CopyAndExitAfterCapture { get; set; }
     public bool PinShadow { get; set; } = true;
     public int PinShadowColor { get; set; } = Color.Black.ToArgb();
@@ -108,6 +121,7 @@ internal sealed partial class AppSettings
     [JsonIgnore] internal Keys RegisteredMouseThroughHotkey { get; set; }
     public Keys CopyCoordinatesHotkey { get; set; } = Keys.Control | Keys.Shift | Keys.C;
     public Keys TranslationHotkey { get; set; } = Keys.Control | Keys.Alt | Keys.T;
+    public Keys QuickOcrHotkey { get; set; } = Keys.None;
     public Keys OcrHotkey { get; set; } = Keys.Control | Keys.Alt | Keys.O;
     public Keys QrHotkey { get; set; } = Keys.Control | Keys.Alt | Keys.Q;
     public Keys PinZoomModifiers { get; set; } = Keys.None;
@@ -127,12 +141,15 @@ internal sealed partial class AppSettings
     }
     private void NormalizePreferences()
     {
+        TrayMenuVisibility = new(TrayMenuVisibility ?? [], StringComparer.Ordinal);
         HiddenToolbarButtons = new(HiddenToolbarButtons ?? [], StringComparer.Ordinal);
         ToolbarButtonOrder = (ToolbarButtonOrder ?? []).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToArray();
         DisplayLanguage = Localization.LanguageService.NormalizePreference(DisplayLanguage);
         if (!Enum.IsDefined(OcrEngine)) OcrEngine = OcrEngineKind.SimdPaddle;
         TranslationSourceLanguage = TranslationLanguages.Normalize(TranslationSourceLanguage, allowAuto: true, "en");
         TranslationTargetLanguage = TranslationLanguages.Normalize(TranslationTargetLanguage, allowAuto: false, "zh-CN");
+        if (!Enum.IsDefined(CaptureOcrCompletion)) CaptureOcrCompletion = OcrCompletion.Show;
+        if (PinTextModifier is not (Keys.Control or Keys.Alt or Keys.Shift)) PinTextModifier = Keys.Control;
         if (!Enum.IsDefined(TranslationProvider)) TranslationProvider = TranslationProviderKind.Bing;
         InterfaceFontSize = Math.Clamp(InterfaceFontSize, 7, 24);
         TextImageFontSize = Math.Clamp(TextImageFontSize, 6, 100);

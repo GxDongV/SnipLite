@@ -58,23 +58,43 @@ internal static class TranslationLanguages
 
 internal sealed record TranslationResult(string Text, string? DetectedLanguage);
 
-internal enum TranslationProviderKind { Google, Microsoft, Bing, MyMemory }
+internal enum TranslationProviderKind
+{
+    Google, Microsoft, Bing, MyMemory, DeepSeek, OpenAICompatible,
+    OpenAI, Qwen, GLM, Kimi, Gemini, AzureOpenAI, Claude, Ollama, LMStudio
+}
 
 internal static class TranslationProviders
 {
     public static readonly (TranslationProviderKind Kind, string Label)[] Choices =
-    {
+    [
+        .. AiProviders.All.Select(p => (p.Kind, p.Label)),
         (TranslationProviderKind.Bing, "必应网页翻译"),
         (TranslationProviderKind.Google, "Google"),
         (TranslationProviderKind.MyMemory, "MyMemory"),
         (TranslationProviderKind.Microsoft, "Microsoft Azure")
-    };
+    ];
+
+    internal static void ShowChoices(Button owner, TranslationProviderKind selected,
+        Action<TranslationProviderKind> choose, int minimumWidth = 0, Action<ContextMenuStrip>? opening = null,
+        bool configuredOnly = false)
+    {
+        var choices = configuredOnly ? Choices.Where(c => c.Kind == selected
+            || AiProviders.Find(c.Kind)?.Store.IsConfigured != false).ToArray() : Choices;
+        var standardStart = Array.FindIndex(choices, c => AiProviders.Find(c.Kind) == null);
+        var groups = new Dictionary<int, string> { [standardStart] = UiText.T("普通翻译") };
+        if (standardStart > 0) groups[0] = UiText.T("AI 翻译");
+        FluentChooser.Show(owner, owner.ClientRectangle, choices.Select(c => UiText.T(c.Label)).ToArray(),
+            Array.FindIndex(choices, c => c.Kind == selected), index => choose(choices[index].Kind),
+            minimumWidth, opening, groupTitles: groups);
+    }
 
     public static string Label(TranslationProviderKind kind)
-        => UiText.T(Choices.FirstOrDefault(choice => choice.Kind == kind).Label ?? Choices[0].Label);
+        => UiText.T(Choices.FirstOrDefault(choice => choice.Kind == kind).Label ?? Choices.First(choice => choice.Kind == TranslationProviderKind.Bing).Label);
 
     public static ITranslationProvider Create(TranslationProviderKind kind) => kind switch
     {
+        _ when AiProviders.Find(kind) is { } ai => new AiTranslationProvider(ai),
         TranslationProviderKind.Google => new GooglePublicTranslationProvider(),
         TranslationProviderKind.Microsoft => new MicrosoftTranslationProvider(),
         TranslationProviderKind.MyMemory => new MyMemoryTranslationProvider(),
@@ -100,28 +120,25 @@ internal sealed class GooglePublicTranslationProvider : ITranslationProvider
     public async Task<TranslationResult> TranslateAsync(string text, string source, string target, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(text)) throw new InvalidOperationException(UiText.T("没有识别到可翻译的文字，请调整选区后重试。"));
-        if (text.Length > 12_000) throw new InvalidOperationException(UiText.T("文字较多，请缩小截图选区后翻译（最多 12000 字符）。"));
         source = TranslationLanguages.Normalize(source, true, "en");
         target = TranslationLanguages.Normalize(target, false, "zh-CN");
         cancellationToken.ThrowIfCancellationRequested();
         if (source == target) return new(text, source);
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(35));
         try
         {
             var translated = new StringBuilder();
             string? detected = null;
-            foreach (var (chunk, separator) in SplitText(text))
+            foreach (var (chunk, separator) in TranslationChunks.SplitText(text))
             {
                 if (string.IsNullOrWhiteSpace(chunk)) { translated.Append(separator); continue; }
                 var url = "https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&ie=UTF-8&oe=UTF-8"
                     + $"&sl={Uri.EscapeDataString(source)}&tl={Uri.EscapeDataString(target)}&q={Uri.EscapeDataString(chunk)}";
-                using var response = await _client.GetAsync(url, timeout.Token).ConfigureAwait(false);
+                using var response = await _client.GetAsync(url, cancellationToken).ConfigureAwait(false);
                 if (response.StatusCode == HttpStatusCode.TooManyRequests)
                     throw new InvalidOperationException(UiText.T("翻译请求过于频繁，请稍后重试。"));
                 if (!response.IsSuccessStatusCode)
                     throw new InvalidOperationException(UiText.T("翻译服务暂时不可用，请稍后重试。"));
-                var json = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+                var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
                 var result = ParseResponse(json);
                 translated.Append(result.Text).Append(separator);
                 detected ??= result.DetectedLanguage;
@@ -150,26 +167,29 @@ internal sealed class GooglePublicTranslationProvider : ITranslationProvider
         var detected = root.GetArrayLength() > 2 && root[2].ValueKind == JsonValueKind.String ? root[2].GetString() : null;
         return new(text.ToString(), detected);
     }
+}
 
+internal static class TranslationChunks
+{
     // Keep short paragraphs intact; split unusually long ones at whitespace and never inside a surrogate pair.
-    internal static IEnumerable<(string Text, string Separator)> SplitText(string text)
+    internal static IEnumerable<(string Text, string Separator)> SplitText(string text, int chunkSize = 600)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(chunkSize, 2);
         var offset = 0;
         while (offset < text.Length)
         {
-            var end = Math.Min(offset + 600, text.Length);
+            var end = Math.Min(offset + chunkSize, text.Length);
             if (end < text.Length)
             {
                 var split = end;
-                while (split > offset + 300 && !char.IsWhiteSpace(text[split - 1])) split--;
-                if (split > offset + 300) end = split;
+                while (split > offset + chunkSize / 2 && !char.IsWhiteSpace(text[split - 1])) split--;
+                if (split > offset + chunkSize / 2) end = split;
                 if (char.IsHighSurrogate(text[end - 1])) end--;
             }
             var raw = text[offset..end];
             var trimmed = raw.TrimEnd();
             var trailing = raw[trimmed.Length..];
-            if (trimmed.Length > 0) yield return (trimmed, trailing);
-            else yield return ("", trailing);
+            yield return (trimmed, trailing);
             offset = end;
         }
     }

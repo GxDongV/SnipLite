@@ -148,7 +148,7 @@ internal sealed partial class CaptureForm
             if (_draggedCopy is null)
             {
                 _draggedCopy = drag.Original.Clone();
-                _shapes.Add(_draggedCopy);
+                _bar.Steps.Add(_shapes, _draggedCopy);
                 SelectAnnotation(_draggedCopy);
             }
             shape = _draggedCopy;
@@ -176,7 +176,7 @@ internal sealed partial class CaptureForm
         else
         {
             var resized = ResizeAnnotation(bounds, drag.Handle, dx, dy, constrain && CanConstrainAnnotationResize,
-                preserveRatio: shape is TextShape);
+                preserveRatio: shape is TextShape or StepShape);
             AnnotationGeometry.Transform(shape, drag.Original, bounds, resized);
         }
         InvalidateAnnotations();
@@ -219,7 +219,8 @@ internal sealed partial class CaptureForm
         {
             _bar.Color = shape.Color;
             _bar.Fill = shape.Fill;
-            if (shape is MarkerShape marker)
+            if (shape is StepShape step) _bar.LoadStep(step, Ui);
+            else if (shape is MarkerShape marker)
             {
                 _bar.MarkerWidth = shape.Width / Ui;
                 _bar.MarkerOpacity = marker.Opacity;
@@ -274,7 +275,7 @@ internal sealed partial class CaptureForm
             var shape = copied.Clone();
             AnnotationGeometry.Transform(shape, copied, bounds, target);
             SaveUndo();
-            _shapes.Add(shape);
+            _bar.Steps.Add(_shapes, shape);
             ActivateTool(AnnotationGeometry.Tool(shape));
             SelectAnnotation(shape);
             InvalidateAnnotations();
@@ -283,7 +284,7 @@ internal sealed partial class CaptureForm
         if (keys == Keys.Delete && selected is not null)
         {
             SaveUndo();
-            _shapes.Remove(selected);
+            _bar.Steps.Remove(_shapes, selected);
             SelectAnnotation(null);
             InvalidateAnnotations();
             return true;

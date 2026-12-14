@@ -34,6 +34,7 @@ internal sealed partial class PluginImagePreview
     {
         if (_cropPanel.Selection is null)
         {
+            CloseTranslation();
             SetTool(ToolKind.None);
             _beforeCrop = (_viewport.FitMode, _viewport.Zoom, _viewport.AutoScrollPosition);
             _cropPanel.Begin(_retained);

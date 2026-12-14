@@ -46,6 +46,17 @@ public interface IPluginSettingsUi
     CheckBox CreateSettingsToggle(bool value);
 }
 
+/// <summary>Host-rendered settings window and animated single-choice cards.</summary>
+public interface IPluginVisualSettingsUi
+{
+    Form CreateSettingsWindow(string title);
+
+    /// <summary>The draw callback receives the item index, graphics, physical preview bounds and
+    /// elapsed milliseconds (-1 for an idle thumbnail). The host owns animation and interaction.</summary>
+    Control CreatePreviewGrid(string[] labels, int selected, Action<int, Graphics, Rectangle, int> draw,
+        Action<int> changed);
+}
+
 /// <summary>Optional access to the host's shared interface icons.</summary>
 public interface IPluginIconUi
 {

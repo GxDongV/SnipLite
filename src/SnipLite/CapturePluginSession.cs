@@ -27,7 +27,7 @@ internal sealed partial class CaptureForm
         var work = Screen.FromRectangle(bar).WorkingArea;
         panel.Location = new Point(
             Math.Clamp(bar.Left, work.Left, Math.Max(work.Left, work.Right - panel.Width)),
-            Math.Clamp(bar.Bottom + Math.Max(4, DeviceDpi / 24), work.Top, Math.Max(work.Top, work.Bottom - panel.Height)));
+            Math.Clamp(PointToScreen(new Point(0, _bar.AttachedPanelTop)).Y, work.Top, Math.Max(work.Top, work.Bottom - panel.Height)));
     }
 
     private void SetPluginLive(bool live)
@@ -117,9 +117,10 @@ internal sealed partial class CaptureForm
             var dynamic = _recordingLive && (_current is MosaicShape || _shapes.Exists(shape => shape is MosaicShape));
             if (dynamic) _annotationDirty = true;
             var layer = GetAnnotationLayer(crop);
+            destination.Offset(_annotationBounds.Left - crop.Left, _annotationBounds.Top - crop.Top);
             if (damage is { } clip)
             {
-                var tile = Rectangle.Intersect(clip, new Rectangle(destination, crop.Size));
+                var tile = Rectangle.Intersect(clip, new Rectangle(destination, layer.Size));
                 if (tile.Width > 0 && tile.Height > 0)
                     graphics.DrawImage(layer, tile, tile.X - destination.X, tile.Y - destination.Y, tile.Width, tile.Height, GraphicsUnit.Pixel);
             }
@@ -157,7 +158,9 @@ internal sealed partial class CaptureForm
             if (!dynamic && _liveHasAnnotations && _annotationLayer is { } layer)
             {
                 using var target = Graphics.FromImage(frame);
-                target.DrawImageUnscaled(layer, Point.Empty);
+                // A frame can arrive before the first full live repaint.
+                target.DrawImageUnscaled(layer, _annotationBounds.Left - _annotationCrop.Left,
+                    _annotationBounds.Top - _annotationCrop.Top);
             }
         }
 

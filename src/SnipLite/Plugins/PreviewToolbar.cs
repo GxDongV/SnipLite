@@ -33,6 +33,7 @@ internal sealed class PreviewToolbar : Control
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
+        Bar.NumberEditor?.Finish();
         base.OnMouseDown(e);
         if (e.Button != MouseButtons.Left) return;
         Bar.PressedItem = Bar.HitTest(e.Location);
@@ -50,7 +51,7 @@ internal sealed class PreviewToolbar : Control
             return;
         }
         var item = Bar.HitTest(e.Location);
-        Cursor = item is null ? Cursors.Default : Cursors.Hand;
+        Cursor = item switch { null => Cursors.Default, "stepstart" => Cursors.IBeam, _ => Cursors.Hand };
         var hint = item switch
         {
             "close" => UiText.T("Esc 关闭"),
@@ -61,6 +62,12 @@ internal sealed class PreviewToolbar : Control
         Bar.HoveredItem = item;
         _hint.SetToolTip(this, hint);
         Invalidate();
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        if (Bar.NumberEditor?.Wheel(e.Location, e.Delta) != true) { base.OnMouseWheel(e); return; }
+        if (e is HandledMouseEventArgs handled) handled.Handled = true;
     }
 
     protected override void OnMouseLeave(EventArgs e)

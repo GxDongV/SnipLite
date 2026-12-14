@@ -19,8 +19,6 @@ internal sealed class MicrosoftTranslationProvider(
         cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(text))
             throw new InvalidOperationException(UiText.T("没有识别到可翻译的文字，请调整选区后重试。"));
-        if (text.Length > 12_000)
-            throw new InvalidOperationException(UiText.T("文字较多，请缩小截图选区后翻译（最多 12000 字符）。"));
         source = TranslationLanguages.Normalize(source, true, "en");
         target = TranslationLanguages.Normalize(target, false, "zh-CN");
         var settings = credentials ?? MicrosoftTranslatorCredentials.Load();
@@ -31,6 +29,25 @@ internal sealed class MicrosoftTranslationProvider(
         var url = "https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&to="
             + Uri.EscapeDataString(ToMicrosoftCode(target));
         if (source != "auto") url += "&from=" + Uri.EscapeDataString(ToMicrosoftCode(source));
+        var translated = new StringBuilder();
+        string? detected = null;
+        foreach (var (chunk, separator) in TranslationChunks.SplitText(text, chunkSize: 10_000))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (chunk.Length > 0)
+            {
+                var result = await TranslateChunkAsync(url, chunk, source, settings, cancellationToken).ConfigureAwait(false);
+                translated.Append(result.Text);
+                detected ??= result.DetectedLanguage;
+            }
+            translated.Append(separator);
+        }
+        return new(translated.ToString(), detected);
+    }
+
+    private async Task<TranslationResult> TranslateChunkAsync(string url, string text, string source,
+        MicrosoftTranslatorCredentials settings, CancellationToken cancellationToken)
+    {
         using var request = new HttpRequestMessage(HttpMethod.Post, url)
         {
             Content = new StringContent(JsonSerializer.Serialize(new[] { new { Text = text } }), Encoding.UTF8, "application/json")

@@ -5,7 +5,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <EnableDynamicLoading>true</EnableDynamicLoading>
-    <Version>0.1.22</Version>
+    <Version>0.1.23</Version>
+    <PackageLicenseExpression>MPL-2.0</PackageLicenseExpression>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../SnipLite.Plugin.Abstractions/SnipLite.Plugin.Abstractions.csproj" Private="false" ExcludeAssets="runtime" />

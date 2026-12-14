@@ -14,6 +14,44 @@ internal static class SimdOcr
     // Run one inference at a time; canceled waiters can leave without loading models.
     private static readonly SemaphoreSlim Gate = new(1, 1);
     private static PaddleOcrAll? _engine;
+    internal static event Action? EngineReleased;
+    internal static bool IsBusy => Gate.CurrentCount == 0;
+    // Keep the model through a short burst (including consecutive long-image tiles).
+    private const int IdleMilliseconds = 300;
+    private static long _lastUse;
+    private static readonly System.Threading.Timer Expiry = new(_ =>
+    {
+        try
+        {
+            if (!TryReleaseIdle(IdleMilliseconds)) return;
+            // Return dead model data even if a pin remains visible. The tray can
+            // compact the remaining heap once interactive work has finished.
+            GC.Collect(2, GCCollectionMode.Forced, blocking: false);
+            EngineReleased?.Invoke();
+        }
+        catch (Exception ex) { AppLog.Write("OCR idle cleanup", ex); }
+    }, null, Timeout.Infinite, Timeout.Infinite);
+
+    internal static bool TryReleaseIdle(int delay)
+    {
+        if (!Gate.Wait(0)) return false;
+        try
+        {
+            // An old callback may already be queued when a newer request resets the timer.
+            if (_engine is null) return false;
+            var remaining = delay - (Environment.TickCount64 - _lastUse);
+            if (remaining > 0)
+            {
+                Expiry.Change((int)remaining, Timeout.Infinite);
+                return false;
+            }
+            var engine = _engine;
+            _engine = null;
+            engine.Dispose();
+            return true;
+        }
+        finally { Gate.Release(); }
+    }
 
     public static async Task<OcrDocument> RecognizeAsync(Bitmap source, CancellationToken cancellationToken = default)
     {
@@ -37,6 +75,13 @@ internal static class SimdOcr
                 // Bound exceptionally large selections. Normal screenshots retain their pixels.
                 var scale = Math.Min(1d, Math.Min(4096d / Math.Max(source.Width, source.Height),
                     Math.Sqrt(16_000_000d / ((long)source.Width * source.Height))));
+                if (scale == 1 && source.PixelFormat is PixelFormat.Format32bppArgb or PixelFormat.Format32bppRgb &&
+                    RunOnBitmap(_engine, source, cancellationToken, requireOpaque: true) is { } direct)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return ToDocument(direct, source.Size, source.Size);
+                }
+
                 using var bitmap = new Bitmap(Math.Max(1, (int)Math.Round(source.Width * scale)),
                     Math.Max(1, (int)Math.Round(source.Height * scale)), PixelFormat.Format32bppArgb);
                 using (var graphics = Graphics.FromImage(bitmap))
@@ -45,23 +90,45 @@ internal static class SimdOcr
                     graphics.DrawImage(source, new Rectangle(Point.Empty, bitmap.Size));
                 }
 
-                var result = RunOnBitmap(_engine, bitmap, cancellationToken);
+                var result = RunOnBitmap(_engine, bitmap, cancellationToken)!;
                 // Inference is synchronous. Let it finish safely, then
                 // discard canceled results without interrupting its resources.
                 cancellationToken.ThrowIfCancellationRequested();
                 return ToDocument(result, source.Size, bitmap.Size);
             }, cancellationToken).ConfigureAwait(false);
         }
-        finally { Gate.Release(); }
+        finally
+        {
+            if (_engine is not null)
+            {
+                _lastUse = Environment.TickCount64;
+                Expiry.Change(IdleMilliseconds, Timeout.Infinite);
+            }
+            Gate.Release();
+        }
     }
 
-    private static unsafe PaddleOcrResult RunOnBitmap(PaddleOcrAll engine, Bitmap bitmap, CancellationToken cancellationToken)
+    private static unsafe PaddleOcrResult? RunOnBitmap(PaddleOcrAll engine, Bitmap bitmap,
+        CancellationToken cancellationToken, bool requireOpaque = false)
     {
         var stride = checked(bitmap.Width * 4);
         var length = checked(stride * bitmap.Height);
-        var data = bitmap.LockBits(new Rectangle(Point.Empty, bitmap.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        var format = bitmap.PixelFormat;
+        var data = bitmap.LockBits(new Rectangle(Point.Empty, bitmap.Size), ImageLockMode.ReadOnly, format);
         try
         {
+            // Capture, pin and preview pass exclusive snapshots. Preserve the white
+            // background conversion for imported transparent images and unusual strides.
+            if (requireOpaque)
+            {
+                if (data.Stride != stride) return null;
+                if (format == PixelFormat.Format32bppArgb)
+                {
+                    var argb = new ReadOnlySpan<uint>(data.Scan0.ToPointer(), length / 4);
+                    foreach (var pixel in argb)
+                        if (pixel < 0xff000000u) return null;
+                }
+            }
             ReadOnlySpan<byte> pixels;
             if (data.Stride == stride)
             {

@@ -309,16 +309,16 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
                 else
                 {
                     alignment = automatic ? FrameMatcher.Analyze(previous, sample, token) : AnalyzeManualFrame(previous, sample, token);
-                    if (firstMovement && alignment.Match.Kind is MatchKind.Forward or MatchKind.Uncertain)
+                    if (firstMovement && alignment.Match.Kind != MatchKind.Unchanged)
                     {
                         (alignment, edges) = MatchFirstMovement(store, frame, sample, alignment, token);
-                        if (!automatic && edges != Padding.Empty && alignment.Match.Kind == MatchKind.Forward)
+                        if (!automatic && edges != Padding.Empty && alignment.Match.Kind is MatchKind.Forward or MatchKind.Reverse)
                             alignment = AnalyzeManualFrame(previous.ScrollingBody(edges), sample.ScrollingBody(edges), token);
                     }
                     else if (alignment.Match.Kind == MatchKind.Uncertain && edges != Padding.Empty)
                         alignment = MatchWithEdges(previous, sample, edges, alignment, token);
                 }
-                if (alignment.Match.Kind == MatchKind.Forward && alignment.Match.Offset >= sample.Height - edges.Vertical)
+                if ((alignment.Match.Kind is MatchKind.Forward or MatchKind.Reverse) && alignment.Match.Offset >= sample.Height - edges.Vertical)
                     alignment = new FrameAlignment(new FrameMatch(MatchKind.Uncertain), alignment.Search with { Status = AlignmentStatus.NoCandidates });
                 if (alignment.Match.Kind == MatchKind.Uncertain &&
                     alignment.Search.Status is AlignmentStatus.Ambiguous or AlignmentStatus.NearbyUnverified or AlignmentStatus.HighError &&
@@ -345,10 +345,15 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
             if (computation.Alignment is not { } alignment) return;
             switch (alignment.Match.Kind)
             {
+                case MatchKind.Reverse when !automatic:
                 case MatchKind.Forward:
                     _uncertainFrames = _unchangedAttempts = 0;
+                    _awaitingScroll = false;
+                    _scrollIssuedAt = 0;
                     var writeStarted = Stopwatch.GetTimestamp();
-                    if (!_store.Append(frame, computation.Sample, alignment.Match.Offset, computation.Edges))
+                    var displacement = alignment.Match.Kind == MatchKind.Reverse ? -alignment.Match.Offset : alignment.Match.Offset;
+                    var oldHeight = store.Height;
+                    if (!store.Track(frame, computation.Sample, displacement, computation.Edges))
                     {
                         _paused = true;
                         SetStatus(T("Image/cache limit reached. Finish this image to continue.", "已达到图像或缓存上限，请完成当前长图。"));
@@ -358,6 +363,12 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
                         var writeTime = Stopwatch.GetElapsedTime(writeStarted);
                         _stepSize.ViewportHeight = _region.Height - computation.Edges.Vertical;
                         if (automatic) _stepSize.Observe(alignment.Match.Offset);
+                        if (store.Height == oldHeight)
+                        {
+                            _progress?.Invalidate();
+                            if (!automatic) ShowManualReady();
+                            break;
+                        }
                         UpdateProgress(frame);
                         if (firstMovement && computation.Edges != Padding.Empty)
                             _host.Log($"Scroll capture detected stationary edges: {computation.Edges}; region={_region}");
@@ -366,18 +377,16 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
                             : alignment.Search.Verification is { } score
                                 ? $"; nearby offsets verified; overlap error={score:F3}" : "";
                         var settleTime = wheelElapsed is { } elapsed ? $"; wheel to stable frame={elapsed} ms" : "";
-                        _host.Log($"Scroll capture appended: offset={alignment.Match.Offset}; height={_store.Height}{verification}{settleTime}; capture={(captureTime + computation.SamplingTime).TotalMilliseconds:F1} ms; match={computation.MatchTime.TotalMilliseconds:F1} ms; write={writeTime.TotalMilliseconds:F1} ms");
+                        _host.Log($"Scroll capture extended: offset={displacement}; height={_store.Height}{verification}{settleTime}; capture={(captureTime + computation.SamplingTime).TotalMilliseconds:F1} ms; match={computation.MatchTime.TotalMilliseconds:F1} ms; write={writeTime.TotalMilliseconds:F1} ms");
                         SetStatus(automatic ? T("Captured. Continue, or finish.", "已拼接，可继续或完成。") :
-                            T("Captured. Keep scrolling down or finish.", "已拼接，可继续向下滚动或完成。", "已拼接，可繼續向下捲動或完成。"));
+                            T("Captured. Scroll up or down, or finish.", "已拼接，可继续上下滚动或完成。", "已拼接，可繼續上下捲動或完成。"));
                     }
-                    _awaitingScroll = false;
-                    _scrollIssuedAt = 0;
                     break;
                 case MatchKind.Unchanged:
                     _uncertainFrames = 0;
-                    if (store.ViewTop != store.Tail)
+                    if (store.ViewTop != store.LiveTop)
                     {
-                        store.MoveView(store.Tail);
+                        store.MoveView(store.LiveTop);
                         _progress?.Invalidate();
                     }
                     if (_automatic.Checked)
@@ -400,11 +409,6 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
                     break;
                 case MatchKind.Reverse:
                 case MatchKind.Uncertain:
-                    if (alignment.Match.Kind == MatchKind.Reverse && alignment.Search.Best is { } reverse)
-                    {
-                        store.MoveView(store.Tail - reverse.Offset);
-                        _progress?.Invalidate();
-                    }
                     if (!automatic)
                     {
                         ShowManualMatchHint(alignment);
@@ -441,16 +445,13 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
             : FrameMatcher.Analyze(previous, current, token);
 
     private void ShowManualReady() =>
-        SetStatus(T("Manual capture. Scroll down in the selection.", "手动连续截图 · 请在选区内向下滚动。", "手動連續截圖 · 請在選區內向下捲動。"));
+        SetStatus(T("Manual capture. Scroll up or down in the selection.", "手动连续截图 · 请在选区内上下滚动。", "手動連續截圖 · 請在選區內上下捲動。"));
 
     private void ShowManualMatchHint(FrameAlignment alignment)
     {
-        var hint = alignment.Match.Kind == MatchKind.Reverse
-            ? T("Backtracking. Scroll down past the last captured area to continue.",
-                "已向上回滚，向下滚过上次拼接的位置即可继续。", "已向上回捲，向下捲過上次拼接的位置即可繼續。")
-            : alignment.Search.Status == AlignmentStatus.LowTexture
-                ? T("Little detail. Scroll down slowly or return to the last captured area.",
-                    "画面特征较少，请缓慢下滚，或回到上次拼接的位置。", "畫面特徵較少，請緩慢下捲，或回到上次拼接的位置。")
+        var hint = alignment.Search.Status == AlignmentStatus.LowTexture
+                ? T("Little detail. Scroll slowly or return to the last captured area.",
+                    "画面特征较少，请缓慢滚动，或回到上次拼接的位置。", "畫面特徵較少，請緩慢捲動，或回到上次拼接的位置。")
                 : T("Looking for overlap. Scroll back slightly if you have scrolled too far.",
                     "正在寻找重叠内容，如果滚得太远，请稍微往回滚。", "正在尋找重疊內容，如果捲得太遠，請稍微往回捲。");
         if (_statusMessage != hint)
@@ -462,17 +463,21 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
         Bitmap frame, FrameSample sample, FrameAlignment alignment, CancellationToken token)
     {
         using var first = store.ReadFirstFrame();
-        if (alignment.Match.Kind == MatchKind.Forward)
+        // StationaryEdges compares the upper viewport to the lower viewport.
+        Padding Detect(FrameMatch match) => match.Kind == MatchKind.Reverse
+            ? StationaryEdges.Find(frame, first, match.Offset)
+            : StationaryEdges.Find(first, frame, match.Offset);
+        if (alignment.Match.Kind is MatchKind.Forward or MatchKind.Reverse)
         {
-            var edges = StationaryEdges.Find(first, frame, alignment.Match.Offset);
+            var edges = Detect(alignment.Match);
             return alignment.Match.Offset < sample.Height - edges.Vertical ? (alignment, edges) : (alignment, Padding.Empty);
         }
 
         var candidate = StationaryEdges.Find(first, frame);
         if (candidate == Padding.Empty) return (alignment, candidate);
         var bodyMatch = MatchWithEdges(store.LastSample, sample, candidate, alignment, token);
-        if (bodyMatch.Match.Kind != MatchKind.Forward) return (alignment, Padding.Empty);
-        var confirmed = StationaryEdges.Find(first, frame, bodyMatch.Match.Offset);
+        if (bodyMatch.Match.Kind is not (MatchKind.Forward or MatchKind.Reverse)) return (alignment, Padding.Empty);
+        var confirmed = Detect(bodyMatch.Match);
         return confirmed == candidate ? (bodyMatch, confirmed) : (alignment, Padding.Empty);
     }
 
@@ -480,7 +485,7 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
         FrameAlignment original, CancellationToken token)
     {
         var body = FrameMatcher.Analyze(previous.ScrollingBody(edges), current.ScrollingBody(edges), token);
-        return body.Match.Kind == MatchKind.Forward ? body : original;
+        return body.Match.Kind is MatchKind.Forward or MatchKind.Reverse ? body : original;
     }
 
     private void IssueScroll(int notches)
@@ -641,7 +646,7 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
         _generation++;
         _reviewPending = false;
         _outline?.ClearRows();
-        if (_store is not null) _store.MoveView(_store.Tail);
+        if (_store is not null) _store.MoveView(_store.LiveTop);
         _progress?.Invalidate();
         SetStatus(status);
     }

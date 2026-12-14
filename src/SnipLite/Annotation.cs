@@ -14,7 +14,8 @@ internal enum ToolKind
     Marker,
     Text,
     Mosaic,
-    Eraser
+    Eraser,
+    Step
 }
 
 internal enum ArrowStyle { Solid, Open, Outline, Double, Line, TaperedSolid, TaperedOutline }
@@ -39,6 +40,7 @@ internal abstract class Shape
         {
             ToolKind.Rectangle => new RectShape(),
             ToolKind.Ellipse => new EllipseShape(),
+            ToolKind.Step => new StepShape { Number = 1 },
             ToolKind.Arrow => new ArrowShape(),
             ToolKind.Pen => new PenShape(),
             ToolKind.Marker => new MarkerShape(),
@@ -432,19 +434,21 @@ internal sealed class MarkerShape : StrokeAreaShape
 {
     public MarkerShape() { Rectangular = false; }
     public int Opacity = 50;
+    internal static Color Ink(Color color, int opacity) =>
+        System.Drawing.Color.FromArgb((int)Math.Round(255 * Math.Clamp(opacity, 1, 100) / 100d), color);
     public override void Render(Graphics g, Bitmap screen)
     {
-        var color = System.Drawing.Color.FromArgb((int)Math.Round(255 * Math.Clamp(Opacity, 1, 100) / 100d), Color);
+        var color = Ink(Color, Opacity);
         using var path = AreaPath();
         using var brush = new SolidBrush(color);
         g.FillPath(brush, path);
     }
 }
 
-internal sealed record EditState(Rectangle Selection, List<Shape> Shapes)
+internal sealed record EditState(Rectangle Selection, List<Shape> Shapes, int NextStep, Size SelectionRatio = default)
 {
-    internal static EditState Capture(Rectangle selection, IEnumerable<Shape> shapes) =>
-        new(selection, shapes.Select(shape => shape.Clone()).ToList());
+    internal static EditState Capture(Rectangle selection, IEnumerable<Shape> shapes, int nextStep, Size selectionRatio = default) =>
+        new(selection, shapes.Select(shape => shape.Clone()).ToList(), nextStep, selectionRatio);
 }
 
 internal static class AnnotationRenderer

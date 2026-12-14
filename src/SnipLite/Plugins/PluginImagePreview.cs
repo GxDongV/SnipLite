@@ -4,10 +4,11 @@ using SnipLite.Plugin.Abstractions;
 
 namespace SnipLite.Plugins;
 
-internal sealed partial class PluginImagePreview : Form
+internal sealed partial class PluginImagePreview : FluentWindow
 {
     private readonly string _previewTitle = PluginUi.Text("Image preview", "图像预览", "影像預覽");
     private readonly PluginImage _input;
+    private readonly Action<Bitmap>? _applyPin;
     private readonly AppSettings _settings;
     private readonly ITranslationProvider? _translationProvider;
     private readonly ZoomImageViewport _viewport = new() { Dock = DockStyle.Fill };
@@ -34,9 +35,10 @@ internal sealed partial class PluginImagePreview : Form
     private Bitmap Current => _cropped ?? _input.Image;
 
     public PluginImagePreview(PluginImage input, AppSettings settings, Action<PluginImage, bool> publish,
-        IPluginHost host, string? fileName = null, ITranslationProvider? translationProvider = null)
+        IPluginHost host, string? fileName = null, ITranslationProvider? translationProvider = null, Action<Bitmap>? applyPin = null)
     {
         _input = input;
+        _applyPin = applyPin;
         _settings = settings;
         _translationProvider = translationProvider;
         _publish = publish;
@@ -54,6 +56,7 @@ internal sealed partial class PluginImagePreview : Form
         StartPosition = FormStartPosition.CenterScreen;
         TopMost = true;
         KeyPreview = true;
+        _ = new StepNumberEditor(_toolbar, Bar, () => _selected as StepShape, () => Record(), RefreshEditor);
 
         void AddButton(string icon, string text, Action action)
         {
@@ -69,6 +72,7 @@ internal sealed partial class PluginImagePreview : Form
             _tools.Items.Add(button);
         }
 
+        var cropLabel = UiText.T("裁剪");
         AddButton("copy", PluginUi.Text("Copy (Ctrl+C)", "复制（Ctrl+C）", "複製（Ctrl+C）"), () => Publish(false));
         AddButton("save", PluginUi.Text("Save… (Ctrl+S)", "保存…（Ctrl+S）", "儲存…（Ctrl+S）"),
             () =>
@@ -83,18 +87,24 @@ internal sealed partial class PluginImagePreview : Form
         AddButton("zoom-out", PluginUi.Text("Zoom out", "缩小", "縮小"), () => _viewport.SetZoom(_viewport.Zoom / 1.2));
         AddButton("zoom-in", PluginUi.Text("Zoom in", "放大", "放大"), () => _viewport.SetZoom(_viewport.Zoom * 1.2));
         _tools.Items.Add(new ToolStripSeparator());
-        var cropLabel = UiText.T("裁剪");
         AddButton("crop", cropLabel, ToggleCrop);
         AddButton("image-reset", PluginUi.Text("Restore original", "恢复原图", "還原原圖"),
             () => ApplyEdit(new Rectangle(Point.Empty, input.Image.Size), []));
 
+        var pinLabel = _applyPin == null ? AnnotationBar.Hint("pin", false) : UiText.T("更新原贴图（Ctrl+T）");
         var previousGroup = -1;
         foreach (var id in Bar.OrderedButtons())
         {
             if (id is "copy" or "save" or "close") continue;
             var group = AnnotationBar.ButtonGroup(id);
-            if (group != previousGroup) _tools.Items.Add(new ToolStripSeparator());
-            AddButton(id, id == "translate" ? UiText.T("图片翻译") : AnnotationBar.Hint(id, false), () => EditCommand(id));
+            if (_tools.Items.Count > 0 && group != previousGroup) _tools.Items.Add(new ToolStripSeparator());
+            var label = id switch
+            {
+                "translate" => UiText.T("图片翻译"),
+                "pin" => pinLabel,
+                _ => AnnotationBar.Hint(id, false)
+            };
+            AddButton(id, label, () => EditCommand(id));
             previousGroup = group;
         }
 
@@ -105,7 +115,10 @@ internal sealed partial class PluginImagePreview : Form
         _cropPanel.Cancel += ToggleCrop;
 
         _imageMenu = SnipMenu.Create(settings.CreateInterfaceFont());
-        _imageMenu.Items.Add(SnipMenu.Item(PluginUi.Text("Pin", "贴图", "釘選"), () => RunAction(() => Publish(true)), iconId: "pin"));
+        if (_applyPin != null)
+            _imageMenu.Items.Add(SnipMenu.Item(pinLabel, () => RunAction(() => Publish(true)), iconId: "pin"));
+        var newPin = _applyPin == null ? PluginUi.Text("Pin", "贴图", "釘選") : UiText.T("另贴一张");
+        _imageMenu.Items.Add(SnipMenu.Item(newPin, () => RunAction(() => Publish(true, createNew: true)), iconId: "pin"));
         _imageMenu.Items.Add(SnipMenu.Item(cropLabel, () => RunAction(ToggleCrop), iconId: "crop"));
         _toolbar.Command += id => RunAction(() => EditCommand(id));
         _viewport.BeginEdit = BeginEdit;
@@ -116,6 +129,8 @@ internal sealed partial class PluginImagePreview : Form
         {
             DrawOverlay(graphics, bounds, clip);
             DrawCrop(graphics, bounds);
+            Bar.SizePreview.Draw(graphics, _viewport, Bar, Rectangle.Intersect(bounds, _viewport.ClientRectangle),
+                1, bounds.Width / (float)_retained.Width, bounds.Height / (float)_retained.Height);
         };
         _viewport.ViewChanged += PositionText;
         _viewport.Scroll += (_, _) => PositionText();
@@ -133,8 +148,16 @@ internal sealed partial class PluginImagePreview : Form
 
     }
 
-    private void Publish(bool pin)
+    private void Publish(bool pin, bool createNew = false)
     {
+        // The original pin owns the source. Transfer the composite without copying it again.
+        if (pin && !createNew && _applyPin != null)
+        {
+            var result = Composite();
+            Close();
+            _applyPin(result);
+            return;
+        }
         using var image = new PluginImage(Composite(), _input.SourceBounds);
         _publish(image, pin);
     }
@@ -143,6 +166,7 @@ internal sealed partial class PluginImagePreview : Form
     {
         try
         {
+            Bar.NumberEditor?.Finish();
             CommitText();
             action();
         }
@@ -181,17 +205,6 @@ internal sealed partial class PluginImagePreview : Form
         var initial = PreviewBounds(work, outerSize);
         if (StartPosition == FormStartPosition.Manual) Size = initial.Size;
         else Bounds = initial;
-    }
-
-    protected override void OnHandleCreated(EventArgs e)
-    {
-        base.OnHandleCreated(e);
-        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
-        {
-            const int borderColor = 34;
-            uint noBorder = 0xfffffffe;
-            DwmSetWindowAttribute(Handle, borderColor, in noBorder, sizeof(uint));
-        }
     }
 
     protected override void OnShown(EventArgs e)
@@ -240,11 +253,11 @@ internal sealed partial class PluginImagePreview : Form
         Text = $"{_previewTitle} — {Current.Width} × {Current.Height}";
     }
 
-    private EditState Snapshot() => EditState.Capture(_retained, _shapes);
+    private EditState Snapshot() => EditState.Capture(_retained, _shapes, Bar.Steps.Next);
 
     private void Record(EditState? previous = null)
     {
-        ExitRecognition();
+        ClearRecognitionResults();
         _overlayKey = null;
         _undo.Push(previous ?? Snapshot());
         _redo.Clear();
@@ -260,16 +273,19 @@ internal sealed partial class PluginImagePreview : Form
         // Allocate before changing history. A failed crop must leave the current document usable.
         var changed = bounds != _retained;
         var next = changed && bounds.Size != _input.Image.Size ? _input.Image.Clone(bounds, PixelFormat.Format32bppArgb) : null;
+        // A translation is anchored to the retained bitmap, independent of annotation history.
+        if (changed) CloseTranslation();
         if (from is null) Record();
         else
         {
-            ExitRecognition();
+            ClearRecognitionResults();
             to!.Push(Snapshot());
-            from.Pop();
+            Bar.Steps.Next = from.Pop().NextStep;
         }
         _selected = null;
         if (!ReferenceEquals(_shapes, shapes))
         {
+            if (from is null) Bar.Steps.Next = StepNumbering.Min;
             _overlayKey = null;
             _shapes.Clear();
             _shapes.AddRange(shapes);
@@ -303,8 +319,19 @@ internal sealed partial class PluginImagePreview : Form
         _viewport.Invalidate();
     }
 
+    internal event Action? ScreenshotRequested;
+
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        // RegisterHotKey normally consumes this key. Also accept it if delivered to the viewer.
+        if (_settings.HotkeysEnabled && keyData != Keys.None && HotkeyDefinitions.WithWindowsKey(keyData) == _settings.CaptureHotkey &&
+            ScreenshotRequested is { } request)
+        {
+            request();
+            return true;
+        }
+        if (Bar.NumberEditor?.Editing == true) return base.ProcessCmdKey(ref msg, keyData);
+        if (keyData == Keys.Escape && _translation?.Panel.CollapseComparison() == true) return true;
         if (HandleCropKey(keyData)) return true;
         if (_cropPanel.EditingNumber && keyData != (Keys.Control | Keys.S)) return base.ProcessCmdKey(ref msg, keyData);
         if (HandleEditKey(keyData)) return true;
@@ -415,6 +442,4 @@ internal sealed partial class PluginImagePreview : Form
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetForegroundWindow(nint window);
 
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(nint window, int attribute, in uint value, int size);
 }

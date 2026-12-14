@@ -8,12 +8,24 @@ internal sealed partial class PluginImagePreview
 
     private Task TranslateImageAsync()
     {
-        SetTool(ToolKind.None);
+        if (!Bar.TranslationMode)
+        {
+            EndCrop();
+            ClearRecognitionResults();
+            _viewport.Focus();
+        }
         if (_translation is null)
         {
             _translation = new ImageTranslation(_settings, DeviceDpi / 96f, Bar.Typography,
                 _viewport.Invalidate, TranslateImageAsync, _translationProvider);
             _translation.Panel.DockInPreview(() => EditCommand("close"));
+            _translation.Panel.ComparisonArea = () => Rectangle.Intersect(_viewport.Bounds,
+                new Rectangle(_viewport.Left + _viewport.ImageBounds.Left, _viewport.Top + _viewport.ImageBounds.Top,
+                    _viewport.ImageBounds.Width, _viewport.ImageBounds.Height));
+            _translation.Panel.ComparisonViewport = () => _viewport.Bounds;
+            _viewport.ViewChanged += _translation.Panel.ArrangeComparison;
+            _viewport.LocationChanged += (_, _) => _translation.Panel.ArrangeComparison();
+            _viewport.SizeChanged += (_, _) => _translation.Panel.ArrangeComparison();
             Controls.Add(_translation.Panel);
             Controls.SetChildIndex(_translation.Panel, Controls.GetChildIndex(_viewport) + 1);
         }
@@ -34,11 +46,20 @@ internal sealed partial class PluginImagePreview
 
     private void ExitRecognition()
     {
-        if (Bar.TranslationMode)
-        {
-            _translation?.Close();
-            Bar.TranslationMode = false;
-        }
+        CloseTranslation();
+        ClearRecognitionResults();
+    }
+
+    private void CloseTranslation()
+    {
+        if (!Bar.TranslationMode) return;
+        _translation?.Close();
+        Bar.TranslationMode = false;
+    }
+
+    // OCR/QR use the annotation row. Translation has its own row and image layer.
+    private void ClearRecognitionResults()
+    {
         _recognition?.Cancel();
         _recognition = null;
         _document = null;
@@ -50,6 +71,7 @@ internal sealed partial class PluginImagePreview
 
     private async Task RecognizeAsync(bool ocr)
     {
+        CloseTranslation();
         SetTool(ToolKind.None);
         using var cancellation = new CancellationTokenSource();
         _recognition = cancellation;

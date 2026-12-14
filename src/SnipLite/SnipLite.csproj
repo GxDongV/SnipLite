@@ -15,13 +15,15 @@
     <ApplicationIcon>../../logo/SnipLite.ico</ApplicationIcon>
     <AssemblyName>SnipLite</AssemblyName>
     <RootNamespace>SnipLite</RootNamespace>
-    <Version>0.3.40</Version>
+    <Version>0.4.0</Version>
     <Description>A Windows screenshot and pinning tool with local OCR and barcode recognition.</Description>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageLicenseExpression>MPL-2.0</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/GxDongV/SnipLite</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <DebugType>none</DebugType>
+    <!-- Reduce the first wake-up cost of the on-demand feature process. -->
+    <PublishReadyToRun Condition="'$(RuntimeIdentifier)' == 'win-x64' and '$(SelfContained)' == 'true' and '$(PublishSingleFile)' != 'true'">true</PublishReadyToRun>
   </PropertyGroup>
 
   <ItemGroup>
@@ -33,13 +35,18 @@
     <InternalsVisibleTo Include="SnipLite.SelfTest" />
     <InternalsVisibleTo Include="SnipLite.PluginChecks" />
     <EmbeddedResource Include="../../logo/SnipLite.ico" LogicalName="SnipLite.AppIcon.ico" />
+    <EmbeddedResource Include="AiTranslationPrompt.txt" LogicalName="SnipLite.AiTranslationPrompt.txt" />
     <EmbeddedResource Include="Assets/PaperFold.wav" LogicalName="SnipLite.PaperFold.wav" />
     <EmbeddedResource Include="Assets/ControlIcons.png" LogicalName="SnipLite.ControlIcons.png" />
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="10.11.1" />
     <PackageReference Include="Sdcb.SimdPaddleOCR" Version="2.0.0" />
     <PackageReference Include="Sdcb.SimdPaddleOCR.Models.ChineseV6Small" Version="1.0.0" />
     <PackageReference Include="ZXing.Net.Bindings.Windows.Compatibility" Version="0.16.17" />
     <PackageReference Include="Interop.UIAutomationClient" Version="10.19041.0" />
     <EmbeddedResource Include="../../LICENSE" LogicalName="SnipLite.Notices.LICENSE" />
+    <EmbeddedResource Include="../../LICENSE-MIT" LogicalName="SnipLite.Notices.LICENSE-MIT" />
+    <EmbeddedResource Include="../../NOTICE" LogicalName="SnipLite.Notices.NOTICE" />
+    <EmbeddedResource Include="../../TRADEMARK.md" LogicalName="SnipLite.Notices.TRADEMARK.md" />
     <EmbeddedResource Include="../../THIRD_PARTY_NOTICES.md" LogicalName="SnipLite.Notices.THIRD_PARTY_NOTICES.md" />
     <EmbeddedResource Include="../../licenses/**/*.txt">
       <LogicalName>SnipLite.Notices.%(RecursiveDir)%(Filename)%(Extension)</LogicalName>

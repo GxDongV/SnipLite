@@ -25,13 +25,10 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
     };
     internal event Action? ReviewRequested;
     internal event Action? ReviewEnded;
-    private readonly Dictionary<int, Bitmap> _thumbnails = new();
+    private readonly Dictionary<ScrollImageStore.Strip, Bitmap> _thumbnails = new();
     private Bitmap? _overview;
-    private Bitmap? _footer;
     private int _imageWidth;
     private int _imageHeight;
-    private int _stripCount;
-    private Padding _edges;
     private int _lastHeight;
 
     internal int CapturedHeight => _imageHeight;
@@ -91,37 +88,30 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
         _store = store;
         _imageWidth = store.Width;
         _imageHeight = store.Height;
-        _stripCount = store.Count;
-        _edges = store.FixedEdges;
-        _lastHeight = _stripCount > 1 ? store.PreviewStrip(_stripCount - 1).Height : 0;
+        _lastHeight = store.Count > 1 ? store.Latest.Height : 0;
         AccessibleName = string.Format(_heightLabel, _imageHeight);
 
         _overview?.Dispose();
         _overview = null;
-        _footer?.Dispose();
-        _footer = null;
-        for (var index = 0; index < _stripCount; index++)
+        // Strip identity survives inserts at the top and undo at either end.
+        var active = store.Strips.ToHashSet();
+        foreach (var strip in _thumbnails.Keys.Where(s => !active.Contains(s)).ToArray())
         {
-            var last = index == _stripCount - 1;
-            var needsFooter = last && _edges.Bottom > 0;
-            if (_thumbnails.ContainsKey(index) && !needsFooter) continue;
-            var (height, path) = store.PreviewStrip(index);
-            using var cached = last && latestFrame is not null ? null : new Bitmap(path);
-            var source = cached ?? latestFrame!;
-            if (!_thumbnails.ContainsKey(index))
-                _thumbnails.Add(index, Reduce(source, height, index == 0 ? 0 : _edges.Bottom));
-            if (needsFooter) _footer = Reduce(source, _edges.Bottom, 0);
+            _thumbnails[strip].Dispose();
+            _thumbnails.Remove(strip);
         }
-
-        foreach (var index in _thumbnails.Keys.Where(index => index >= _stripCount).ToArray())
+        foreach (var strip in store.Strips)
         {
-            _thumbnails[index].Dispose();
-            _thumbnails.Remove(index);
+            if (_thumbnails.ContainsKey(strip)) continue;
+            using var cached = strip == store.Latest && latestFrame is not null ? null : new Bitmap(strip.Path);
+            var source = cached ?? latestFrame!;
+            var start = strip.Side == ScrollImageStore.Side.Bottom ? source.Height - strip.StoredHeight : 0;
+            _thumbnails.Add(strip, Reduce(source, strip.StoredHeight, start));
         }
         Invalidate();
     }
 
-    private static Bitmap Reduce(Bitmap source, int height, int skipBottom)
+    private static Bitmap Reduce(Bitmap source, int height, int start)
     {
         var scale = Math.Min(1.0, 320.0 / source.Width);
         var thumbnail = new Bitmap(Math.Max(1, (int)Math.Round(source.Width * scale)),
@@ -134,7 +124,7 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
             // Sample the edge pixels instead of transparent black at strip seams.
             using var edges = new ImageAttributes();
             edges.SetWrapMode(WrapMode.TileFlipXY);
-            graphics.DrawImage(source, new Rectangle(Point.Empty, thumbnail.Size), 0, source.Height - height - skipBottom,
+            graphics.DrawImage(source, new Rectangle(Point.Empty, thumbnail.Size), 0, start,
                 source.Width, height, GraphicsUnit.Pixel, edges);
             return thumbnail;
         }
@@ -160,29 +150,16 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
     {
         var scale = target.Width / (float)_imageWidth;
         int Row(int row) => target.Top + (int)Math.Round((row - firstRow) * (double)target.Height / rows);
-        var top = 0;
-        for (var index = 0; index < _stripCount && top < firstRow + rows; index++)
+        foreach (var (strip, origin, clip) in _store!.Layout(firstRow, firstRow + rows))
         {
-            var height = _store!.PreviewStrip(index).Height;
-            var bottom = top + height - (index == 0 ? _edges.Bottom : 0);
-            var y = Row(top);
-            if (bottom > firstRow && Row(bottom) > y)
-            {
-                var left = index == 0 ? 0 : _edges.Left * scale;
-                var right = index == 0 ? 0 : _edges.Right * scale;
-                var state = graphics.Save();
-                graphics.SetClip(RectangleF.FromLTRB(target.Left + left, Math.Max(target.Top, y),
-                    target.Right - right, Math.Min(target.Bottom, Row(bottom))), CombineMode.Intersect);
-                graphics.DrawImage(_thumbnails[index], new Rectangle(target.Left, y, target.Width, Row(top + height) - y));
-                graphics.Restore(state);
-            }
-            top = bottom;
-        }
-        if (_footer is not null && Row(top) < target.Bottom)
-        {
+            var top = Math.Max(target.Top, Row(clip.Top));
+            var bottom = Math.Min(target.Bottom, Row(clip.Bottom));
+            if (bottom <= top) continue;
             var state = graphics.Save();
-            graphics.SetClip(target, CombineMode.Intersect);
-            graphics.DrawImage(_footer, new Rectangle(target.Left, Row(top), target.Width, Row(_imageHeight) - Row(top)));
+            graphics.SetClip(RectangleF.FromLTRB(target.Left + clip.Left * scale, top,
+                target.Left + clip.Right * scale, bottom), CombineMode.Intersect);
+            var y = Row(origin);
+            graphics.DrawImage(_thumbnails[strip], new Rectangle(target.Left, y, target.Width, Row(origin + strip.StoredHeight) - y));
             graphics.Restore(state);
         }
     }
@@ -461,7 +438,6 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
         {
             _tips.Dispose();
             _overview?.Dispose();
-            _footer?.Dispose();
             foreach (var thumbnail in _thumbnails.Values) thumbnail.Dispose();
             _thumbnails.Clear();
         }

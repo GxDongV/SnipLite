@@ -1,0 +1,38 @@
+SnipLite
+Copyright (c) 2026 SnipLite contributors
+Maintained by GxDongV at https://github.com/GxDongV/SnipLite
+
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+Scope
+-----
+Starting with the 0.4.0 development tree, LICENSE (MPL-2.0) covers
+the original project source in this repository, including the Windows
+app and bundled Scroll Capture plugin, with the following exceptions.
+
+* src/SnipLite.Plugin.Abstractions/ and examples/ remain under the MIT
+  License (LICENSE-MIT). The license of an independently authored plugin
+  is up to its author, subject to the terms of any code it incorporates.
+* For the project name and logo see TRADEMARK.md. The MPL grants no
+  general permission to use project branding.
+* Third-party materials retain their respective terms. See
+  THIRD_PARTY_NOTICES.md and licenses/ for attributions and licenses
+  covering OCR, AI translation clients, barcode recognition, .NET,
+  interop and icon assets.
+  Separately distributed plugins carry their own notices.
+
+Earlier releases through v0.3.40 retain their original MIT terms.
+LICENSE-MIT also preserves the notice for code from those releases.
+
+Corresponding source
+--------------------
+For an official build, find the version in Preferences > About. Open
+https://github.com/GxDongV/SnipLite/releases and select the matching
+vX.Y.Z release. The Source code (zip) and Source code (tar.gz) links
+provide the source for that version at no charge.
+
+Distributors of modified binaries must make the corresponding covered
+source available and tell recipients how to obtain it (MPL section 3.2).
+The upstream archive alone does not include downstream changes.

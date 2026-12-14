@@ -2,7 +2,7 @@ using System.Drawing.Imaging;
 
 namespace SnipLite.ScrollCapture;
 
-/// <summary>Stores appended strips on disk. Full-size history frames are not retained.</summary>
+/// <summary>Stores strips in page order on disk. Full-size history frames are not retained.</summary>
 internal sealed class ScrollImageStore : IDisposable
 {
     public const long MaxPixels = 32_000_000;
@@ -10,7 +10,12 @@ internal sealed class ScrollImageStore : IDisposable
     public const long MaxCacheBytes = 256 * 1024 * 1024;
     public const int MaxSegments = 512;
     private readonly string _directory;
-    private readonly List<(string Path, int Height, int FrameHeight, long Bytes)> _strips = new();
+    internal enum Side { Initial, Top, Bottom }
+    internal sealed record Strip(string Path, int Height, int StoredHeight, long Bytes, Side Side);
+    private readonly List<Strip> _strips = new();
+    private readonly Stack<Strip> _history = new();
+    internal IReadOnlyList<Strip> Strips => _strips;
+    internal Strip Latest => _history.Peek();
     private FrameSample _lastSample = null!;
     private long _cacheBytes;
     public int Width { get; }
@@ -18,6 +23,8 @@ internal sealed class ScrollImageStore : IDisposable
     public int KeepTop { get; private set; }
     public int KeepBottom { get; private set; }
     internal bool FollowsLatest => KeepBottom == Height;
+    // Thumbnail review may temporarily move ViewTop without moving the captured page.
+    internal int LiveTop { get; private set; }
     public int ViewTop { get; private set; }
     public int FrameHeight => LastSample.Height;
     public int Tail => Height - FrameHeight;
@@ -33,7 +40,7 @@ internal sealed class ScrollImageStore : IDisposable
         Width = first.Width;
         _directory = Path.Combine(Path.GetTempPath(), "SnipLite", "ScrollCapture", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_directory);
-        try { if (!Write(first, first.Height, new FrameSample(first))) throw new IOException("Capture cache budget exceeded."); }
+        try { if (!Write(first, first.Height, new FrameSample(first), Side.Initial)) throw new IOException("Capture cache budget exceeded."); }
         catch { Dispose(); throw; }
     }
 
@@ -43,32 +50,41 @@ internal sealed class ScrollImageStore : IDisposable
         return height > 0 && Count < MaxSegments && total <= MaxHeight && Width * total <= MaxPixels;
     }
 
-    internal Bitmap ReadFirstFrame() => new(_strips[0].Path);
-
-    internal (int Height, string Path) PreviewStrip(int index)
-    {
-        var strip = _strips[index];
-        return (strip.Height, strip.Path);
-    }
+    internal Bitmap ReadFirstFrame() => new(_strips.Single(s => s.Side == Side.Initial).Path);
 
     public bool Append(Bitmap current, FrameSample sample, int offset, Padding? confirmedEdges = null)
     {
-        if (current.Width != Width || sample.Width != Width || current.Height != sample.Height ||
-            sample.Height != _lastSample.Height || offset <= 0 || offset >= current.Height) return false;
+        return offset > 0 && Track(current, sample, offset, confirmedEdges);
+    }
 
-        var edges = FixedEdges;
-        if (Count == 1 && confirmedEdges is { } firstEdges) edges = firstEdges;
-        var bodyHeight = current.Height - edges.Vertical;
-        if (offset >= bodyHeight || !CanAppend(offset)) return false;
-        // Cache the footer below each strip so Undo can restore the right footer.
-        using var strip = current.Clone(new Rectangle(0, current.Height - edges.Bottom - offset,
-            Width, offset + edges.Bottom), PixelFormat.Format32bppArgb);
-        if (!Write(strip, offset, sample)) return false;
+    // A positive displacement moves down the page. Save only rows outside the known interval.
+    internal bool Track(Bitmap current, FrameSample sample, int displacement, Padding? confirmedEdges = null)
+    {
+        var edges = Count == 1 ? confirmedEdges ?? FixedEdges : FixedEdges;
+        if (current.Width != Width || sample.Width != Width || current.Height != FrameHeight ||
+            sample.Height != FrameHeight || Math.Abs((long)displacement) >= FrameHeight - edges.Vertical) return false;
+
+        var next = LiveTop + displacement;
+        if (next >= 0 && next <= Tail)
+        {
+            _lastSample = sample;
+            LiveTop = ViewTop = next;
+            return true;
+        }
+
+        var above = next < 0;
+        var growth = above ? -next : next - Tail;
+        if (!CanAppend(growth)) return false;
+        // Cache the outer fixed edge with the strip so undo can restore it.
+        var rows = growth + (above ? edges.Top : edges.Bottom);
+        using var strip = current.Clone(new Rectangle(0, above ? 0 : FrameHeight - rows, Width, rows),
+            PixelFormat.Format32bppArgb);
+        if (!Write(strip, growth, sample, above ? Side.Top : Side.Bottom)) return false;
         FixedEdges = edges;
         return true;
     }
 
-    private bool Write(Bitmap strip, int height, FrameSample sample)
+    private bool Write(Bitmap strip, int height, FrameSample sample, Side side)
     {
         var path = Path.Combine(_directory, Guid.NewGuid().ToString("N") + ".png");
         try
@@ -77,9 +93,24 @@ internal sealed class ScrollImageStore : IDisposable
             var bytes = new FileInfo(path).Length + sample.Gray.Length;
             if (_cacheBytes + bytes > MaxCacheBytes) { File.Delete(path); return false; }
             File.WriteAllBytes(path + ".sample", sample.Gray);
-            if (FollowsLatest) KeepBottom += height;
-            _strips.Add((path, height, sample.Height, bytes)); Height += height; _cacheBytes += bytes; _lastSample = sample;
-            ViewTop = Tail;
+            var entry = new Strip(path, height, strip.Height, bytes, side);
+            if (side == Side.Top)
+            {
+                // A trimmed endpoint stays on the same page row when new rows precede it.
+                if (KeepTop != 0) KeepTop += height;
+                KeepBottom += height;
+                _strips.Insert(0, entry);
+            }
+            else
+            {
+                if (FollowsLatest) KeepBottom += height;
+                _strips.Add(entry);
+            }
+            _history.Push(entry);
+            Height += height;
+            _cacheBytes += bytes;
+            _lastSample = sample;
+            LiveTop = ViewTop = side == Side.Top ? 0 : Tail;
             return true;
         }
         catch { File.Delete(path); File.Delete(path + ".sample"); throw; }
@@ -88,13 +119,26 @@ internal sealed class ScrollImageStore : IDisposable
     public bool Undo()
     {
         if (_strips.Count <= 1) return false;
-        var last = _strips[^1]; var previous = _strips[^2];
-        var sample = new FrameSample(Width, previous.FrameHeight, File.ReadAllBytes(previous.Path + ".sample"));
+        var last = Latest;
+        var previous = _history.ElementAt(1);
+        var sample = new FrameSample(Width, FrameHeight, File.ReadAllBytes(previous.Path + ".sample"));
         File.Delete(last.Path); File.Delete(last.Path + ".sample");
-        _strips.RemoveAt(_strips.Count - 1); Height -= last.Height; _cacheBytes -= last.Bytes; _lastSample = sample;
-        ViewTop = Tail;
-        KeepBottom = Math.Min(Height, KeepBottom);
-        if (KeepTop >= KeepBottom) KeepTop = 0;
+        _history.Pop();
+        _strips.RemoveAt(last.Side == Side.Top ? 0 : Count - 1);
+        Height -= last.Height;
+        _cacheBytes -= last.Bytes;
+        _lastSample = sample;
+        LiveTop = ViewTop = previous.Side == Side.Top ? 0 : Tail;
+        if (last.Side == Side.Top)
+        {
+            KeepTop = Math.Max(0, KeepTop - last.Height);
+            KeepBottom = Math.Max(1, KeepBottom - last.Height);
+        }
+        else
+        {
+            KeepBottom = Math.Min(Height, KeepBottom);
+            if (KeepTop >= KeepBottom) KeepTop = 0;
+        }
         if (Count == 1) FixedEdges = Padding.Empty;
         return true;
     }
@@ -105,6 +149,30 @@ internal sealed class ScrollImageStore : IDisposable
     {
         if (fromTop) KeepTop = Math.Clamp(row, 0, KeepBottom - 1);
         else KeepBottom = Math.Clamp(row, KeepTop + 1, Height);
+    }
+
+    // Native output and the thumbnail use the same row mapping. Only the outermost
+    // strips contribute a header/footer, and sidebars appear once in the initial frame.
+    internal IEnumerable<(Strip Strip, int Origin, Rectangle Clip)> Layout(int top, int bottom)
+    {
+        var y = FixedEdges.Top;
+        if (top < y) yield return (_strips[0], 0, new Rectangle(0, 0, Width, y));
+        foreach (var strip in _strips)
+        {
+            if (y >= bottom) yield break;
+            var initial = strip.Side == Side.Initial;
+            var rows = initial ? strip.Height - FixedEdges.Vertical : strip.Height;
+            if (y + rows > top)
+            {
+                var origin = strip.Side == Side.Bottom ? y : y - FixedEdges.Top;
+                var left = initial ? 0 : FixedEdges.Left;
+                var width = initial ? Width : Width - FixedEdges.Horizontal;
+                yield return (strip, origin, new Rectangle(left, y, width, rows));
+            }
+            y += rows;
+        }
+        if (FixedEdges.Bottom > 0 && bottom > y)
+            yield return (_strips[^1], Height - _strips[^1].StoredHeight, new Rectangle(0, y, Width, FixedEdges.Bottom));
     }
 
     public Bitmap Build(CancellationToken token = default) => ReadRows(KeepTop, KeepBottom, token);
@@ -118,30 +186,24 @@ internal sealed class ScrollImageStore : IDisposable
             using var graphics = Graphics.FromImage(result);
             graphics.Clear(Color.White);
             graphics.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
-            var y = -top;
-            for (var index = 0; index < Count && y < result.Height; index++)
+            Bitmap? image = null;
+            Strip? loaded = null;
+            try
             {
-                token.ThrowIfCancellationRequested();
-                var strip = _strips[index];
-                var first = index == 0;
-                var height = first ? strip.Height - FixedEdges.Bottom : strip.Height;
-                if (y + height <= 0 && index < Count - 1)
+                foreach (var (strip, origin, clip) in Layout(top, bottom))
                 {
-                    y += height;
-                    continue;
-                }
-                using var image = new Bitmap(strip.Path);
-                var clip = first ? new Rectangle(0, y, Width, height) :
-                    new Rectangle(FixedEdges.Left, y, Width - FixedEdges.Horizontal, height);
-                graphics.SetClip(clip);
-                graphics.DrawImageUnscaled(image, 0, y);
-                y += height;
-                if (index == Count - 1 && FixedEdges.Bottom > 0)
-                {
-                    graphics.SetClip(new Rectangle(0, y, Width, FixedEdges.Bottom));
-                    graphics.DrawImageUnscaled(image, 0, y - height);
+                    token.ThrowIfCancellationRequested();
+                    if (loaded != strip)
+                    {
+                        image?.Dispose();
+                        image = new Bitmap(strip.Path);
+                        loaded = strip;
+                    }
+                    graphics.SetClip(new Rectangle(clip.X, clip.Y - top, clip.Width, clip.Height));
+                    graphics.DrawImageUnscaled(image!, 0, origin - top);
                 }
             }
+            finally { image?.Dispose(); }
             return result;
         }
         catch { result.Dispose(); throw; }
@@ -149,6 +211,7 @@ internal sealed class ScrollImageStore : IDisposable
 
     public void Dispose()
     {
+        _history.Clear();
         _strips.Clear();
         if (Directory.Exists(_directory)) Directory.Delete(_directory, recursive: true);
     }

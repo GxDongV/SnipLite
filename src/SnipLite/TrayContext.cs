@@ -6,12 +6,15 @@ namespace SnipLite;
 internal sealed class TrayContext : ApplicationContext
 {
     private readonly AppSettings _settings;
-    private readonly NotifyIcon _tray;
-    private readonly HotkeyHost _hotkeys = new();
+    private ContextMenuStrip? _menu;
+    // This host probes candidate shortcuts only while preferences is open.
+    // Only ResidentContext registers global commands.
+    private HotkeyHost? _keyProbe;
     private readonly ThemeMonitor _themeMonitor = new();
     private readonly Localization.LanguageMonitor _languageMonitor;
-    private readonly CaptureHistory _history = new();
-    private readonly System.Windows.Forms.Timer _autoSaveCleanupTimer = new() { Interval = 120_000 };
+    private readonly CaptureHistory _history = new(CaptureHistory.DefaultFolder);
+    private readonly System.Windows.Forms.Timer _idleCleanup = new();
+    private readonly SynchronizationContext _ui;
     private readonly PluginManager _plugins;
     private readonly PluginHostServices _pluginHost;
     private readonly CancellationTokenSource _imageLifetime = new();
@@ -25,45 +28,162 @@ internal sealed class TrayContext : ApplicationContext
     private string _menuSignature = "";
     private uint? _lastPasteSequence;
 
-    public TrayContext(bool captureOnStart = false, int openPreferencesTab = -1, bool openMenu = false, bool scrollCapture = false, string? imagePath = null)
+    private readonly CoreLink _link;
+    private readonly System.Windows.Forms.Timer _sleep = new();
+    private SessionHistory? _snapshot;
+    private int _lastCommand;
+    private bool _awaitingSleep;
+    private Lazy<SessionHistory.State>? _restoring;
+
+    public TrayContext(CoreLink link)
     {
+        _link = link;
         _settings = AppSettings.Load();
         Localization.LanguageService.Configure(_settings.DisplayLanguage);
-        _tray = new NotifyIcon { Icon = TrayIcons.Create(_settings), Text = "SnipLite", Visible = true };
         _pluginHost = new PluginHostServices(_settings, (image, pin) => HandleResult(new CaptureResult
         {
-            Image = new Bitmap(image.Image), Bounds = image.SourceBounds ?? new Rectangle(Point.Empty, image.Image.Size),
+            Image = image.Image.PixelFormat == System.Drawing.Imaging.PixelFormat.Format32bppArgb
+                ? image.Image.Clone(new Rectangle(Point.Empty, image.Image.Size), image.Image.PixelFormat)
+                : new Bitmap(image.Image),
+            Bounds = image.SourceBounds ?? new Rectangle(Point.Empty, image.Image.Size),
             Action = pin ? CaptureAction.Pin : CaptureAction.Copy
         }, forceCopy: !pin));
         _plugins = new PluginManager(_pluginHost, () => !_exiting && _overlay is not { IsDisposed: false, Visible: true });
+        _pluginHost.ScreenshotRequested += () =>
+        {
+            if (!_editingHotkey) StartCapture(CaptureMode.Snip);
+        };
         _plugins.DiscoverBundled(BundledScrollPlugin.CacheRoot);
         _plugins.DiscoverInstalled();
         _plugins.Changed += PluginsChanged;
+        _plugins.CommandFinished += ScheduleCleanup;
+        _pluginHost.ResultClosed += ScheduleCleanup;
         AppTheme.Changed += RefreshTheme;
-        _tray.DoubleClick += (_, _) => StartCapture(CaptureMode.Snip);
-        ApplySettings();
+        ApplySettings(notifyCore: false);
         _languageMonitor = new Localization.LanguageMonitor(ApplySettings);
         _languageMonitor.Start();
-        _autoSaveCleanupTimer.Tick += CleanAutoSavesAfterStartup;
-        _autoSaveCleanupTimer.Start();
-        void Once(Action action)
+        _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
+        _idleCleanup.Tick += CleanIdleMemory;
+        SimdOcr.EngineReleased += OnEngineReleased;
+        PinForm.LastPinClosed += ScheduleCleanup;
+        ScheduleCleanup();
+        _sleep.Tick += PrepareSleep;
+        _ui.Post(async _ =>
         {
-            var timer = new System.Windows.Forms.Timer { Interval = 250 };
-            timer.Tick += (_, _) => { timer.Stop(); timer.Dispose(); action(); }; timer.Start();
+            try { await _link.ReceiveAsync(message => _ui.Post(_ => Receive(message), null)); }
+            catch (Exception error) { AppLog.Write("Feature connection closed", error); }
+            finally { StopWorker(); }
+        }, null);
+    }
+
+    private void Receive(CoreMessage message)
+    {
+        if (_exiting) return;
+        switch (message.Kind)
+        {
+            case "begin":
+                if (message.Value is { } name)
+                {
+                    // An F1 followed by Esc does not need to read any saved PNG bytes.
+                    _restoring = new Lazy<SessionHistory.State>(() =>
+                    {
+                        using var saved = SessionHistory.Open(name);
+                        return saved.Read();
+                    });
+                }
+                return;
+            case "stop": StopWorker(); return;
+            case "stay":
+                _snapshot?.Dispose();
+                _snapshot = null;
+                _awaitingSleep = false;
+                ArmSleep();
+                return;
+            case "errors":
+                _settings.HotkeyErrors.Clear();
+                foreach (var pair in message.Errors!) _settings.HotkeyErrors[pair.Key] = pair.Value;
+                _settings.RegisteredMouseThroughHotkey = _settings.HotkeysEnabled && !_editingHotkey &&
+                    !_settings.HotkeyErrors.ContainsKey(nameof(AppSettings.MouseThroughHotkey))
+                    ? _settings.MouseThroughHotkey : Keys.None;
+                return;
         }
-        if (_settings.RecoveryNotice is { } notice) Once(() => Toast.Error(UiText.T(notice)));
-        Once(() =>
+
+        _lastCommand = message.Sequence;
+        ArmSleep();
+        switch (message.Kind)
         {
-            if (_exiting) return;
-            var ui = SynchronizationContext.Current!;
-            _ = ImageOpen.ListenAsync(path => ui.Post(_ => OpenImage(path), null), _imageLifetime.Token);
-            if (imagePath is not null) OpenImage(imagePath);
-        });
-        if (captureOnStart) Once(() => StartCapture(CaptureMode.Snip));
-        if (openPreferencesTab >= 0) Once(() => ShowPreferences(openPreferencesTab));
-        if (openMenu) Once(() => _tray.ContextMenuStrip?.Show(200, 200));
-        if (scrollCapture) Once(() => _ = _plugins.ExecuteAsync(BundledScrollPlugin.Id + "/capture"));
-        AppLog.Write($"SnipLite 已启动 version={AppInfo.Version} exe={Application.ExecutablePath}");
+            case "warm": break;
+            case "menu":
+                EnsureHistory();
+                var position = message.Value?.Split(',') is [var sx, var sy] &&
+                    int.TryParse(sx, out int x) && int.TryParse(sy, out int y) ? new Point(x, y) : Cursor.Position;
+                if (_menu is { } menu)
+                {
+                    menu.Show(position);
+                    if (menu.Visible) Win32.SetForegroundWindow(menu.Handle);
+                }
+                break;
+            case "image": OpenImage(message.Value!); break;
+            case "prefs":
+                int.TryParse(message.Value, out var tab);
+                ShowPreferences(Math.Clamp(tab, 0, PreferencesForm.HistoryTab));
+                break;
+            default: RunCommand(message.Kind); break;
+        }
+    }
+
+    private void EnsureHistory()
+    {
+        if (_restoring is null) return;
+        var state = _restoring.Value;
+        _restoring = null;
+        _history.Restore(state.Captures, _settings.HistoryImageLimit);
+        PinForm.RestoreHistory(state, _settings.HistoryImageLimit);
+        _lastPasteSequence = state.Sequence;
+        _link.Send(new("restored"));
+    }
+
+    private void ArmSleep()
+    {
+        if (_exiting || _awaitingSleep) return;
+        _sleep.Stop();
+        _sleep.Interval = _settings.KeepResponsive ? 30_000 : 12_000;
+        _sleep.Start();
+    }
+
+    private async void PrepareSleep(object? sender, EventArgs e)
+    {
+        _sleep.Stop();
+        if (_exiting || _awaitingSleep) return;
+        if (_prefs != null || _overlay != null || _plugins.IsRunning || PinForm.OpenCount != 0 ||
+            _loadingImages.Count != 0 || _images.Count != 0 || SimdOcr.IsBusy || _editingHotkey ||
+            Application.OpenForms.Count != 0 || _menu?.Visible == true)
+        {
+            ArmSleep();
+            return;
+        }
+
+        _awaitingSleep = true;
+        var sequence = _lastCommand;
+        try
+        {
+            if (_restoring is not null)
+            {
+                // A capture was canceled without touching history. Reuse the existing section.
+                _link.Send(new("sleep", "unchanged", sequence));
+                return;
+            }
+            var state = PinForm.Snapshot(_history, _lastPasteSequence);
+            if (state.Pins.Length != 0 || state.Captures.Length != 0 || state.Group != 1 || state.Sequence.HasValue)
+                _snapshot = await Task.Run(() => SessionHistory.Save(state));
+            if (!_exiting) _link.Send(new("sleep", _snapshot?.Name, sequence));
+        }
+        catch (Exception error)
+        {
+            AppLog.Write("Cannot preserve session history", error);
+            _awaitingSleep = false;
+            ArmSleep();
+        }
     }
 
     private async void OpenImage(string path)
@@ -77,8 +197,7 @@ internal sealed class TrayContext : ApplicationContext
             while (_overlay is { Visible: true } || _plugins.IsRunning) await Task.Delay(150, token);
             if (_images.TryGetValue(path, out var existing))
             {
-                if (existing.WindowState == FormWindowState.Minimized) existing.WindowState = FormWindowState.Normal;
-                existing.Activate();
+                existing.RestoreAndActivate();
                 return;
             }
             input = new PluginImage(await Task.Run(() => ImageOpen.Load(path), token));
@@ -89,6 +208,7 @@ internal sealed class TrayContext : ApplicationContext
             window.Disposed += (_, _) =>
             {
                 _images.Remove(path);
+                ScheduleCleanup();
                 input.Dispose();
             };
             window.Show();
@@ -102,84 +222,80 @@ internal sealed class TrayContext : ApplicationContext
             if (!_exiting) MessageBox.Show(PluginUi.Text("Cannot open image", "无法打开图片", "無法開啟圖片") +
                 $" — {Path.GetFileName(path)}\n{ex.Message}", "SnipLite", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
-        finally { _loadingImages.Remove(path); }
+        finally
+        {
+            _loadingImages.Remove(path);
+            if (_images.Count == 0) ScheduleCleanup();
+        }
     }
 
-    private ContextMenuStrip BuildMenu()
+    private ContextMenuStrip BuildMenu() => TrayMenu.Create(_settings, _plugins, RunCommand);
+
+    private void RunCommand(string id)
     {
-        var menu = SnipMenu.Create(_settings.CreateInterfaceFont());
-        menu.Items.Add(SnipMenu.Item("截屏", () => StartCapture(CaptureMode.Snip), HotkeyDefinitions.Format(_settings.CaptureHotkey)));
-        foreach (var command in _plugins.Commands)
-            menu.Items.Add(SnipMenu.Item(command.Title.Get(_pluginHost.Language), () => _ = _plugins.ExecuteAsync(command.Id), HotkeyDefinitions.Format(_plugins.Hotkey(command.Id)), pluginIcon: command.Icon, iconId: "plugin"));
-        if (_settings.EnhancedTrayMenu)
+        switch (id)
         {
-            menu.Items.Add(SnipMenu.Item("截屏并自动复制", () => StartCapture(CaptureMode.Snip, true), HotkeyDefinitions.Format(_settings.CopyCaptureHotkey)));
-            menu.Items.Add(SnipMenu.Item("自定义截屏…", CustomCapture, HotkeyDefinitions.Format(_settings.CustomCaptureHotkey)));
+            case "capture" or nameof(AppSettings.CaptureHotkey): StartCapture(CaptureMode.Snip); break;
+            case "copy" or nameof(AppSettings.CopyCaptureHotkey): StartCapture(CaptureMode.Snip, true); break;
+            case "custom" or nameof(AppSettings.CustomCaptureHotkey): CustomCapture(); break;
+            case "pin" or nameof(AppSettings.PinHotkey): PasteFromClipboard(); break;
+            case "togglePins" or nameof(AppSettings.TogglePinsHotkey): PinForm.ToggleAll(); break;
+            case nameof(AppSettings.MouseThroughHotkey): PinForm.ToggleMouseThroughActive(); break;
+            case "mouse": PinForm.RestoreMouseInput(); break;
+            case "group" or nameof(AppSettings.SwitchGroupHotkey): EnsureHistory(); PinForm.SwitchGroup(); break;
+            case "restore": PinForm.RestoreLast(_settings, _pluginHost); break;
+            case "closePins": PinForm.CloseAll(); break;
+            case "history": ShowPreferences(PreferencesForm.HistoryTab); break;
+            case "keys": _settings.HotkeysEnabled = !_settings.HotkeysEnabled; _settings.Save(); ApplySettings(); break;
+            case "ocr" or nameof(AppSettings.OcrHotkey): StartCapture(CaptureMode.Ocr); break;
+            case "quickOcr" or nameof(AppSettings.QuickOcrHotkey): StartCapture(CaptureMode.QuickOcr); break;
+            case "translate" or nameof(AppSettings.TranslationHotkey): StartCapture(CaptureMode.Translation); break;
+            case "qr" or nameof(AppSettings.QrHotkey): StartCapture(CaptureMode.Qr); break;
+            case "preferences": ShowPreferences(0); break;
+            case "plugins": ShowPreferences(PreferencesForm.PluginsTab); break;
+            case "help": ShowPreferences(7); break;
+            case "restart": Restart(); break;
+            case "exit": Exit(); break;
+            default: _ = _plugins.ExecuteAsync(id); break;
         }
-        menu.Items.Add(SnipMenu.Item("贴图 / 恢复贴图", PasteFromClipboard, HotkeyDefinitions.Format(_settings.PinHotkey)));
-        menu.Items.Add(SnipMenu.Item("隐藏 / 显示所有贴图", PinForm.ToggleAll, HotkeyDefinitions.Format(_settings.TogglePinsHotkey)));
-        var restoreMouse = SnipMenu.Item("恢复所有贴图鼠标操作", PinForm.RestoreMouseInput, iconId: "cursor-through");
-        menu.Items.Add(restoreMouse);
-        if (_settings.EnhancedTrayMenu)
-        {
-            menu.Items.Add(SnipMenu.Item("切换到另一贴图分组", PinForm.SwitchGroup, HotkeyDefinitions.Format(_settings.SwitchGroupHotkey)));
-            menu.Items.Add(SnipMenu.Item("恢复历史贴图", () => PinForm.RestoreLast(_settings)));
-            menu.Items.Add(SnipMenu.Item("关闭全部贴图", PinForm.CloseAll));
-            var history = SnipMenu.Item("截屏历史");
-            history.DropDownOpening += (_, _) =>
-            {
-                foreach (ToolStripItem item in history.DropDownItems) item.Dispose();
-                history.DropDownItems.Clear();
-                foreach (var entry in _history.Entries)
-                    history.DropDownItems.Add(SnipMenu.Item(entry.Label, () => PinImage(entry.Image(), entry.Bounds), iconId: "image"));
-                if (history.DropDownItems.Count == 0) history.DropDownItems.Add(new ToolStripMenuItem(UiText.T("暂无截屏历史")) { Enabled = false });
-            };
-            menu.Items.Add(history);
-            menu.Items.Add(SnipMenu.Item("清空截屏历史", _history.Clear));
-        }
-        menu.Items.Add(new ToolStripSeparator());
-        var disable = SnipMenu.Item("禁用快捷键", () => { _settings.HotkeysEnabled = !_settings.HotkeysEnabled; _settings.Save(); ApplySettings(); });
-        menu.Items.Add(disable);
-        menu.Opening += (_, _) =>
-        {
-            disable.Checked = !_settings.HotkeysEnabled;
-            restoreMouse.Visible = PinForm.HasMouseThrough;
-        };
-        menu.Items.Add(SnipMenu.Item("文字识别", () => StartCapture(CaptureMode.Ocr), HotkeyDefinitions.Format(_settings.OcrHotkey)));
-        menu.Items.Add(SnipMenu.Item("二维码识别", () => StartCapture(CaptureMode.Qr), HotkeyDefinitions.Format(_settings.QrHotkey)));
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(SnipMenu.Item("首选项…", () => ShowPreferences(0)));
-        menu.Items.Add(SnipMenu.Item("管理插件…", () => ShowPreferences(PreferencesForm.PluginsTab), iconId: "plugin"));
-        menu.Items.Add(SnipMenu.Item("帮助", () => ShowPreferences(7)));
-        menu.Items.Add(SnipMenu.Item("重新启动", () => Restart()));
-        menu.Items.Add(SnipMenu.Item("退出", Exit));
-        UiText.Apply(menu, _settings.DisplayLanguage);
-        return menu;
     }
 
     private void ShowPreferences(int tab)
     {
-        if (_prefs is { IsDisposed: false }) { _prefs.Activate(); _prefs.SelectTab(tab); return; }
-        _prefs = new PreferencesForm(_settings, tab, _plugins);
+        if (_prefs is { IsDisposed: false })
+        {
+            _prefs.RestoreAndActivate();
+            if (tab == PreferencesForm.HistoryTab) _prefs.SelectSubPage(tab, 0);
+            else _prefs.SelectTab(tab);
+            return;
+        }
+        EnsureHistory();
+        _prefs = new PreferencesForm(_settings, tab, _plugins, history: _history);
+        _prefs.HistoryPin = (image, bounds) => PinImage(image, bounds);
+        _prefs.HistoryPreview = (image, bounds) => _pluginHost.ShowOwnedResult(new PluginImage(image, bounds));
         _prefs.PluginRestartRequested += () => Restart(PreferencesForm.PluginsTab);
         _prefs.AdministratorRestartReady += Exit;
         _prefs.Applied += ApplySettings;
-        _prefs.HotkeyAvailable = _hotkeys.CanRegister;
+        _prefs.HotkeyAvailable = (_keyProbe ??= new HotkeyHost()).CanRegister;
         _prefs.HotkeyEditing += editing => { _editingHotkey = editing; _hotkeySignature = ""; ApplyHotkeys(); };
         _prefs.FormClosed += (_, _) => { _prefs = null; _editingHotkey = false; _hotkeySignature = ""; ApplyHotkeys(); };
+        _prefs.Disposed += (_, _) => ScheduleCleanup();
         _prefs.Show();
     }
-    private void ApplySettings()
+    private void ApplySettings() => ApplySettings(notifyCore: true);
+
+    private void ApplySettings(bool notifyCore)
     {
         Localization.LanguageService.Configure(_settings.DisplayLanguage);
         Toast.Notifications = _settings.ShowToast; AppLog.Level = _settings.LogLevel;
-        var icon = TrayIcons.Create(_settings); var oldIcon = _tray.Icon; _tray.Icon = icon; oldIcon?.Dispose();
-        var tip = Localization.LanguageService.Format("SnipLite {0} | {1} 截图 | {2} 贴图", AppInfo.Version, HotkeyDefinitions.Format(_settings.CaptureHotkey), HotkeyDefinitions.Format(_settings.PinHotkey));
-        _tray.Text = tip[..Math.Min(tip.Length, 63)];
-        var signature = $"{_settings.EnhancedTrayMenu}|{Localization.LanguageService.CurrentLanguage}|{_settings.InterfaceFont}|{_settings.InterfaceFontSize}|" + string.Join(',', HotkeyDefinitions.Items.Select(item => typeof(AppSettings).GetProperty(item.Name)!.GetValue(_settings)));
+        if (notifyCore) _link.Send(new("settings"));
+        var visibility = System.Text.Json.JsonSerializer.Serialize(_settings.TrayMenuVisibility);
+        var signature = $"{_settings.EnhancedTrayMenu}|{visibility}|{Localization.LanguageService.CurrentLanguage}|"
+            + $"{_settings.InterfaceFont}|{_settings.InterfaceFontSize}|"
+            + string.Join(',', HotkeyDefinitions.Items.Select(item => typeof(AppSettings).GetProperty(item.Name)!.GetValue(_settings)));
         if (_menuSignature != signature)
         {
-            var oldMenu = _tray.ContextMenuStrip; _tray.ContextMenuStrip = BuildMenu(); _menuSignature = signature;
+            var oldMenu = _menu; _menu = BuildMenu(); _menuSignature = signature;
             // Wait until ToolStrip's closing stack has unwound before disposal.
             if (oldMenu is not null) SynchronizationContext.Current?.Post(_ => oldMenu.Dispose(), null);
         }
@@ -192,56 +308,25 @@ internal sealed class TrayContext : ApplicationContext
         var signature = $"{_settings.HotkeysEnabled}|{_editingHotkey}|" + string.Join(',', HotkeyDefinitions.Items.Select(item => typeof(AppSettings).GetProperty(item.Name)!.GetValue(_settings)))
             + "|" + string.Join(',', _plugins.Commands.Select(c => $"{c.Id}:{_plugins.Hotkey(c.Id)}"));
         if (signature == _hotkeySignature) return;
-        _hotkeySignature = signature; _hotkeys.UnregisterAll(); _settings.HotkeyErrors.Clear();
-        _settings.RegisteredMouseThroughHotkey = Keys.None;
-        if (!_settings.HotkeysEnabled || _editingHotkey)
-        {
-            AppLog.Write($"Global hotkeys inactive: enabled={_settings.HotkeysEnabled} editing={_editingHotkey}", debug: true);
-            return;
-        }
-        var handlers = new Dictionary<string, Action>
-        {
-            [nameof(_settings.CaptureHotkey)] = () => StartCapture(CaptureMode.Snip),
-            [nameof(_settings.CopyCaptureHotkey)] = () => StartCapture(CaptureMode.Snip, true),
-            [nameof(_settings.CustomCaptureHotkey)] = CustomCapture,
-            [nameof(_settings.PinHotkey)] = PasteFromClipboard,
-            [nameof(_settings.TogglePinsHotkey)] = PinForm.ToggleAll,
-            [nameof(_settings.SwitchGroupHotkey)] = PinForm.SwitchGroup,
-            [nameof(_settings.MouseThroughHotkey)] = PinForm.ToggleMouseThroughActive,
-            [nameof(_settings.TranslationHotkey)] = () => StartCapture(CaptureMode.Translation),
-            [nameof(_settings.OcrHotkey)] = () => StartCapture(CaptureMode.Ocr),
-            [nameof(_settings.QrHotkey)] = () => StartCapture(CaptureMode.Qr)
-        };
-        void Register(string id, string title, Keys binding, Action handler)
-        {
-            if (binding == Keys.None) return;
-            if (_hotkeys.TryRegister(binding, id, handler, out var error))
+        _hotkeySignature = signature;
+        var keys = HotkeyDefinitions.GlobalBindings(_settings);
+        if (_settings.HotkeysEnabled)
+            foreach (var command in _plugins.Commands)
             {
-                if (id == nameof(AppSettings.MouseThroughHotkey))
-                    _settings.RegisteredMouseThroughHotkey = binding;
-                return;
+                var key = _plugins.Hotkey(command.Id);
+                if (key != Keys.None) keys.Add(command.Id, key);
             }
-            var bindingText = HotkeyDefinitions.Format(binding);
-            if (error.NativeErrorCode == HotkeyHost.ErrorHotkeyAlreadyRegistered)
-            {
-                _settings.HotkeyErrors[id] = "已被其他程序占用";
-                Toast.Error(Localization.LanguageService.Format("{0}快捷键 {1} 已被占用", title, bindingText));
-            }
-            else
-            {
-                _settings.HotkeyErrors[id] = error.Message;
-                Toast.Error($"{title} ({bindingText}) · {error.Message}");
-            }
-        }
-        foreach (var (label, name) in HotkeyDefinitions.Items)
-        {
-            if (name == nameof(AppSettings.CopyCoordinatesHotkey)) continue;
-            var binding = (Keys)typeof(AppSettings).GetProperty(name)!.GetValue(_settings)!;
-            Register(name, UiText.T(label), binding, handlers[name]);
-        }
-        foreach (var command in _plugins.Commands)
-            Register(command.Id, command.Title.Get(_pluginHost.Language), _plugins.Hotkey(command.Id), () => _ = _plugins.ExecuteAsync(command.Id));
+        if (_editingHotkey) keys.Clear();
+        _link.Send(new("keys", Bindings: keys));
     }
+
+    internal static string TrayTip(AppSettings settings)
+    {
+        var tip = Localization.LanguageService.Format("SnipLite {0} | {1} 截图 | {2} 贴图", AppInfo.Version,
+            HotkeyDefinitions.Format(settings.CaptureHotkey), HotkeyDefinitions.Format(settings.PinHotkey));
+        return tip[..Math.Min(tip.Length, 63)];
+    }
+
     private void PluginsChanged()
     {
         _menuSignature = _hotkeySignature = ""; ApplySettings();
@@ -252,9 +337,9 @@ internal sealed class TrayContext : ApplicationContext
         if (dialog.ShowDialog() != DialogResult.OK) return;
         var bounds = Rectangle.Intersect(dialog.RegionBounds, SystemInformation.VirtualScreen);
         if (bounds.Width < 1 || bounds.Height < 1) { Toast.Error(UiText.T("区域不在屏幕范围内")); return; }
-        StartCapture(CaptureMode.Snip, preset: bounds);
+        StartCapture(CaptureMode.Snip, preset: bounds, selectionRatio: dialog.SelectedRatio);
     }
-    private void StartCapture(CaptureMode mode, bool forceCopy = false, Rectangle? preset = null)
+    private void StartCapture(CaptureMode mode, bool forceCopy = false, Rectangle? preset = null, Size selectionRatio = default)
     {
         if (_plugins.BlocksScreenshots || _exiting)
         {
@@ -271,7 +356,7 @@ internal sealed class TrayContext : ApplicationContext
         try
         {
             IReadOnlyList<RegisteredPluginCommand> commands = _plugins.IsRunning ? [] : _plugins.Commands;
-            var overlay = new CaptureForm(SystemInformation.VirtualScreen, mode, _settings, preset, showFrozenCursor: !_plugins.IsRunning)
+            var overlay = new CaptureForm(SystemInformation.VirtualScreen, mode, _settings, preset, showFrozenCursor: !_plugins.IsRunning, selectionRatio: selectionRatio)
             {
                 PluginButtons = commands.Select(c => (c.Id, c.Title.Get(_pluginHost.Language), c.Icon)).ToArray(),
                 ScreenshotPluginIds = commands.Where(c => c.ExecuteInScreenshot is not null).Select(c => c.Id).ToHashSet()
@@ -286,23 +371,38 @@ internal sealed class TrayContext : ApplicationContext
                 if (!_exiting) await _plugins.ExecuteFromSelectionAsync(id, bounds, _pluginHost);
             };
             overlay.OutputRequested += result => HandleResult(result, forceCopy);
+            overlay.SavedAs += (image, bounds) =>
+            {
+                EnsureHistory();
+                RecordCapture(image, bounds, null);
+                _prefs?.RefreshCaptureHistory();
+            };
             overlay.FormClosed += (_, _) => { if (ReferenceEquals(_overlay, overlay)) _overlay = null; };
+            overlay.Disposed += (_, _) => ScheduleCleanup();
             _pluginHost.ShowScreenshot(overlay);
         }
         catch (Exception ex) { _overlay?.Dispose(); _overlay = null; Program.Report(ex); }
     }
+    private void RecordCapture(Bitmap image, Rectangle bounds, byte[]? encoded)
+    {
+        try { _history.Add(image, bounds, _settings.HistoryImageLimit, encoded); }
+        catch (Exception ex) { AppLog.Write("截屏历史记录失败", ex); }
+    }
+
     private bool HandleResult(CaptureResult result, bool forceCopy)
     {
         var transferred = false;
         try
         {
+            EnsureHistory();
             string message;
             var copied = false;
+            byte[]? encoded = null;
             try
             {
                 if (result.Action == CaptureAction.Pin)
                 {
-                    PinImage(result.Image, result.Bounds);
+                    encoded = PinImage(result.Image, result.Bounds);
                     transferred = true;
                     message = UiText.T("贴图");
                 }
@@ -313,7 +413,8 @@ internal sealed class TrayContext : ApplicationContext
                 }
                 else if (forceCopy || result.Action == CaptureAction.Copy || _settings.CopyAfterCapture)
                 {
-                    Services.CopyImage(result.Image, _settings.CaptureBitmapClipboard, _settings);
+                    encoded = Services.CopyImageCore(result.Image, _settings.CaptureBitmapClipboard, _settings,
+                        keepPng: _settings.HistoryImageLimit > 0);
                     copied = true;
                     message = Localization.LanguageService.Format("已复制  {0} × {1}", result.Image.Width, result.Image.Height);
                 }
@@ -326,12 +427,9 @@ internal sealed class TrayContext : ApplicationContext
                 return false;
             }
 
-            try
-            {
-                _history.Add(result.Image, result.Bounds, _settings.HistoryImageLimit);
-                if (copied && _history.Entries.Count > 0) _lastPasteSequence = GetClipboardSequenceNumber();
-            }
-            catch (Exception ex) { AppLog.Write("截屏历史记录失败", ex); }
+            RecordCapture(result.Image, result.Bounds, encoded);
+            // Copying produces new clipboard content. Only F3 consumes it, including across worker sleep.
+            if (copied) _lastPasteSequence = null;
             if (_settings.AutoSave)
             {
                 try
@@ -346,20 +444,23 @@ internal sealed class TrayContext : ApplicationContext
                     return true;
                 }
             }
+            _prefs?.RefreshCaptureHistory();
             if (copied || result.Action == CaptureAction.QuickSave && _settings.QuickSaveToast) Toast.Show(message);
             return true;
         }
         finally { if (!transferred) result.Image.Dispose(); }
     }
-    private void PinImage(Bitmap image, Rectangle? bounds = null, bool stagger = false)
+    private byte[]? PinImage(Bitmap image, Rectangle? bounds = null, bool stagger = false)
     {
         Point? point = _settings.PinAtCapturePosition && bounds is Rectangle r ? new Point(r.X + r.Width / 2, r.Y + r.Height / 2) : null;
-        var pin = new PinForm(image, point, _settings.PinOpacityPercent, _settings);
+        var pin = new PinForm(image, point, _settings.PinOpacityPercent, _settings, _pluginHost);
         if (stagger) pin.ShowBesideExisting(); else pin.Show();
+        return pin.HistoryPng;
     }
     private void PasteFromClipboard()
     {
         if (TryPinActiveCapture(_overlay)) return;
+        EnsureHistory();
         if (PinForm.RestoreHidden()) return;
         var sequence = GetClipboardSequenceNumber();
         var newClipboard = _lastPasteSequence != sequence;
@@ -370,11 +471,14 @@ internal sealed class TrayContext : ApplicationContext
                 var image = Services.ClipboardImage();
                 if (image is null && _settings.TextToImage)
                     image = TextImageRenderer.FromClipboard(Clipboard.GetDataObject(), _settings);
-                if (image is not null) PinImage(image, stagger: true);
-                _lastPasteSequence = sequence;
-                if (image is not null) return;
+                if (image is not null)
+                {
+                    PinImage(image, stagger: true);
+                    _lastPasteSequence = sequence;
+                    return;
+                }
             }
-            if (PinForm.RestoreLast(_settings)) return;
+            if (PinForm.RestoreLast(_settings, _pluginHost)) return;
             if (PinForm.ActivateExisting()) return;
             Toast.Show(UiText.T("剪贴板中没有可贴出的内容，也没有可恢复的贴图"));
         }
@@ -395,40 +499,91 @@ internal sealed class TrayContext : ApplicationContext
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Application.ExecutablePath) { Arguments = arguments, UseShellExecute = true });
         Exit();
     }
-    private async void Exit()
+    private void Exit() => _link.Send(new("quit"));
+
+    private async void StopWorker()
     {
         if (_exiting) return;
         _exiting = true;
         _imageLifetime.Cancel();
         _imageLifetime.Dispose();
+        _pluginHost.ResultClosed -= ScheduleCleanup;
+        _pluginHost.CloseResults();
         foreach (var window in _images.Values.ToArray()) window.Close();
-        _autoSaveCleanupTimer.Dispose();
+        SimdOcr.EngineReleased -= OnEngineReleased;
+        PinForm.LastPinClosed -= ScheduleCleanup;
+        _idleCleanup.Dispose();
+        _sleep.Dispose();
+        _snapshot?.Dispose();
         _plugins.Cancel();
         await _plugins.WhenIdle;
         _plugins.Changed -= PluginsChanged;
+        _plugins.CommandFinished -= ScheduleCleanup;
         _plugins.Dispose();
         AppTheme.Changed -= RefreshTheme;
         _themeMonitor.Dispose();
         _languageMonitor.Dispose();
-        _tray.Visible = false; var icon = _tray.Icon; _tray.Dispose(); icon?.Dispose();
-        _overlay?.Close(); _prefs?.Close(); _hotkeys.Dispose(); PinForm.CloseAllForExit(); ExitThread();
+        _menu?.Dispose();
+        _overlay?.Close(); _prefs?.Close(); _keyProbe?.Dispose(); PinForm.CloseAllForExit(); ExitThread();
     }
 
-    private void CleanAutoSavesAfterStartup(object? sender, EventArgs e)
+    private void OnEngineReleased() => _ui.Post(_ => ScheduleCleanup(), null);
+
+    // Coalesce a burst of captures. Collect only after the closing stack and
+    // deferred WinForms disposals have unwound, never in the hotkey/close path.
+    private void ScheduleCleanup()
     {
-        _autoSaveCleanupTimer.Stop();
-        var mode = _settings.AutoSaveRetention;
-        if (!_settings.AutoSave || mode == AutoSaveRetentionMode.KeepAll) return;
-        var folder = _settings.SaveDirectory;
-        var limit = mode == AutoSaveRetentionMode.Count ? _settings.AutoSaveKeepCount : _settings.AutoSaveKeepDays;
+        if (_exiting) return;
+        ArmSleep();
+        _idleCleanup.Stop();
+        _idleCleanup.Interval = _settings.KeepResponsive ? 12_000 : 3_000;
+        _idleCleanup.Start();
+    }
+
+    private void CleanIdleMemory(object? sender, EventArgs e)
+    {
+        _idleCleanup.Stop();
+        if (_exiting || _plugins.IsRunning || SimdOcr.IsBusy || _overlay is not null || _prefs is not null ||
+            _images.Count > 0 || _pluginHost.ShowingResult || _loadingImages.Count > 0 || PinForm.AnyVisible) return;
+        if (_menu?.Visible == true)
+        {
+            ScheduleCleanup();
+            return;
+        }
+        // Only the early cleanup is needed while warm. Sustained idle ends this process.
+        ReleaseIdleMemory();
+    }
+
+    internal static void ReleaseIdleMemory()
+    {
+        GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+        // Return unused Windows heap blocks after image and UI resources are gone.
+        // This is best effort and leaves live pages and working-set limits alone.
+        const int heapOptimizeResources = 3;
+        var options = new HeapOptimization { Version = 1 };
+        _ = HeapSetInformation(IntPtr.Zero, heapOptimizeResources, ref options, 8);
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct HeapOptimization
+    {
+        public uint Version;
+        public uint Flags;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool HeapSetInformation(IntPtr heap, int informationClass,
+        ref HeapOptimization information, nuint length);
+
+    internal static void CleanAutoSaves(AppSettings settings)
+    {
+        var mode = settings.AutoSaveRetention;
+        if (!settings.AutoSave || mode == AutoSaveRetentionMode.KeepAll) return;
+        var folder = settings.SaveDirectory;
+        var limit = mode == AutoSaveRetentionMode.Count ? settings.AutoSaveKeepCount : settings.AutoSaveKeepDays;
         _ = Task.Run(() => AutoSavedCaptures.Clean(folder, mode, limit, DateTime.UtcNow));
     }
-    private void RefreshTheme()
-    {
-        var old = _tray.Icon;
-        _tray.Icon = TrayIcons.Create(_settings);
-        old?.Dispose();
-        _overlay?.Invalidate();
-    }
+
+    private void RefreshTheme() => _overlay?.Invalidate();
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern uint GetClipboardSequenceNumber();
 }

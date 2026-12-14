@@ -172,7 +172,12 @@ internal sealed partial class CaptureForm
     {
         public override AccessibleObject Parent => parent;
         public override string? Name { get => owner.ToolbarItemName(id); set { } }
-        public override AccessibleRole Role => id is "opacity" or "strength" ? AccessibleRole.Slider : AccessibleRole.PushButton;
+        public override AccessibleRole Role => id switch
+        {
+            "stepstart" => AccessibleRole.Text,
+            "opacity" or "strength" => AccessibleRole.Slider,
+            _ => AccessibleRole.PushButton
+        };
         public override string? Description => UiText.T("截图工具栏");
         public override string? DefaultAction => Role == AccessibleRole.Slider ? null : UiText.T("确认");
         public override string? Value
@@ -181,6 +186,7 @@ internal sealed partial class CaptureForm
             {
                 "opacity" => $"{owner._bar.MarkerOpacity}%",
                 "strength" => owner._bar.MosaicBlock.ToString(),
+                "stepstart" => owner._bar.NumberEditor?.Value.ToString(),
                 _ => null
             };
             set { }

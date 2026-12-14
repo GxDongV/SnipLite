@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace SnipLite;
 
-internal sealed class FluentDialog : Form
+internal class FluentDialog : Form
 {
     private float Radius => 10 * DeviceDpi / 96f;
 

@@ -11,7 +11,7 @@ internal sealed class AnnotationBar
 {
     internal static readonly (string Id, string Label)[] BuiltInButtons =
     {
-        ("rect", "矩形（R）"), ("ellipse", "椭圆（E）"), ("arrow", "箭头（A）"),
+        ("rect", "矩形（R）"), ("ellipse", "椭圆（E）"), ("arrow", "箭头（A）"), ("step", "步骤（N）"),
         ("pen", "铅笔（P）"), ("marker", "马克笔（H）"), ("mosaic", "马赛克（M）"),
         ("text", "文字（T）"), ("eraser", "橡皮擦（X），仅擦除标注"), ("undo", "撤销（Ctrl+Z）"), ("redo", "重做（Ctrl+Y）"),
         ("ocr", "文字识别"), ("translate", "截图翻译"), ("qr", "二维码识别"),
@@ -50,7 +50,6 @@ internal sealed class AnnotationBar
 
     internal const int RowButtonSize = 34;
     internal const int SecondaryRowHeight = 44;
-    private const int SecondaryRowGap = 4;
     private const int Gap = 2;
     private const int Pad = 5;
     private const int SwatchWidth = 22;
@@ -126,7 +125,32 @@ internal sealed class AnnotationBar
     public Color Accent { get; set; } = DefaultAccent;
 
     /// <summary>Shapes are outlines by default; the second cell of row 2 fills them.</summary>
-    public bool Fill { get; set; }
+    internal StepStyle StepStyle { get; set; }
+    internal StepSequence StepSequence { get; set; }
+    internal StepNumbering Steps { get; } = new();
+    internal StepNumberEditor? NumberEditor { get; set; }
+    internal AnnotationSizePreview SizePreview { get; } = new();
+    private float _stepDiameter = 30;
+    private bool _stepFill = true, _shapeFill;
+    public bool Fill
+    {
+        get => Tool == ToolKind.Step ? _stepFill : _shapeFill;
+        set { if (Tool == ToolKind.Step) _stepFill = value; else _shapeFill = value; }
+    }
+
+    internal Color StepPreviewColor(Color background)
+    {
+        if (AppTheme.ContrastRatio(Color, background) >= 3) return Color;
+        var adjusted = AppTheme.AdaptAccent(Color);
+        return AppTheme.ContrastRatio(adjusted, background) >= 3 ? adjusted : AppTheme.Current.Text;
+    }
+
+    internal void LoadStep(StepShape step, float scale)
+    {
+        StepStyle = step.Style;
+        StepSequence = step.Sequence;
+        _stepDiameter = step.Width / scale;
+    }
 
     public bool Bold { get; set; }
     public bool Italic { get; set; }
@@ -140,7 +164,23 @@ internal sealed class AnnotationBar
     internal string? HoveredItem { get; set; }
     internal string? PressedItem { get; set; }
     public Rectangle MessageBounds => _message;
-    internal int AttachedPanelTop => Bounds.Bottom + Px(SecondaryRowGap);
+    internal int RowGap => Px(FluentChooser.Gap);
+    internal int DockedCommandHeight { get; set; }
+    internal FluentChooser.Anchor PopupAnchor(string id)
+    {
+        var button = ItemBounds(id);
+        var left = button.Left == OptionsBounds.Left + Px(Pad) ? OptionsBounds.Left : button.Left;
+        var top = Bounds.Top - (DockedOptions ? DockedCommandHeight : 0);
+        var bottom = Bounds.Bottom;
+        if (AttachedPanelHeight > 0)
+        {
+            top = Math.Min(top, AttachedPanelTop);
+            bottom = Math.Max(bottom, AttachedPanelTop + AttachedPanelHeight);
+        }
+        return new(Rectangle.FromLTRB(left, top, left + button.Width, bottom), RowGap, _expandUp);
+    }
+    private bool _expandUp;
+    internal int AttachedPanelTop => _expandUp ? Bounds.Top - RowGap - AttachedPanelHeight : Bounds.Bottom + RowGap;
 
     public bool Visible => _items.Count > 0 || _message.Height > 0;
     internal IReadOnlyList<(Rectangle Rect, string Id)> Items => _items;
@@ -179,24 +219,29 @@ internal sealed class AnnotationBar
 
     internal static int ButtonGroup(string id) => id switch
     {
-        "rect" or "ellipse" or "arrow" or "pen" or "marker" or "mosaic" or "text" or "eraser" => 0,
+        "rect" or "ellipse" or "step" or "arrow" or "pen" or "marker" or "mosaic" or "text" or "eraser" => 0,
         "undo" or "redo" => 1,
         "ocr" or "translate" or "qr" => 2,
         "close" or "pin" or "save" or "copy" or "quicksave" => 4,
         _ => 3
     };
 
+    internal const int MaxStrokeWidth = 100;
+    internal int MinimumWidth => Tool == ToolKind.Step ? 12 : 1;
+
     internal float ActiveWidth
     {
         get => Tool switch
         {
+            ToolKind.Step => _stepDiameter,
             ToolKind.Marker => MarkerWidth,
             ToolKind.Mosaic or ToolKind.Eraser => BrushWidth,
             _ => StrokeWidth
         };
         set
         {
-            if (Tool == ToolKind.Marker) MarkerWidth = value;
+            if (Tool == ToolKind.Step) _stepDiameter = Math.Max(MinimumWidth, value);
+            else if (Tool == ToolKind.Marker) MarkerWidth = value;
             else if (Tool is ToolKind.Mosaic or ToolKind.Eraser) BrushWidth = value;
             else StrokeWidth = value;
         }
@@ -206,6 +251,11 @@ internal sealed class AnnotationBar
     {
         var shape = Shape.Create(Tool, start, Color, ActiveWidth * pixelScale);
         shape.Fill = Fill;
+        if (shape is StepShape step)
+        {
+            step.ApplyStyle(this);
+            Steps.Preview(step);
+        }
         if (shape is ArrowShape arrow) arrow.Style = ArrowStyle;
         if (shape is MosaicShape mosaic) mosaic.Block = Math.Max(2, (int)Math.Round(MosaicBlock * pixelScale));
         if (shape is StrokeAreaShape area) area.Rectangular = RectangleMode;
@@ -217,22 +267,39 @@ internal sealed class AnnotationBar
     {
         _items.Clear();
         _dividers.Clear();
-        Bounds = Rectangle.Empty;
+        Bounds = DragHandle = Rectangle.Empty;
+        ManualLocation = null;
         _main = Rectangle.Empty;
         _options = Rectangle.Empty;
     }
 
     internal bool DockedOptions { get; init; }
+    internal bool AllowDrag { get; init; }
+    internal Rectangle DragHandle { get; private set; }
+    internal Point? ManualLocation { get; set; }
+    private Rectangle _moveLimits;
+
+    internal Point ClampLocation(Point p) => new(
+        Math.Clamp(p.X, _moveLimits.Left, _moveLimits.Right),
+        Math.Clamp(p.Y, _moveLimits.Top, _moveLimits.Bottom));
+    internal bool HandleHovered { get; set; }
+    internal bool HandlePressed { get; set; }
 
     public void Layout(Rectangle selection, Size screen, Point origin = default)
     {
         selection.Offset(-origin.X, -origin.Y);
+        LayoutRows(selection, screen, origin, forceHandle: false);
+        NumberEditor?.AlignToField();
+    }
+
+    private void LayoutRows(Rectangle selection, Size screen, Point origin, bool forceHandle)
+    {
         _items.Clear();
         _dividers.Clear();
 
         var button = Px(RowButtonSize);
         var gap = Px(Gap);
-        var rowGap = Px(SecondaryRowGap);
+        var rowGap = RowGap;
         using var actionFont = CreateInterfaceFont();
         var showsPalette = !OcrMode && Tool is not (ToolKind.None or ToolKind.Eraser or ToolKind.Mosaic);
         var rowHeight = Math.Max(Px(SecondaryRowHeight), (int)Math.Ceiling(actionFont.Size * 1.4f) + Px(10));
@@ -243,7 +310,13 @@ internal sealed class AnnotationBar
         var showOptions = !OcrMode && Tool != ToolKind.None;
 
         // ---------------------------------------------------------- row 1
-        var x = pad;
+        // Keep the grip stable when a large selection may need to be annotated behind the bar.
+        _expandUp = false;
+        var outside = Math.Max(selection.Top, screen.Height - selection.Bottom) - Px(10) - 2;
+        var movable = AllowDrag && !DockedOptions;
+        var withHandle = movable && (forceHandle || outside < button + 2 * pad + 2 * (rowHeight + rowGap));
+        DragHandle = withHandle ? new Rectangle(pad, pad, Px(22), button) : Rectangle.Empty;
+        var x = withHandle ? DragHandle.Right + gap : pad;
         var y = pad;
 
         void Add(int left, int top, int width, int height, string id)
@@ -307,7 +380,14 @@ internal sealed class AnnotationBar
                 ox += optionWidth + gap;
             }
 
-            if (!ShowsTextStyle) Option("width", 48);
+            if (Tool == ToolKind.Step)
+            {
+                Option("stepstyle", 54);
+                Option("stepsequence", 84);
+                if (StepSequence != StepSequence.None) Option("stepstart", 62);
+                Option("stepsize", 72);
+            }
+            if (!ShowsTextStyle && Tool != ToolKind.Step) Option("width", 48);
             if (Tool is ToolKind.Marker or ToolKind.Mosaic or ToolKind.Eraser)
             {
                 Option("modebrush");
@@ -408,38 +488,75 @@ internal sealed class AnnotationBar
 
         var left = selection.Left + (selection.Width - mainWidth) / 2;
         var placementHeight = totalHeight + (AttachedPanelHeight > 0 ? rowGap + AttachedPanelHeight : 0);
-        // Leave room for the standard secondary rows so opening one does not move the main row.
-        var reserve = Math.Max(placementHeight, mainHeight + 2 * (rowHeight + rowGap));
-        var lastTop = Math.Max(2, screen.Height - reserve - 2);
-        var belowSelection = selection.Bottom + Px(10);
-        var aboveSelection = selection.Top - reserve - Px(10);
-        var topPos = belowSelection <= lastTop ? belowSelection : aboveSelection >= 2 ? aboveSelection : lastTop;
+        if (movable && !withHandle && outside < placementHeight)
+        {
+            LayoutRows(selection, screen, origin, forceHandle: true);
+            return;
+        }
+        if (!withHandle || mainHeight == 0)
+        {
+            DragHandle = Rectangle.Empty;
+            ManualLocation = null;
+        }
 
+        // Anchor the main row at the selection edge. Only visible rows occupy space.
+        var inset = Px(10);
+        var below = screen.Height - selection.Bottom - inset - 2;
+        var above = selection.Top - inset - 2;
+        var inside = outside < mainHeight;
+        var anchorAbove = above > below;
+        var mainTop = inside ? screen.Height - inset - mainHeight
+            : anchorAbove ? selection.Top - inset - mainHeight : selection.Bottom + inset;
         left = Math.Clamp(left, 2, Math.Max(2, screen.Width - mainWidth - 2));
         var optionsLeft = Math.Clamp(left, 2, Math.Max(2, screen.Width - _options.Width - 2));
-        topPos = Math.Clamp(topPos, 2, lastTop);
         left += origin.X;
         optionsLeft += origin.X;
-        topPos += origin.Y;
+        if (!DragHandle.IsEmpty)
+        {
+            _moveLimits = new Rectangle(origin.X + 2, origin.Y + 2,
+                Math.Max(0, screen.Width - Math.Max(mainWidth, _options.Width) - 4),
+                Math.Max(0, screen.Height - mainHeight - 4));
+            if (ManualLocation is Point position)
+            {
+                var clamped = ClampLocation(position);
+                left = optionsLeft = clamped.X;
+                mainTop = clamped.Y - origin.Y;
+                anchorAbove = false;
+            }
+        }
 
+        // When only the main row fits outside, flip the expansion instead of moving the anchor.
+        var extra = placementHeight - mainHeight;
+        var roomUp = mainTop - 2;
+        var roomDown = screen.Height - mainTop - mainHeight - 2;
+        _expandUp = anchorAbove ? roomUp >= extra || roomUp > roomDown
+            : roomDown < extra && roomUp > roomDown;
+        var stackTop = Math.Clamp(mainTop - (_expandUp ? extra : 0), 2, Math.Max(2, screen.Height - placementHeight - 2));
+        var topPos = origin.Y + stackTop + (_expandUp ? placementHeight - totalHeight : 0);
         Bounds = Rectangle.FromLTRB(Math.Min(left, optionsLeft), topPos,
             Math.Max(left + Math.Max(mainWidth, _message.Width), optionsLeft + _options.Width), topPos + totalHeight);
+
+        // Reverse the order of whole blocks, keeping wrapped rows and their hit targets together.
         var options = _options;
+        var message = _message;
+        Rectangle Place(Rectangle rect)
+        {
+            var block = options.Contains(rect) ? options : message.Contains(rect) ? message : _main;
+            var dy = _expandUp ? totalHeight - block.Bottom - block.Top : 0;
+            rect.Offset(block == options ? optionsLeft : left, topPos + dy);
+            return rect;
+        }
         for (var i = 0; i < _items.Count; i++)
         {
             var (rect, id) = _items[i];
-            rect.Offset(options.Contains(rect) ? optionsLeft : left, topPos);
-            _items[i] = (rect, id);
+            _items[i] = (Place(rect), id);
         }
         for (var i = 0; i < _dividers.Count; i++)
-        {
-            var divider = _dividers[i];
-            divider.Offset(options.Contains(divider) ? optionsLeft : left, topPos);
-            _dividers[i] = divider;
-        }
-        _main.Offset(left, topPos);
-        _options.Offset(optionsLeft, topPos);
-        _message.Offset(left, topPos);
+            _dividers[i] = Place(_dividers[i]);
+        if (!DragHandle.IsEmpty) DragHandle = Place(DragHandle);
+        if (!_options.IsEmpty) _options = Place(_options);
+        if (!_message.IsEmpty) _message = Place(_message);
+        _main = Place(_main);
     }
 
     public string? HitTest(Point point)
@@ -472,6 +589,7 @@ internal sealed class AnnotationBar
         "copy" => ocrMode ? UiText.T("复制截图") : UiText.T("复制截图（Ctrl+C）"),
         "close" => ocrMode ? UiText.T("取消截图") : UiText.T("取消截图（Esc）"),
         "pin" => UiText.T("贴图（Ctrl+T）"), "save" => UiText.T("另存为（Ctrl+S）"),
+        "step" => UiText.T("步骤（N）"), "stepstyle" => UiText.T("外形与填充"), "stepsequence" => UiText.T("序号样式"), "stepsize" => UiText.T("步骤大小"), "stepstart" => UiText.T("序号（滚动调整）"),
         "rect" => UiText.T("矩形（R）"), "ellipse" => UiText.T("椭圆（E）"), "arrow" => UiText.T("箭头（A）"),
         "pen" => UiText.T("铅笔（P）"), "marker" => UiText.T("马克笔（H）"), "text" => UiText.T("文字（T）"),
         "mosaic" => UiText.T("马赛克（M）"), "eraser" => UiText.T("橡皮擦（X），仅擦除标注"),
@@ -495,6 +613,7 @@ internal sealed class AnnotationBar
         return id switch
         {
             "rect" => Tool == ToolKind.Rectangle,
+            "step" => Tool == ToolKind.Step,
             "ellipse" => Tool == ToolKind.Ellipse,
             "arrow" => Tool == ToolKind.Arrow,
             "pen" => Tool == ToolKind.Pen,
@@ -520,6 +639,17 @@ internal sealed class AnnotationBar
 
         if (_main.Height > 0) FluentDrawing.Toolbar(g, _main, Scale, mainProgress);
 
+        if (!DragHandle.IsEmpty)
+        {
+            FluentDrawing.ToolbarButton(g, DragHandle, Scale, false, HandleHovered, HandlePressed);
+            using var dots = new SolidBrush(HandlePressed ? AppTheme.Current.Accent : AppTheme.Current.Muted);
+            var cx = DragHandle.Left + DragHandle.Width / 2f;
+            var cy = DragHandle.Top + DragHandle.Height / 2f;
+            var radius = 1.35f * Scale;
+            for (var i = -1; i <= 1; i++)
+            for (var j = -1; j <= 1; j += 2)
+                g.FillEllipse(dots, cx + j * 2.6f * Scale - radius, cy + i * 5.2f * Scale - radius, radius * 2, radius * 2);
+        }
         if (!DockedOptions && _options.Height > 0)
             FluentDrawing.Toolbar(g, _options, Scale, optionsProgress);
 
@@ -572,12 +702,32 @@ internal sealed class AnnotationBar
                 DrawWidth(g, rect);
                 continue;
             }
-            if (id is "fontfamily" or "fontsize" or "arrowstyle")
+            if (id == "stepstart")
+            {
+                DrawStepNumber(g, rect, hovered, pressed);
+                continue;
+            }
+            if (id is "fontfamily" or "fontsize" or "arrowstyle" or "stepstyle" or "stepsequence" or "stepsize")
             {
                 var theme = AppTheme.Current;
-                var textRect = FluentChooser.DrawField(g, rect, Scale,
-                    FluentDrawing.ButtonSurface(theme.Field, false, hovered, pressed), theme.Border);
-                if (id == "arrowstyle")
+                var surface = FluentDrawing.ButtonSurface(theme.Field, false, hovered, pressed);
+                if (id == "stepsize")
+                {
+                    FluentDrawing.Surface(g, rect, Px(5), surface, theme.Border);
+                    using var sizeFont = new Font("Segoe UI", 12 * Scale, GraphicsUnit.Pixel);
+                    TextRenderer.DrawText(g, $"{ActiveWidth:0} px", sizeFont, rect, theme.Text,
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding
+                        | TextFormatFlags.PreserveGraphicsTranslateTransform);
+                    continue;
+                }
+                var textRect = FluentChooser.DrawField(g, rect, Scale, surface, theme.Border);
+                if (id == "stepstyle")
+                {
+                    var sample = new StepShape { Style = StepStyle, Fill = Fill, Number = 1, Sequence = StepSequence,
+                        Color = StepPreviewColor(theme.Field), Width = Px(21), Center = new Point(textRect.Left + textRect.Width / 2, textRect.Top + textRect.Height / 2) };
+                    sample.Draw(g);
+                }
+                else if (id == "arrowstyle")
                 {
                     var arrow = new ArrowShape { Start = new Point(textRect.Left + Px(2), textRect.Top + textRect.Height / 2), End = new Point(textRect.Right - Px(2), textRect.Top + textRect.Height / 2), Width = 1.6f * Scale, Color = IconColor, Style = ArrowStyle };
                     using var dummy = new Bitmap(1, 1); arrow.Render(g, dummy);
@@ -585,9 +735,16 @@ internal sealed class AnnotationBar
                 else
                 {
                     using var font = new Font("Microsoft YaHei UI", 12 * Scale, GraphicsUnit.Pixel);
-                    var label = id == "fontfamily" ? FontFamily : FontSize.ToString("0.#");
+                    var label = id switch
+                    {
+                        "stepsequence" => AnnotationOptions.SequenceSample(StepSequence),
+                        "fontfamily" => FontFamily,
+                        _ => FontSize.ToString("0.#")
+                    };
                     TextRenderer.DrawText(g, label, font, textRect, theme.Text,
-                        TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix
+                        | TextFormatFlags.PreserveGraphicsTranslateTransform | TextFormatFlags.NoPadding
+                        | (id == "stepsequence" ? TextFormatFlags.HorizontalCenter : TextFormatFlags.Left));
                 }
                 continue;
             }
@@ -618,6 +775,31 @@ internal sealed class AnnotationBar
     }
 
     // -------------------------------------------------------------- options
+
+    private void DrawStepNumber(Graphics g, Rectangle rect, bool hovered, bool pressed)
+    {
+        var theme = AppTheme.Current;
+        var editing = NumberEditor?.Editing == true;
+        var highlight = !editing && (hovered || pressed);
+        var ink = theme.HighContrast && highlight ? theme.OnAccent : theme.Text;
+        if (editing || highlight)
+            FluentDrawing.Surface(g, rect, Px(5), editing ? theme.Field :
+                theme.HighContrast ? theme.Hover : FluentDrawing.ButtonSurface(theme.Field, false, hovered, pressed));
+        var icon = new Rectangle(rect.Left + Px(4), rect.Top, Px(22), rect.Height);
+        FluentIcons.DrawToolbarIcon(g, "hash", icon, .8f * Scale, ink);
+        if (editing)
+        {
+            using var line = new Pen(AppTheme.AdaptAccent(Accent), Math.Max(2, 2 * Scale))
+                { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            g.DrawLine(line, rect.Left + Px(4), rect.Bottom - Px(2), rect.Right - Px(4), rect.Bottom - Px(2));
+            return;
+        }
+        using var font = new Font("Segoe UI", 14 * Scale, GraphicsUnit.Pixel);
+        var value = NumberEditor?.Value ?? Steps.Next;
+        TextRenderer.DrawText(g, value.ToString(), font, StepNumberEditor.Digits(rect, Scale), ink,
+            TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine
+            | TextFormatFlags.PreserveGraphicsTranslateTransform);
+    }
 
     private void DrawSwatch(Graphics g, Rectangle rect, Color color, bool current, bool hovered, bool pressed)
     {
@@ -701,7 +883,7 @@ internal sealed class AnnotationBar
     {
         var theme = AppTheme.Current;
         var content = FluentChooser.DrawField(g, rect, Scale, theme.Field, theme.Border);
-        var width = Tool == ToolKind.Marker ? MarkerWidth : Tool is ToolKind.Eraser or ToolKind.Mosaic ? BrushWidth : StrokeWidth;
+        var width = ActiveWidth;
         var diameter = (int)Math.Clamp(width * 2.4f * Scale, 5f, 16f * Scale);
         var box = new Rectangle(content.X + (content.Width - diameter) / 2, content.Y + (content.Height - diameter) / 2, diameter, diameter);
 

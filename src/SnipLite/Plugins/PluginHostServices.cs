@@ -25,11 +25,15 @@ internal static class PluginUi
     }
 }
 
-internal sealed class PluginHostServices(AppSettings settings, Action<PluginImage, bool> publish) : IPluginHost, IPluginSettingsUi, IPluginIconUi
+internal sealed class PluginHostServices(AppSettings settings, Action<PluginImage, bool> publish) : IPluginHost, IPluginSettingsUi, IPluginIconUi, IPluginVisualSettingsUi
 {
+    private const long MaxRegionPixels = 16_000_000;
     private readonly List<Form> _screenshotOverlays = [];
     public string Language => Localization.LanguageService.CurrentLanguage;
     internal Rectangle? PendingSelection { get; set; }
+    private readonly HashSet<PluginImagePreview> _results = [];
+    internal bool ShowingResult => _results.Count != 0;
+    internal event Action? ResultClosed;
 
     public Task<Rectangle?> SelectRegionAsync(CancellationToken cancellationToken)
     {
@@ -39,11 +43,20 @@ internal sealed class PluginHostServices(AppSettings settings, Action<PluginImag
             PendingSelection = null;
             return Task.FromResult<Rectangle?>(selection);
         }
-        using var form = new PluginRegionForm();
+        using var form = new CaptureForm(SystemInformation.VirtualScreen, CaptureMode.PluginRegion, settings, showFrozenCursor: false);
         using var registration = PluginUi.CloseOnCancellation(form, cancellationToken);
-        var result = form.ShowDialog() == DialogResult.OK ? form.Selection : (Rectangle?)null;
+        var result = form.ShowDialog() == DialogResult.OK ? form.SelectedPluginRegion : null;
         cancellationToken.ThrowIfCancellationRequested();
         return Task.FromResult(result);
+    }
+
+    internal static string? RegionSelectionError(Rectangle region)
+    {
+        if (region.Width < 64 || region.Height < 80)
+            return PluginUi.Text("Select at least 64 × 80 pixels.", "请至少选择 64 × 80 像素的区域。", "請至少選取 64 × 80 像素的區域。");
+        if ((long)region.Width * region.Height > MaxRegionPixels)
+            return PluginUi.Text("Select up to 16 megapixels.", "选区不能超过 1600 万像素。", "選區不能超過 1600 萬像素。");
+        return null;
     }
 
     public async Task<PluginImage?> SelectImageAsync(CancellationToken cancellationToken)
@@ -56,21 +69,55 @@ internal sealed class PluginHostServices(AppSettings settings, Action<PluginImag
 
     public Bitmap CaptureRegion(Rectangle physicalBounds)
     {
-        if (physicalBounds.Width < 32 || physicalBounds.Height < 32 || (long)physicalBounds.Width * physicalBounds.Height > 16_000_000 ||
+        if (physicalBounds.Width < 32 || physicalBounds.Height < 32 || (long)physicalBounds.Width * physicalBounds.Height > MaxRegionPixels ||
             !SystemInformation.VirtualScreen.Contains(physicalBounds)) throw new ArgumentOutOfRangeException(nameof(physicalBounds), "Capture region must fit on the desktop and within 16 megapixels.");
         return ScreenCapture.Capture(physicalBounds);
     }
 
-    internal PluginImagePreview CreatePreview(PluginImage image, string? fileName = null) => new(image, settings, publish, this, fileName);
+    internal event Action? ScreenshotRequested;
+
+    internal PluginImagePreview CreatePreview(PluginImage image, string? fileName = null, Action<Bitmap>? applyPin = null)
+    {
+        var preview = new PluginImagePreview(image, settings, publish, this, fileName, applyPin: applyPin);
+        preview.ScreenshotRequested += () => ScreenshotRequested?.Invoke();
+        return preview;
+    }
 
     public Task PreviewImageAsync(PluginImage image, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var form = CreatePreview(image);
-        using var registration = PluginUi.CloseOnCancellation(form, cancellationToken);
-        form.ShowDialog();
-        cancellationToken.ThrowIfCancellationRequested();
+        // Public plugin callers keep their bitmap and may dispose it when this task returns.
+        ShowOwnedResult(new PluginImage((Bitmap)image.Image.Clone(), image.SourceBounds));
         return Task.CompletedTask;
+    }
+
+    // Capture providers transfer their completed bitmap directly, even for very long images.
+    internal void ShowOwnedResult(PluginImage image)
+    {
+        PluginImagePreview? form = null;
+        try
+        {
+            form = CreatePreview(image);
+            _results.Add(form);
+            form.Disposed += (_, _) =>
+            {
+                _results.Remove(form);
+                image.Dispose();
+                ResultClosed?.Invoke();
+            };
+            form.Show();
+        }
+        catch
+        {
+            if (form == null) image.Dispose();
+            else form.Dispose();
+            throw;
+        }
+    }
+
+    internal void CloseResults()
+    {
+        foreach (var form in _results.ToArray()) form.Close();
     }
 
     public void StyleWindow(Form form)
@@ -97,6 +144,16 @@ internal sealed class PluginHostServices(AppSettings settings, Action<PluginImag
 
     public Button CreateChoiceButton(string[] options, int selectedIndex, Action<int> onChange) =>
         FluentChooser.CreatePluginChoice(options, selectedIndex, onChange);
+
+    private sealed class SettingsWindow : FluentWindow
+    {
+        public SettingsWindow() { StartPosition = FormStartPosition.CenterParent; }
+    }
+
+    public Form CreateSettingsWindow(string title) => new SettingsWindow { Text = title };
+
+    public Control CreatePreviewGrid(string[] labels, int selected, Action<int, Graphics, Rectangle, int> draw,
+        Action<int> changed) => new FluentPreviewGrid(labels, selected, draw, changed);
 
     public void StyleSettingsWindow(Form form)
     {

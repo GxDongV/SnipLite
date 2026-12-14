@@ -71,9 +71,19 @@ internal sealed partial class PluginImagePreview
 
     private void DrawOverlay(Graphics graphics, Rectangle bounds, Rectangle clip)
     {
-        if (_translation?.Layer is { } translated)
+        _translation?.DrawHighlight(graphics, bounds);
+        if (_translation?.DisplayLayer is { } translated)
             ZoomImageViewport.DrawVisible(graphics, translated, bounds, _viewport.ClientRectangle);
-        if (_shapes.Count == 0 && _draft is null && _document is null) return;
+        if (_shapes.Count == 0 && _draft is null && _document is null)
+        {
+            // An empty editor has no cached marks, selection or draft to composite.
+            _overlay?.Dispose();
+            _overlay = null;
+            _overlayKey = null;
+            _workingLayer?.Dispose();
+            _workingLayer = null;
+            return;
+        }
         using var transform = ViewTransform(bounds);
         var replacing = _drag is { Duplicate: false } ? _shapes.IndexOf(_selected!) : -1;
         var count = replacing < 0 ? _shapes.Count : replacing;
@@ -159,7 +169,6 @@ internal sealed partial class PluginImagePreview
             return _selecting;
         }
         if (Bar.Tool == ToolKind.None) return false;
-        ExitRecognition();
         var handle = -1;
         if (_selected is not null)
         {
@@ -178,6 +187,7 @@ internal sealed partial class PluginImagePreview
             if (_selected is TextShape text && e.Clicks > 1) { StartText(text); return true; }
             _drag = new Drag(_selected.Clone(), BoundsOf(_selected), handle, (ModifierKeys & Keys.Control) != 0);
             _draft = _selected.Clone();
+            if (_drag.Duplicate && _draft is StepShape copy) Bar.Steps.Preview(copy);
         }
         else if (Bar.Tool == ToolKind.Text)
         {
@@ -235,7 +245,7 @@ internal sealed partial class PluginImagePreview
             {
                 var target = drag.Bounds;
                 if (drag.Handle < 0) target.Location = AnnotationGeometry.Location(_retained, target, dx, dy);
-                else target = AnnotationGeometry.Resize(_retained, target, drag.Handle, dx, dy, shift, _draft is TextShape);
+                else target = AnnotationGeometry.Resize(_retained, target, drag.Handle, dx, dy, shift, _draft is TextShape or StepShape);
                 AnnotationGeometry.Transform(_draft, drag.Original, drag.Bounds, target);
             }
         }
@@ -278,8 +288,9 @@ internal sealed partial class PluginImagePreview
         {
             Record();
             if (_drag is { Duplicate: false }) _shapes[_shapes.IndexOf(_selected!)] = _draft;
-            else _shapes.Add(_draft);
-            _selected = _draft;
+            else Bar.Steps.Add(_shapes, _draft);
+            _selected = _draft is StepShape && _drag is null ? null : _draft;
+            if (_selected is StepShape step) Bar.LoadStep(step, 1);
         }
         CancelGesture();
         RefreshEditor();

@@ -26,6 +26,23 @@ internal sealed record RegisteredPluginCommand(string Id, PluginText Title, Func
 internal sealed class PluginManager : IDisposable
 {
     public static string UserDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SnipLite", "Plugins");
+    private static string DefaultPreferences => Path.Combine(Path.GetDirectoryName(UserDirectory)!, "plugins.json");
+
+    internal static bool HasSavedShortcuts()
+    {
+        if (!File.Exists(DefaultPreferences)) return false;
+        try
+        {
+            return JsonSerializer.Deserialize<PluginPreferences>(File.ReadAllText(DefaultPreferences))?
+                .Hotkeys?.Values.Any(k => k != Keys.None) == true;
+        }
+        catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException)
+        {
+            AppLog.Write("Cannot check saved plugin hotkeys", error);
+            return true;
+        }
+    }
+
     private readonly string _preferencesPath;
     private readonly string _userDirectory;
     private readonly IPluginHost _host;
@@ -49,11 +66,12 @@ internal sealed class PluginManager : IDisposable
     internal bool BlocksScreenshots { get; private set; }
     public Task WhenIdle => _idle?.Task ?? Task.CompletedTask;
     public event Action? Changed;
+    internal event Action? CommandFinished;
 
     public PluginManager(IPluginHost host, Func<bool> canStart, string? preferencesPath = null, string? userDirectory = null)
     {
         _host = host; _canStart = canStart;
-        _preferencesPath = preferencesPath ?? Path.Combine(Path.GetDirectoryName(UserDirectory)!, "plugins.json");
+        _preferencesPath = preferencesPath ?? DefaultPreferences;
         _userDirectory = Path.GetFullPath(userDirectory ?? UserDirectory);
         try
         {
@@ -443,7 +461,14 @@ internal sealed class PluginManager : IDisposable
             _host.Log("Plugin command failed: " + id, ex);
             if (!_disposed) MessageBox.Show(ex.GetBaseException().Message, command.Title.Get(_host.Language), MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
-        finally { _execution = null; _runningCommand = null; BlocksScreenshots = false; _idle.TrySetResult(); }
+        finally
+        {
+            _execution = null;
+            _runningCommand = null;
+            BlocksScreenshots = false;
+            _idle.TrySetResult();
+            CommandFinished?.Invoke();
+        }
     }
 
     public void Cancel() => _execution?.Cancel();
@@ -492,10 +517,23 @@ internal sealed class PluginManager : IDisposable
 
         public IDisposable RegisterCaptureProvider(ICaptureProvider provider) => RegisterCommand(new(provider.Id, provider.Title, async token =>
         {
-            using var result = await provider.CaptureAsync(Host, token);
-            token.ThrowIfCancellationRequested();
-            if (result is not null) await Host.PreviewImageAsync(result, token);
+            await PresentResultAsync(await provider.CaptureAsync(Host, token), token);
         }));
+
+        private async Task PresentResultAsync(PluginImage? result, CancellationToken token)
+        {
+            if (result == null) return;
+            if (!token.IsCancellationRequested && Host is PluginHostServices desktop)
+            {
+                desktop.ShowOwnedResult(result);
+                return;
+            }
+            using (result)
+            {
+                token.ThrowIfCancellationRequested();
+                await Host.PreviewImageAsync(result, token);
+            }
+        }
 
         public IDisposable RegisterImageProcessor(IImageProcessor processor)
         {
@@ -503,12 +541,9 @@ internal sealed class PluginManager : IDisposable
             {
                 using var input = await Host.SelectImageAsync(token);
                 if (input is null) return;
-                using var output = await processor.ProcessAsync(input, Host, token);
-                if (output is not null)
-                {
-                    if (ReferenceEquals(input.Image, output.Image)) throw new InvalidOperationException("A processor must return a new image.");
-                    token.ThrowIfCancellationRequested(); await Host.PreviewImageAsync(output, token);
-                }
+                var output = await processor.ProcessAsync(input, Host, token);
+                if (ReferenceEquals(input.Image, output?.Image)) throw new InvalidOperationException("A processor must return a new image.");
+                await PresentResultAsync(output, token);
             }));
             var entry = (FullId(processor.Id), processor); manager._processors.Add(entry);
             var registration = new Registration(() => { command.Dispose(); manager._processors.Remove(entry); });

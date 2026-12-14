@@ -28,19 +28,8 @@ internal sealed class CropSelection(Rectangle image)
     internal void Move(Rectangle start, int dx, int dy) =>
         Bounds = new Rectangle(Point.Round(AnnotationGeometry.Location(Image, start, dx, dy)), start.Size);
 
-    internal void Resize(Rectangle start, int handle, int dx, int dy, bool shift)
-    {
-        if (dx == 0 && dy == 0) { Bounds = start; return; }
-        var aspect = Ratio.IsEmpty ? (float?)null : Ratio.Width / (float)Ratio.Height;
-        var box = AnnotationGeometry.Resize(Image, start, handle, dx, dy, aspect.HasValue || shift,
-            preserveRatio: true, fixedRatio: aspect, minimum: 1);
-        var width = Math.Clamp((int)Math.Round(box.Width), 1, Image.Width);
-        var height = Math.Clamp((int)Math.Round(box.Height), 1, Image.Height);
-        var x = handle is 0 or 3 or 5 ? start.Right - width : (int)Math.Round(box.X);
-        var y = handle is 0 or 1 or 2 ? start.Bottom - height : (int)Math.Round(box.Y);
-        Bounds = new Rectangle(Math.Clamp(x, Image.Left, Image.Right - width),
-            Math.Clamp(y, Image.Top, Image.Bottom - height), width, height);
-    }
+    internal void Resize(Rectangle start, int handle, int dx, int dy, bool shift) =>
+        Bounds = AspectRatios.Resize(Image, start, handle, dx, dy, Ratio, shift);
 
     internal void DrawFrom(Point anchor, Point point, bool shift)
     {

@@ -16,8 +16,9 @@ internal static class LanguageService
         new("ja", "日本語"), new("ko", "한국어"), new("fr", "Français"), new("de", "Deutsch"), new("es", "Español")
     });
     private static readonly IReadOnlyDictionary<string, string> Sources = Read("sources");
-    private static readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> Catalogs =
-        Languages.ToDictionary(l => l.Code, l => (IReadOnlyDictionary<string, string>)Read(l.Code));
+    // Plugins may request a translation from a worker while the UI is switching languages.
+    private static readonly IReadOnlyDictionary<string, Lazy<Dictionary<string, string>>> Catalogs =
+        Languages.ToDictionary(l => l.Code, l => new Lazy<Dictionary<string, string>>(() => Read(l.Code)));
     private static string _preference = SystemDefault;
     public static string CurrentLanguage { get; private set; } = Resolve(SystemDefault);
     public static event Action? Changed;
@@ -55,8 +56,8 @@ internal static class LanguageService
     public static string Get(string key, string? preference = null)
     {
         var language = preference is null ? CurrentLanguage : Resolve(preference);
-        if (Catalogs[language].TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)) return value;
-        return Catalogs["en-US"].GetValueOrDefault(key, key);
+        if (Catalogs[language].Value.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)) return value;
+        return Catalogs["en-US"].Value.GetValueOrDefault(key, key);
     }
     public static string Format(string source, params object?[] values) =>
         string.Format(CultureInfo.GetCultureInfo(CurrentLanguage), Text(source), values);

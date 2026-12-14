@@ -7,7 +7,10 @@ internal static partial class Services
     private const string ClipboardFilePattern = "SnipLite_*.png";
     private static long _nextClipboardFileCleanup;
 
-    public static void CopyImage(Bitmap image, bool bitmap, AppSettings? settings = null)
+    public static void CopyImage(Bitmap image, bool bitmap, AppSettings? settings = null) =>
+        CopyImageCore(image, bitmap, settings, keepPng: false);
+
+    internal static byte[]? CopyImageCore(Bitmap image, bool bitmap, AppSettings? settings, bool keepPng)
     {
         using var png = new MemoryStream();
         image.Save(png, ImageFormat.Png);
@@ -29,6 +32,7 @@ internal static partial class Services
         if (file is not null) CleanClipboardFiles(file);
         if (settings?.SoundOnCopy == true) _ = PlaySoundAsync(settings.CaptureSound);
         if (settings?.CopyImageAsFile == true && file is null) Toast.Error(UiText.T("图片已复制，无法同时复制 PNG 文件。"));
+        return keepPng ? png.ToArray() : null;
     }
 
     private static DataObject CreateImageClipboardData(Bitmap image, bool bitmap, MemoryStream png, string? file, MemoryStream? dropEffect)
@@ -127,13 +131,14 @@ internal static partial class Services
         return dialog;
     }
 
-    public static void SaveImageAs(IWin32Window owner, Bitmap image, AppSettings settings, bool playSound = false)
+    public static bool SaveImageAs(IWin32Window owner, Bitmap image, AppSettings settings, bool playSound = false)
     {
         using var dialog = CreateImageSaveDialog(settings);
-        if (new ImageSaveFilter(dialog).ShowDialog(owner) != DialogResult.OK) return;
+        if (new ImageSaveFilter(dialog).ShowDialog(owner) != DialogResult.OK) return false;
         SaveSelectedImage(image, dialog.FileName, dialog.FilterIndex, settings);
         if (playSound && settings.SoundOnSave) _ = PlaySoundAsync(settings.CaptureSound);
         Toast.Show(UiText.T("已保存：") + Path.GetFileName(dialog.FileName));
+        return true;
     }
 
     internal static void SaveSelectedImage(Bitmap image, string path, int filterIndex, AppSettings settings)

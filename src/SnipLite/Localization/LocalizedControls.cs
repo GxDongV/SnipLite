@@ -29,6 +29,6 @@ internal static class LocalizedControls
     public static void Apply(ToolStripItem item, string? language = null)
     {
         if (!Equals(item.Tag, "localization:native")) item.Text = Translate(item, item.Text ?? "", language);
-        if (item is ToolStripDropDownItem parent) foreach (ToolStripItem child in parent.DropDownItems) Apply(child, language);
+        if (item is ToolStripDropDownItem { HasDropDownItems: true } parent) foreach (ToolStripItem child in parent.DropDownItems) Apply(child, language);
     }
 }

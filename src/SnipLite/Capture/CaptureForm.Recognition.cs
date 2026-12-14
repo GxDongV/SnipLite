@@ -3,6 +3,7 @@ namespace SnipLite;
 internal sealed partial class CaptureForm
 {
     private OcrDocument? _ocrDocument;
+    private readonly OcrCompletion _ocrCompletion;
     private bool _ocrMode;
     private bool _recognitionBusy;
     private int _recognitionVersion;
@@ -31,6 +32,7 @@ internal sealed partial class CaptureForm
         _ocrDocument = null;
         _ocrAnchor = _ocrEnd = -1;
         _showMagnifier = false;
+        UpdateCrosshair();
         _bar.OcrMode = ocr;
         _bar.OcrCopyVisible = false;
         _bar.ResultCopied = false;
@@ -49,6 +51,8 @@ internal sealed partial class CaptureForm
                 _bar.SetStatus(() => document.Characters.Count == 0
                     ? UiText.T("未识别到文字，按 Esc 返回后调整选区")
                     : UiText.T("拖动选字 · Ctrl+A 全选 · Ctrl+C 复制 · Esc 返回编辑"));
+                if (_bar.OcrCopyVisible && CompleteOcr(_ocrCompletion, document.Text,
+                    () => CopyOcrText(allIfUnselected: true))) Cancel();
             }
             else
             {
@@ -75,6 +79,12 @@ internal sealed partial class CaptureForm
                 Invalidate();
             }
         }
+    }
+
+    internal static bool CompleteOcr(OcrCompletion mode, string text, Func<bool> copy)
+    {
+        if (mode == OcrCompletion.Show || string.IsNullOrWhiteSpace(text)) return false;
+        return copy() && mode == OcrCompletion.CopyAndExit;
     }
 
     private void ExitRecognition()
@@ -124,8 +134,9 @@ internal sealed partial class CaptureForm
         Invalidate();
     }
 
-    private void CopyOcrText(bool allIfUnselected = false)
+    private bool CopyOcrText(bool allIfUnselected = false)
     {
+        _bar.ResultCopied = false;
         var copyAll = allIfUnselected && (_ocrAnchor < 0 || _ocrEnd < 0);
         var text = copyAll ? _ocrDocument?.Text ?? "" : _ocrDocument?.GetText(_ocrAnchor, _ocrEnd) ?? "";
         if (text.Length == 0)
@@ -146,6 +157,7 @@ internal sealed partial class CaptureForm
             catch { _bar.SetStatus(() => UiText.T("复制失败，请重试")); }
         }
         Invalidate();
+        return _bar.ResultCopied;
     }
 
     private void DrawOcrSelection(Graphics g)

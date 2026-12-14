@@ -2,7 +2,7 @@ namespace SnipLite;
 
 internal sealed partial class PreferencesForm
 {
-    private readonly int[] _subPages = new int[9];
+    private readonly int[] _subPages = new int[TabIcons.Length];
     private const int SubPageTabsH = 44;
     private readonly HashSet<string> _sectionProperties = new();
     private readonly List<Action> _hotkeyRowUpdates = new();
@@ -109,26 +109,38 @@ internal sealed partial class PreferencesForm
             new[] { UiText.T("跟随系统") }.Concat(Localization.LanguageService.Languages.Select(l => l.NativeName)).ToArray(),
             new object[] { Localization.LanguageService.SystemDefault }.Concat(Localization.LanguageService.Languages.Select(l => (object)l.Code)).ToArray());
         Row("识别引擎", MakeStatic("本地增强（中英自动识别）"));
-        var translationServices = TranslationProviders.Choices.Select(choice => choice.Kind).ToArray();
-        var translationLabels = TranslationProviders.Choices.Select(choice => choice.Label).ToArray();
-        int CurrentServiceIndex() => Math.Max(0, Array.IndexOf(translationServices, _s.TranslationProvider));
         Value(nameof(_s.TranslationProvider));
-        var translationService = MakeChooser(translationLabels, CurrentServiceIndex, index =>
+        void SelectProvider(TranslationProviderKind requested)
         {
-            var requested = translationServices[index];
-            if (requested != TranslationProviderKind.Microsoft || MicrosoftTranslatorCredentials.HasKey()
-                || ConfigureMicrosoftTranslator(requireKey: true) == true)
-                Set(nameof(_s.TranslationProvider), requested);
-        });
-        var configureTranslator = new FluentButton();
-        StyleButton(configureTranslator, "配置微软密钥");
-        configureTranslator.Click += (_, _) =>
+            if (_s.TranslationProvider == requested) return;
+            if (requested == TranslationProviderKind.Microsoft && !MicrosoftTranslatorCredentials.HasKey()
+                && ConfigureMicrosoftTranslator(requireKey: true) != true) return;
+            if (AiProviders.Find(requested) is { } ai && !ai.Store.HasKey()
+                && ConfigureAi(ai) != true) return;
+            Set(nameof(_s.TranslationProvider), requested);
+            ShowTab(_selected);
+        }
+        var translationService = StyleChooser(FluentChooser.CreateButton(owner =>
+            TranslationProviders.ShowChoices(owner, _s.TranslationProvider, SelectProvider)));
+        translationService.Text = TranslationProviders.Label(_s.TranslationProvider);
+        var aiProvider = AiProviders.Find(_s.TranslationProvider);
+        if (_s.TranslationProvider == TranslationProviderKind.Microsoft || aiProvider != null)
         {
-            if (ConfigureMicrosoftTranslator() != false || _s.TranslationProvider != TranslationProviderKind.Microsoft) return;
-            Set(nameof(_s.TranslationProvider), TranslationProviderKind.Bing);
-            if (!translationService.IsDisposed) translationService.Text = UiText.T(translationLabels[CurrentServiceIndex()]);
-        };
-        Row("翻译服务", translationService, configureTranslator);
+            var configure = new FluentButton();
+            StyleButton(configure, aiProvider != null ? "配置 AI" : "配置微软密钥");
+            configure.Click += (_, _) =>
+            {
+                if (aiProvider != null)
+                {
+                    if (ConfigureAi(aiProvider) == false) SelectProvider(TranslationProviderKind.Bing);
+                }
+                else if (ConfigureMicrosoftTranslator() == false) SelectProvider(TranslationProviderKind.Bing);
+            };
+            Row("翻译服务", translationService, configure);
+        }
+        else Row("翻译服务", translationService);
+        Choice("翻译显示方式", nameof(_s.PreferTranslationComparison),
+            ["原位翻译", "对照翻译"], [false, true]);
         Section("启动与运行", () => { });
         Value(nameof(_s.StartWithWindows)); Value(nameof(_s.StartAsAdministrator));
         Check("开机启动", _s.StartWithWindows, async value =>
@@ -145,7 +157,6 @@ internal sealed partial class PreferencesForm
         HintText("开启后，确认 Windows 授权即可立即重启 SnipLite。");
         Flag("自动备份配置文件", nameof(_s.AutoBackup));
         Flag("保持快速响应", nameof(_s.KeepResponsive));
-        Flag("增强版托盘菜单", nameof(_s.EnhancedTrayMenu));
         Check("在图片的「打开方式」中显示 SnipLite", _openWith.Enabled, enabled =>
         {
             if (_openWith.TrySet(enabled)) return;
@@ -175,38 +186,73 @@ internal sealed partial class PreferencesForm
         MicrosoftTranslatorCredentials? current = null;
         try { current = MicrosoftTranslatorCredentials.Load(); }
         catch (InvalidOperationException ex) { Toast.Error(ex.Message); }
+        return ShowMicrosoftTranslatorDialog(current, requireKey);
+    }
 
-        using var dialog = new Form
+    private void AddTranslatorTitle(FluentDialog dialog, FlowLayoutPanel panel, int width)
+    {
+        var title = new Label
         {
-            Text = "Microsoft Translator",
-            Font = Font,
-            AutoScaleDimensions = new SizeF(96, 96),
-            AutoScaleMode = AutoScaleMode.Dpi,
-            ClientSize = new Size(440, 164),
-            FormBorderStyle = FormBorderStyle.FixedDialog,
-            StartPosition = FormStartPosition.CenterParent,
-            MinimizeBox = false,
-            MaximizeBox = false,
-            ShowInTaskbar = false
+            Text = dialog.Text, Font = _sectionFont, AutoSize = true, MaximumSize = new Size(width, 0),
+            Margin = new Padding(0, 0, 0, Px(14))
         };
-        var key = new TextBox { Bounds = new Rectangle(128, 17, 294, 26), UseSystemPasswordChar = true, Text = current?.Key ?? "" };
-        var region = new TextBox { Bounds = new Rectangle(128, 52, 294, 26), Text = current?.Region ?? "" };
-        var keyField = new FluentInputFrame(key) { Bounds = new Rectangle(128, 14, 294, 32) };
-        var regionField = new FluentInputFrame(region) { Bounds = new Rectangle(128, 49, 294, 32) };
-        var save = new FluentButton { Text = UiText.T("保存"), Bounds = new Rectangle(254, 118, 80, 30), Enabled = !requireKey || !string.IsNullOrWhiteSpace(key.Text) };
-        if (requireKey) key.TextChanged += (_, _) => save.Enabled = !string.IsNullOrWhiteSpace(key.Text);
-        var cancel = new FluentButton { Text = UiText.T("取消"), Bounds = new Rectangle(342, 118, 80, 30), DialogResult = DialogResult.Cancel };
-        dialog.Controls.AddRange(new Control[]
+        dialog.EnableTitleDrag(title);
+        panel.Controls.Add(title);
+    }
+
+    private TextBox AddTranslatorField(FlowLayoutPanel panel, int width, string label, string value, bool secret, Label? caption = null, Control? action = null)
+    {
+        var name = UiText.T(label, _s.DisplayLanguage);
+        var editor = new TextBox { Width = width, UseSystemPasswordChar = secret, Text = value, AccessibleName = name };
+        caption ??= new Label();
+        caption.Text = name;
+        caption.AutoSize = true;
+        caption.MaximumSize = new Size(width, 0);
+        caption.Margin = new Padding(0, 0, 0, Px(4));
+        panel.Controls.Add(caption);
+        var frame = new FluentInputFrame(editor) { Width = width, Height = Math.Max(Px(ControlH), Font.Height + Px(10)),
+            Margin = new Padding(0, 0, 0, Px(12)) };
+        if (action == null) panel.Controls.Add(frame);
+        else
         {
-            new Label { Text = UiText.T("Translator 密钥"), Bounds = new Rectangle(18, 20, 110, 26) },
-            new Label { Text = UiText.T("资源区域"), Bounds = new Rectangle(18, 55, 110, 26) },
-            new Label
-            {
-                Text = requireKey ? "请输入 Azure Translator 密钥。全局资源可留空区域。" : "全局资源可留空区域。留空密钥并保存可清除配置。",
-                Bounds = new Rectangle(18, 86, 404, 28)
-            },
-            keyField, regionField, save, cancel
-        });
+            var row = new Panel { Width = width, Height = frame.Height, Margin = frame.Margin };
+            action.Left = width - action.Width;
+            action.Height = frame.Height;
+            frame.Width = action.Left - Px(8);
+            row.Controls.AddRange([frame, action]);
+            panel.Controls.Add(row);
+        }
+        return editor;
+    }
+
+    private bool? ShowMicrosoftTranslatorDialog(MicrosoftTranslatorCredentials? current, bool requireKey)
+    {
+        using var dialog = new FluentDialog { Text = "Microsoft Translator", Font = Font };
+        var panel = dialog.CreateContent(Px(20));
+        var width = Math.Min(Px(420), Screen.FromControl(this).WorkingArea.Width - Px(64));
+        AddTranslatorTitle(dialog, panel, width);
+        var key = AddTranslatorField(panel, width, "Translator 密钥", current?.Key ?? "", true);
+        var region = AddTranslatorField(panel, width, "资源区域", current?.Region ?? "", false);
+        var hint = new Label
+        {
+            Text = UiText.T(requireKey ? "请输入 Azure Translator 密钥。全局资源可留空区域。" :
+                "全局资源可留空区域。留空密钥并保存可清除配置。", _s.DisplayLanguage),
+            Font = _hintFont, AccessibleRole = AccessibleRole.StaticText, AutoSize = true,
+            MaximumSize = new Size(width, 0), Margin = new Padding(0, 0, 0, Px(18))
+        };
+        var save = new FluentButton { Enabled = !requireKey || !string.IsNullOrWhiteSpace(key.Text) };
+        if (requireKey) key.TextChanged += (_, _) => save.Enabled = !string.IsNullOrWhiteSpace(key.Text);
+        var cancel = new FluentButton { DialogResult = DialogResult.Cancel };
+        StyleButton(save, "保存");
+        StyleButton(cancel, "取消");
+        save.Width = Math.Max(save.Width, Px(88));
+        cancel.Width = Math.Max(cancel.Width, Px(88));
+        save.Margin = Padding.Empty;
+        cancel.Margin = new Padding(0, 0, Px(8), 0);
+        var actions = new FlowLayoutPanel { Width = width, Height = save.Height, FlowDirection = FlowDirection.RightToLeft,
+            WrapContents = false, Margin = Padding.Empty };
+        actions.Controls.AddRange([save, cancel]);
+        panel.Controls.AddRange([hint, actions]);
         save.Click += (_, _) =>
         {
             try
@@ -220,11 +266,8 @@ internal sealed partial class PreferencesForm
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         };
-        dialog.AcceptButton = save;
-        dialog.CancelButton = cancel;
-        UiText.Apply(dialog);
-        AppTheme.Apply(dialog);
-        dialog.HandleCreated += (_, _) => AppTheme.ApplyWindow(dialog);
+        dialog.ConfigureActions(save, cancel, hint);
+        dialog.ActiveControl = key;
         return dialog.ShowDialog(this) == DialogResult.OK ? !string.IsNullOrWhiteSpace(key.Text) : null;
     }
 
@@ -254,6 +297,7 @@ internal sealed partial class PreferencesForm
         Flag("隐藏 HEX 颜色值开头的 #", nameof(_s.ColorHideHash)); Flag("Hex 颜色值大写", nameof(_s.ColorUppercase));
         Flag("显示操作提示", nameof(_s.MagnifierHints));
         Flag("选区前自动显示放大镜", nameof(_s.AutoMagnifier));
+        Flag("显示单像素准心", nameof(_s.ShowMagnifierReticle));
         Number("放大镜倍数", nameof(_s.MagnifierZoom), 2, 16, "倍");
         HintText("截屏时按住 Alt 显示放大镜，滚轮调整倍数。");
     }
@@ -272,11 +316,15 @@ internal sealed partial class PreferencesForm
         Flag("自动检测窗口", nameof(_s.DetectWindows)); Flag("隐藏 1×1 提示", nameof(_s.HideOnePixelHint));
         Flag("自动检测界面元素", nameof(_s.DetectElements));
         HintText("鼠标指向元素时，向上滚动选择父元素，向下滚动选择子元素。");
+        Flag("拖动选区时保持宽高比", nameof(_s.KeepSelectionAspectRatio));
+        HintText("按住 Shift 可临时等比缩放。尺寸框中选定的比例始终锁定。");
         Flag("捕捉鼠标指针", nameof(_s.CaptureCursor)); Flag("完全禁用鼠标指针捕捉", nameof(_s.DisableCursorCapture));
         Flag("其他程序窗口激活时退出截屏", nameof(_s.ExitCaptureOnDeactivate));
         Number("截图及贴图各自的历史上限", nameof(_s.HistoryImageLimit), 0, 100);
         Flag("截图后自动复制", nameof(_s.CopyAfterCapture));
         Flag("截图后自动复制并退出", nameof(_s.CopyAndExitAfterCapture));
+        Choice("文字识别完成后", nameof(_s.CaptureOcrCompletion),
+            ["显示结果", "自动复制全文", "自动复制全文并退出"], [OcrCompletion.Show, OcrCompletion.Copy, OcrCompletion.CopyAndExit]);
         var sound = MakeText((string)Value(nameof(_s.CaptureSound)), 0);
         sound.TextChanged += (_, _) => Set(nameof(_s.CaptureSound), sound.Text);
         var choose = new FluentButton(); StyleButton(choose, "更改"); choose.Click += (_, _) =>
@@ -332,6 +380,20 @@ internal sealed partial class PreferencesForm
     private void PinBehaviorPage()
     {
         Flag("使用截屏时的位置", nameof(_s.PinAtCapturePosition));
+        Flag("自动识别贴图中的文字", nameof(_s.PinAutoOcr));
+        Value(nameof(_s.PinDirectTextSelection));
+        Value(nameof(_s.PinTextModifier));
+        Keys[] modifiers = [Keys.None, Keys.Control, Keys.Shift, Keys.Alt];
+        var selected = _s.PinDirectTextSelection ? 0 : Math.Max(1, Array.IndexOf(modifiers, _s.PinTextModifier));
+        var gesture = MakeChooser(["直接拖动", "Ctrl + 拖动", "Shift + 拖动", "Alt + 拖动"], selected, index =>
+            Change(() =>
+            {
+                _s.PinDirectTextSelection = index == 0;
+                if (index != 0) _s.PinTextModifier = modifiers[index];
+            }));
+        gesture.Width = Px(240);
+        Row("贴图选字方式", gesture);
+        HintText("关闭自动识别后，可右键选择“识别文字”。设置辅助键后，直接拖动可移动贴图。");
         Flag("使用鼠标滚轮缩放", nameof(_s.PinWheelZoom)); Flag("以鼠标指针为中心缩放", nameof(_s.PinZoomAtCursor));
         Flag("平滑缩放", nameof(_s.PinSmoothScaling)); Flag("缩略图接受重置操作", nameof(_s.ThumbnailAcceptReset));
         Flag("边框闪烁时使窗口半透明", nameof(_s.PinTranslucentFlash));
@@ -364,9 +426,14 @@ internal sealed partial class PreferencesForm
         Flag("记住上一次使用的图片扩展名", nameof(_s.RememberImageExtension));
         Flag("显示操作通知", nameof(_s.ShowToast));
         Flag("快速保存时显示通知", nameof(_s.QuickSaveToast)); FolderRow("快速保存路径", nameof(_s.QuickSaveDirectory));
+        AutoSaveSettings();
+        HintText("命名支持 $yyyy$ $MM$ $dd$ $HH$ $mm$ $ss$ 和 $yyyy-MM-dd_HH-mm-ss$。");
+    }
+
+    private void AutoSaveSettings()
+    {
         Flag("自动保存", nameof(_s.AutoSave)); FolderRow("自动保存路径", nameof(_s.SaveDirectory));
         AutoSaveRetentionRow();
-        HintText("命名支持 $yyyy$ $MM$ $dd$ $HH$ $mm$ $ss$ 和 $yyyy-MM-dd_HH-mm-ss$。");
     }
 
     private void AutoSaveRetentionRow()

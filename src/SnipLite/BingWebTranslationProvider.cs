@@ -24,23 +24,20 @@ internal sealed class BingWebTranslationProvider : ITranslationProvider
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(text)) throw new InvalidOperationException(UiText.T("没有识别到可翻译的文字。"));
-        if (text.Length > 12_000) throw new InvalidOperationException(UiText.T("文字较多，请缩小截图选区后翻译。"));
         source = TranslationLanguages.Normalize(source, true, "en");
         target = TranslationLanguages.Normalize(target, false, "zh-CN");
         if (source == target) return new(text, source);
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(35));
         try
         {
-            var session = await GetSessionAsync(timeout.Token).ConfigureAwait(false);
+            var session = await GetSessionAsync(cancellationToken).ConfigureAwait(false);
             var translated = new StringBuilder();
             string? detected = null;
-            foreach (var (chunk, separator) in GooglePublicTranslationProvider.SplitText(text))
+            foreach (var (chunk, separator) in TranslationChunks.SplitText(text))
             {
                 if (chunk.Length > 0)
                 {
-                    var result = await TranslateChunkAsync(session, chunk, source, target, timeout.Token).ConfigureAwait(false);
+                    var result = await TranslateChunkAsync(session, chunk, source, target, cancellationToken).ConfigureAwait(false);
                     translated.Append(result.Text);
                     detected ??= result.DetectedLanguage;
                 }

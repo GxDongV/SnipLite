@@ -14,6 +14,7 @@ internal sealed partial class PluginImagePreview
             Bar.Italic = text.Italic;
             return;
         }
+        if (shape is StepShape step) { Bar.LoadStep(step, 1); return; }
         Bar.ActiveWidth = shape.Width;
         if (shape is ArrowShape arrow) Bar.ArrowStyle = arrow.Style;
         if (shape is MosaicShape mosaic) { Bar.MosaicBlock = mosaic.Block; Bar.MosaicRectangle = mosaic.Rectangular; }
@@ -24,7 +25,7 @@ internal sealed partial class PluginImagePreview
     private void SetTool(ToolKind tool)
     {
         EndCrop();
-        ExitRecognition();
+        ClearRecognitionResults();
         _selected = null;
         if (Bar.Tool == ToolKind.Marker) _markerColor = Bar.Color;
         else _penColor = Bar.Color;
@@ -38,12 +39,12 @@ internal sealed partial class PluginImagePreview
     {
         var tool = id switch
         {
-            "rect" => ToolKind.Rectangle, "ellipse" => ToolKind.Ellipse, "arrow" => ToolKind.Arrow,
+            "rect" => ToolKind.Rectangle, "ellipse" => ToolKind.Ellipse, "arrow" => ToolKind.Arrow, "step" => ToolKind.Step,
             "pen" => ToolKind.Pen, "marker" => ToolKind.Marker, "text" => ToolKind.Text,
             "mosaic" => ToolKind.Mosaic, "eraser" => ToolKind.Eraser, _ => ToolKind.None
         };
         if (tool != ToolKind.None) { SetTool(tool); return; }
-        var anchor = Bar.ItemBounds(id);
+        Bar.DockedCommandHeight = _tools.Height;
         var saved = false;
         void Change(Action<Shape> apply)
         {
@@ -82,21 +83,20 @@ internal sealed partial class PluginImagePreview
             case "fill": Bar.Fill = !Bar.Fill; Change(shape => shape.Fill = Bar.Fill); return;
             case "bold": Bar.Bold = !Bar.Bold; Restyle(); return;
             case "italic": Bar.Italic = !Bar.Italic; Restyle(); return;
-            case "fontfamily": AnnotationOptions.ShowFontPicker(_toolbar, anchor, Bar, null, Restyle); return;
-            case "fontsize": AnnotationOptions.ShowSizePicker(_toolbar, anchor, Bar, null, Restyle); return;
+            case "fontfamily": AnnotationOptions.ShowFontPicker(_toolbar, Bar, null, Restyle); return;
+            case "fontsize": AnnotationOptions.ShowSizePicker(_toolbar, Bar, null, Restyle); return;
+            case "stepstart": Bar.NumberEditor?.Begin(); return;
+            case "stepstyle": case "stepsequence":
+                AnnotationOptions.ShowStepOption(_toolbar, Bar, id, null, () =>
+                    Change(shape => { if (shape is StepShape step) Bar.Steps.Restyle(_shapes, step, Bar); }));
+                return;
             case "arrowstyle":
-                AnnotationOptions.ShowArrowPicker(_toolbar, anchor, Bar, null, _input.Image,
+                AnnotationOptions.ShowArrowPicker(_toolbar, Bar, null, _input.Image,
                     style => Change(shape => ((ArrowShape)shape).Style = style));
                 return;
-            case "width":
-                var slider = new TrackBar { Minimum = 1, Maximum = 100, TickFrequency = 10,
-                    Value = Math.Clamp((int)Bar.ActiveWidth, 1, 100), Width = Px(220) };
-                slider.ValueChanged += (_, _) =>
-                {
-                    Bar.ActiveWidth = slider.Value;
-                    Change(shape => shape.Width = slider.Value);
-                };
-                FluentChooser.ShowControl(_toolbar, anchor, slider);
+            case "width": case "stepsize":
+                AnnotationOptions.ShowWidthPicker(_toolbar, Bar, id, null,
+                    value => Change(shape => shape.Width = value), _viewport);
                 return;
             case "moderect": case "modebrush":
                 var rect = id == "moderect";
@@ -154,6 +154,7 @@ internal sealed partial class PluginImagePreview
             return true;
         }
         if (key == (Keys.Control | Keys.C) && (Bar.OcrMode || _code is not null)) { CopyRecognition(); return true; }
+        if (key == Keys.Escape && _selected is StepShape) { _selected = null; RefreshEditor(); return true; }
         if (key == Keys.Escape && Bar.Tool != ToolKind.None) { SetTool(ToolKind.None); return true; }
         if (key == (Keys.Control | Keys.Z)) { RunAction(() => EditCommand("undo")); return true; }
         if (key is (Keys.Control | Keys.Y) or (Keys.Control | Keys.Shift | Keys.Z)) { RunAction(() => EditCommand("redo")); return true; }
@@ -161,14 +162,14 @@ internal sealed partial class PluginImagePreview
         if (key == Keys.Delete && _selected is not null)
         {
             Record();
-            _shapes.Remove(_selected);
+            Bar.Steps.Remove(_shapes, _selected);
             _selected = null;
             RefreshEditor();
             return true;
         }
         var id = key switch
         {
-            Keys.R => "rect", Keys.E => "ellipse", Keys.A => "arrow", Keys.P => "pen", Keys.H => "marker",
+            Keys.R => "rect", Keys.E => "ellipse", Keys.A => "arrow", Keys.N => "step", Keys.P => "pen", Keys.H => "marker",
             Keys.T => "text", Keys.M => "mosaic", Keys.X => "eraser", Keys.Control | Keys.T => "pin", _ => null
         };
         if (id is null) return false;

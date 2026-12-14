@@ -163,16 +163,22 @@ internal sealed class FluentToggle : CheckBox
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
         AccessibleRole = AccessibleRole.CheckButton;
     }
+    internal static void DrawSwitch(Graphics g, Rectangle bounds, float s, bool active)
+    {
+        var p = AppTheme.Current;
+        var track = new RectangleF(bounds.Right - 39 * s, bounds.Top + (bounds.Height - 20 * s) / 2, 36 * s, 20 * s);
+        FluentDrawing.Surface(g, RectangleF.Inflate(track, .5f, .5f), 10 * s,
+            active ? p.Accent : p.Field, active ? p.Accent : p.Muted);
+        using var knob = new SolidBrush(active ? p.OnAccent : p.Muted);
+        g.FillEllipse(knob, track.X + (active ? 20 : 4) * s, track.Y + 4 * s, 12 * s, 12 * s);
+    }
+
     protected override void OnCheckedChanged(EventArgs e) { base.OnCheckedChanged(e); Invalidate(); }
     protected override void OnPaint(PaintEventArgs e)
     {
         var p = AppTheme.Current; var s = DeviceDpi / 96f; var g = e.Graphics;
         g.Clear(Parent?.BackColor ?? p.Card); g.SmoothingMode = SmoothingMode.AntiAlias;
-        var track = new RectangleF(Width - 39 * s, (Height - 20 * s) / 2, 36 * s, 20 * s);
-        FluentDrawing.Surface(g, RectangleF.Inflate(track, .5f, .5f), 10 * s,
-            Checked ? p.Accent : p.Field, Checked ? p.Accent : p.Muted);
-        using var knob = new SolidBrush(Checked ? p.OnAccent : p.Muted);
-        g.FillEllipse(knob, track.X + (Checked ? 20 : 4) * s, track.Y + 4 * s, 12 * s, 12 * s);
+        DrawSwitch(g, ClientRectangle, s, Checked);
         TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, Math.Max(0, Width - (int)(51 * s)), Height),
             Enabled ? p.Text : p.Disabled, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, -2, -2), p.Text, p.Card);
@@ -213,6 +219,11 @@ internal sealed class FluentToolbar : FlowLayoutPanel
 
 internal sealed class FluentToolbarButton : Button
 {
+    private UiTransition? _clickMotion;
+    private System.Windows.Forms.Timer? _feedbackTimer;
+    private float _pulse;
+    private string? _feedback;
+    private bool _failed;
     private bool _hover;
     private bool _pressed;
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -233,9 +244,50 @@ internal sealed class FluentToolbarButton : Button
         TextAlign = ContentAlignment.MiddleCenter;
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
     }
+    protected override void OnClick(EventArgs e)
+    {
+        (_clickMotion ??= new UiTransition()).Start(240, progress =>
+        {
+            _pulse = 1 - progress;
+            Invalidate();
+        });
+        base.OnClick(e);
+    }
+
+    internal void ShowFeedback(string message, bool failed = false)
+    {
+        if (_feedbackTimer is null)
+        {
+            _feedbackTimer = new System.Windows.Forms.Timer { Interval = 1250 };
+            _feedbackTimer.Tick += (_, _) => ClearFeedback();
+        }
+        _feedbackTimer.Stop();
+        _feedback = message;
+        _failed = failed;
+        _feedbackTimer.Start();
+        Invalidate();
+    }
+
+    private void ClearFeedback()
+    {
+        _feedbackTimer?.Stop();
+        _feedback = null;
+        Invalidate();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _clickMotion?.Dispose();
+            _feedbackTimer?.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+
     protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
-    protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
+    protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); ClearFeedback(); }
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
@@ -261,9 +313,25 @@ internal sealed class FluentToolbarButton : Button
             Enabled && _hover && _pressed, Focused && ShowFocusCues);
         var color = !Enabled ? p.Disabled : p.HighContrast && highlighted ? p.OnAccent
             : Selected ? AppTheme.AdaptAccent(Accent) : p.Text;
-        if (IconId.Length > 0)
-            FluentDrawing.ToolbarGlyph(g, IconId, ClientRectangle, scale, color);
-        else TextRenderer.DrawText(g, Text, Font, ClientRectangle, color,
+        var content = ClientRectangle;
+        if (_feedback is not null && Enabled)
+        {
+            color = _failed ? p.ErrorText : p.SuccessText;
+            var fill = p.HighContrast ? p.Card : Color.FromArgb(p.Dark ? 44 : 22, color);
+            FluentDrawing.Surface(g, RectangleF.Inflate(content, -2 * scale, -2 * scale), 5 * scale, fill,
+                p.HighContrast ? color : null);
+        }
+        if (_pulse > 0 && !p.HighContrast)
+            FluentDrawing.Surface(g, RectangleF.Inflate(content, -2 * scale, -2 * scale), 5 * scale,
+                Color.FromArgb((int)(62 * _pulse), p.Accent));
+        if (_pressed || _pulse > 0)
+            content.Offset(0, (int)Math.Round(scale * (_pressed ? 1 : _pulse)));
+        var icon = IconId;
+        if (_feedback is not null && (icon.Length > 0 || TextRenderer.MeasureText(_feedback, Font).Width > Width - 6 * scale))
+            icon = _failed ? "close" : "check";
+        if (icon.Length > 0)
+            FluentDrawing.ToolbarGlyph(g, icon, content, scale, color);
+        else TextRenderer.DrawText(g, _feedback ?? Text, Font, content, color,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
     }
 }

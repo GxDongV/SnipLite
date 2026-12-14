@@ -37,9 +37,27 @@ internal static class FluentSettingsLayout
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
     }
 
+    internal static int NextTab(int current, int count, bool reverse) =>
+        (current + (reverse ? count - 1 : 1)) % count;
+
+    private sealed class NavigationPanel : TableLayoutPanel
+    {
+        internal Action<bool>? Cycle;
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (Cycle != null && (keyData == (Keys.Control | Keys.Tab) ||
+                keyData == (Keys.Control | Keys.Shift | Keys.Tab)))
+            {
+                Cycle(keyData.HasFlag(Keys.Shift));
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+    }
+
     internal static Control Navigation((string Title, string Icon, Control Page)[] pages)
     {
-        var layout = new TableLayoutPanel { ColumnCount = 2, RowCount = 1, Dock = DockStyle.Fill, Margin = Padding.Empty };
+        var layout = new NavigationPanel { ColumnCount = 2, RowCount = 1, Dock = DockStyle.Fill, Margin = Padding.Empty };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 164));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -77,6 +95,12 @@ internal static class FluentSettingsLayout
         sidebar.HandleCreated += (_, _) => Arrange();
         sidebar.FontChanged += (_, _) => Arrange();
         sidebar.DpiChangedAfterParent += (_, _) => Arrange();
+        layout.Cycle = reverse =>
+        {
+            var next = NextTab(Array.FindIndex(items, item => item.Selected), items.Length, reverse);
+            items[next].Focus();
+            SelectPage(next);
+        };
         SelectPage(0);
         return layout;
 
@@ -118,6 +142,7 @@ internal static class FluentSettingsLayout
         card.SizeChanged += (_, _) => Arrange();
         card.HandleCreated += (_, _) => Arrange();
         field.FontChanged += (_, _) => Arrange();
+        if (field is Label { AutoSize: true }) field.TextChanged += (_, _) => Arrange();
         card.DpiChangedAfterParent += (_, _) => Arrange();
         return card;
     }
@@ -156,7 +181,11 @@ internal static class FluentSettingsLayout
         for (var i = 0; i < fields.Length; i++)
         {
             var (control, preferred) = fields[i];
-            if (control is Label { AutoSize: true, Text.Length: 0 }) continue;
+            if (control is Label { AutoSize: true, Text.Length: 0 })
+            {
+                control.Location = new Point(x, top);
+                continue;
+            }
             var available = right - left;
             var wanted = control is Label { AutoSize: true }
                 ? TextRenderer.MeasureText(control.Text, control.Font).Width

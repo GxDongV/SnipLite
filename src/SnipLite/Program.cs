@@ -21,7 +21,20 @@ internal static class Program
             return;
         }
 
-        Localization.LanguageService.Configure(AppSettings.Load().DisplayLanguage);
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, e) => Report(e.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Report(e.ExceptionObject as Exception);
+        SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+        if (args is [CoreLink.WorkerArgument, var token, var pid] &&
+            Guid.TryParseExact(token, "N", out var id) && int.TryParse(pid, out var parent))
+        {
+            try { CoreLink.RunWorker(id, parent); }
+            catch (Exception ex) { AppLog.Write("Feature host startup failed", ex); Environment.ExitCode = 1; }
+            return;
+        }
+
+        var settings = AppSettings.Load();
+        Localization.LanguageService.Configure(settings.DisplayLanguage);
         string? imagePath;
         try { imagePath = ImageOpen.Argument(args); }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException)
@@ -41,35 +54,12 @@ internal static class Program
         }
         catch (AbandonedMutexException) { }
 
-        // A capture overlay must never die behind a modal exception dialog;
-        // log it and show a passive toast instead.
-        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-        Application.ThreadException += (_, e) => Report(e.Exception);
-        AppDomain.CurrentDomain.UnhandledException += (_, e) => Report(e.ExceptionObject as Exception);
-
-        // --capture starts a snip as soon as the message loop runs. It gives
-        // other tools (and the test scripts) a way in when F1 belongs to
-        // another screenshot program. --prefs[:N] and --menu open the
-        // preferences dialog (optionally on tab N) and the tray menu for the
-        // same reason.
-        var prefsTab = -1;
-
-        foreach (var arg in args)
+        try
         {
-            if (!arg.StartsWith("--prefs", StringComparison.OrdinalIgnoreCase)) continue;
-
-            prefsTab = 0;
-            var colon = arg.IndexOf(':');
-
-            if (colon > 0 && int.TryParse(arg[(colon + 1)..], out var index))
-                prefsTab = Math.Clamp(index, 0, PreferencesForm.PluginsTab);
+            using var core = new ResidentContext(settings, args, imagePath);
+            Application.Run(core);
         }
-
-        Application.Run(new TrayContext(
-            args.Contains("--capture"),
-            prefsTab,
-            args.Contains("--menu"),
-            args.Contains("--scroll-capture"), imagePath));
+        finally { mutex.ReleaseMutex(); }
     }
 
     internal static void Report(Exception? ex)

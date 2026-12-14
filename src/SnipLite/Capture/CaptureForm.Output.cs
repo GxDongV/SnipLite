@@ -29,22 +29,37 @@ internal sealed partial class CaptureForm
 
     private Bitmap RenderComposite(Rectangle crop)
     {
-        var image = new Bitmap(crop.Width, crop.Height, PixelFormat.Format32bppArgb);
+        // Start from the exact frozen pixels. Drawing the whole desktop through
+        // Graphics.DrawImage can allocate another screen-sized conversion buffer.
+        var image = _recordingLive
+            ? new Bitmap(crop.Width, crop.Height, PixelFormat.Format32bppArgb)
+            : _screenshot.Clone(crop, PixelFormat.Format32bppArgb);
+        try
+        {
+            if (!_recordingLive && _outputCursor is null && _shapes.Count == 0 &&
+                (_translation?.Layer is null || crop != _translationCrop))
+                return image;
 
-        using var g = Graphics.FromImage(image);
-        g.InterpolationMode = InterpolationMode.NearestNeighbor;
-        g.PixelOffsetMode = PixelOffsetMode.Half;
-        if (!_recordingLive || !DrawLiveSource(g, Point.Empty))
-            g.DrawImage(_screenshot, new Rectangle(0, 0, crop.Width, crop.Height), crop, GraphicsUnit.Pixel);
-        _outputCursor?.Draw(g, new Point(_virtual.X + crop.X, _virtual.Y + crop.Y));
-        DrawTranslationOverlay(g, new Point(-crop.X, -crop.Y));
-
-        if (_shapes.Count > 0) DrawCaptureAnnotations(g, crop, Point.Empty);
-
-        return image;
+            using var g = Graphics.FromImage(image);
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            if (_recordingLive && !DrawLiveSource(g, Point.Empty))
+                g.DrawImage(_screenshot, new Rectangle(Point.Empty, crop.Size), crop, GraphicsUnit.Pixel);
+            _outputCursor?.Draw(g, new Point(_virtual.X + crop.X, _virtual.Y + crop.Y));
+            DrawTranslationOverlay(g, new Point(-crop.X, -crop.Y));
+            if (_shapes.Count > 0) DrawCaptureAnnotations(g, crop, Point.Empty);
+            return image;
+        }
+        catch
+        {
+            image.Dispose();
+            throw;
+        }
     }
 
     private void Copy() => ExecuteAction(CaptureAction.Copy, exit: true);
+
+    internal event Action<Bitmap, Rectangle>? SavedAs;
 
     private void SaveAs()
     {
@@ -57,7 +72,11 @@ internal sealed partial class CaptureForm
         try
         {
             using var image = RenderComposite(crop);
-            Services.SaveImageAs(this, image, _settings, playSound: true);
+            if (Services.SaveImageAs(this, image, _settings, playSound: true))
+            {
+                crop.Offset(_virtual.Location);
+                SavedAs?.Invoke(image, crop);
+            }
         }
         catch (Exception ex)
         {

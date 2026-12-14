@@ -1,3 +1,5 @@
+using System.Drawing.Drawing2D;
+
 namespace SnipLite;
 
 internal static class FluentChooser
@@ -5,6 +7,12 @@ internal static class FluentChooser
     private const TextFormatFlags OptionText = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
     private const int LeadingInset = 26;
     private const int TrailingInset = 5;
+    internal const int Gap = 4;
+
+    internal readonly record struct Anchor(Rectangle Bounds, int? RowGap = null, bool PreferAbove = false)
+    {
+        public static implicit operator Anchor(Rectangle bounds) => new(bounds);
+    }
 
     internal static Button Create(IReadOnlyList<string> options, int selected, Action<int> onChange, bool nativeLanguages = false)
     {
@@ -39,7 +47,7 @@ internal static class FluentChooser
     {
         // Plugins can subscribe to the menu before it opens, for example to
         // exclude its window from recording.
-        var menu = SnipMenu.Create(roundedPopup: true);
+        var menu = SnipMenu.Create();
         var button = CreateButton(owner =>
         {
             if (owner.Parent is FluentSettingRow)
@@ -47,8 +55,11 @@ internal static class FluentChooser
                 Show(owner, owner.ClientRectangle, options, selected, index => Select(owner, index));
                 return;
             }
-            var gap = Math.Max(2, owner.DeviceDpi / 32);
-            menu.Show(owner, new Point(0, owner.Height + gap));
+            var field = owner.RectangleToScreen(owner.ClientRectangle);
+            var area = Screen.FromRectangle(field).WorkingArea;
+            var size = menu.GetPreferredSize(area.Size);
+            var placement = Place(field, area, size.Height, ScaledGap(owner));
+            menu.Show(owner, owner.PointToClient(placement.Location(size)));
         });
         button.ContextMenuStrip = menu;
         menu.Opening += (_, e) => { if (button.Parent is FluentSettingRow) e.Cancel = true; };
@@ -62,7 +73,7 @@ internal static class FluentChooser
         for (var i = 0; i < options.Count; i++)
         {
             var index = i;
-            var item = new ToolStripMenuItem(options[index]) { Checked = index == selected };
+            var item = SnipMenu.Item(options[index], check: index == selected, iconId: "");
             item.Click += (_, _) => Select(button, index);
             menu.Items.Add(item);
         }
@@ -111,16 +122,31 @@ internal static class FluentChooser
     internal static Rectangle DrawField(Graphics graphics, Rectangle bounds, float scale, Color surface, Color border)
     {
         FluentDrawing.Surface(graphics, bounds, 5 * scale, surface, border);
-        var arrow = new RectangleF(bounds.Right - 23 * scale, bounds.Top + (bounds.Height - 16 * scale) / 2,
-            16 * scale, 16 * scale);
-        FluentIcons.Draw(graphics, "chevron", arrow, AppTheme.Current.Muted);
+        var palette = AppTheme.Current;
+        var ink = palette.HighContrast && surface == palette.Hover ? palette.OnAccent : palette.Muted;
+        var x = bounds.Right - 15 * scale;
+        var y = bounds.Top + bounds.Height / 2f;
+        var half = 4.5f * scale;
+        var state = graphics.Save();
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        graphics.PixelOffsetMode = PixelOffsetMode.Half;
+        using var pen = new Pen(ink, Math.Max(1, scale))
+        {
+            StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round
+        };
+        graphics.DrawLines(pen, new PointF[]
+        {
+            new(x - half, y - half / 2), new(x, y + half / 2), new(x + half, y - half / 2)
+        });
+        graphics.Restore(state);
         return Rectangle.FromLTRB(bounds.Left + (int)(7 * scale), bounds.Top,
             Math.Max(bounds.Left + (int)(7 * scale), bounds.Right - (int)(24 * scale)), bounds.Bottom);
     }
 
-    internal static void Show(Control owner, Rectangle anchor, IReadOnlyList<string> options, int selected,
+    internal static void Show(Control owner, Anchor anchor, IReadOnlyList<string> options, int selected,
         Action<int> onChange, int minimumWidth = 0, Action<ContextMenuStrip>? opening = null,
-        Control? header = null, Action<Graphics, Rectangle, int>? drawPreview = null, Func<int>? current = null)
+        Control? header = null, Action<Graphics, Rectangle, int>? drawPreview = null, Func<int>? current = null,
+        IReadOnlyDictionary<int, string>? groupTitles = null)
     {
         if (!owner.Enabled || options.Count == 0)
         {
@@ -131,27 +157,33 @@ internal static class FluentChooser
         var scale = owner.DeviceDpi / 96f;
         int Px(int value) => (int)Math.Round(value * scale);
         var menu = CreatePopup();
-        var list = new ChoiceList
+        var font = owner is Button ? owner.Font : menu.Font;
+        var rowHeight = Math.Max(Px(32), font.Height + Px(8));
+        var titleHeight = Math.Max(Px(25), font.Height + Px(4));
+        var list = new ChoiceList(groupTitles, titleHeight)
         {
             AccessibleName = owner.AccessibleName ?? (owner is Button ? owner.Text : null),
-            Font = owner is Button ? owner.Font : menu.Font,
+            Font = font,
             BackColor = SnipMenuRenderer.Back,
             ForeColor = AppTheme.Current.Text,
             BorderStyle = BorderStyle.None,
-            DrawMode = DrawMode.OwnerDrawFixed,
+            DrawMode = groupTitles == null ? DrawMode.OwnerDrawFixed : DrawMode.OwnerDrawVariable,
             IntegralHeight = false,
-            ItemHeight = Math.Max(Px(32), (owner is Button ? owner.Font : menu.Font).Height + Px(8))
+            ItemHeight = rowHeight
         };
+        if (groupTitles != null)
+            list.MeasureItem += (_, e) => e.ItemHeight = rowHeight + list.HeaderHeight(e.Index);
         list.Items.AddRange(options.Cast<object>().ToArray());
         list.SelectedIndex = selected;
-        list.Height = Math.Min(8, options.Count) * list.ItemHeight;
+        list.Height = groupTitles == null ? Math.Min(8, options.Count) * rowHeight
+            : options.Count * rowHeight + groupTitles.Count * titleHeight;
 
         var textInset = Px(LeadingInset);
         var trailingInset = Px(TrailingInset);
         var previewWidth = drawPreview is null ? 0 : Px(66);
         int textWidth;
         using (var graphics = owner.CreateGraphics())
-            textWidth = options.Max(option => TextRenderer.MeasureText(graphics, option, list.Font,
+            textWidth = options.Concat(groupTitles?.Values ?? []).Max(option => TextRenderer.MeasureText(graphics, option, list.Font,
                 new Size(int.MaxValue, int.MaxValue), OptionText).Width);
         var contentWidth = textWidth + textInset + trailingInset + previewWidth;
         list.DrawItem += (_, e) =>
@@ -162,23 +194,37 @@ internal static class FluentChooser
             using var background = new SolidBrush(SnipMenuRenderer.Back);
             graphics.FillRectangle(background, e.Bounds);
             var palette = AppTheme.Current;
+            var row = e.Bounds;
+            if (groupTitles != null && groupTitles.TryGetValue(e.Index, out var title))
+            {
+                var caption = new Rectangle(row.Left + Px(9), row.Top, row.Width - Px(18), titleHeight);
+                if (e.Index > 0)
+                {
+                    using var line = new Pen(palette.Border);
+                    graphics.DrawLine(line, caption.Left, caption.Top, caption.Right, caption.Top);
+                }
+                TextRenderer.DrawText(graphics, title, list.Font, caption, palette.Muted, OptionText
+                    | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.PreserveGraphicsTranslateTransform);
+                row.Y += titleHeight;
+                row.Height -= titleHeight;
+            }
             var highlighted = e.Index == list.HighlightedIndex;
-            if (highlighted) SnipMenuRenderer.DrawHighlight(graphics, e.Bounds, scale);
+            if (highlighted) SnipMenuRenderer.DrawHighlight(graphics, row, scale);
             var textColor = palette.HighContrast && highlighted ? palette.OnAccent : palette.Text;
             if (e.Index == (current?.Invoke() ?? selected))
-                SnipMenuRenderer.DrawTick(graphics, e.Bounds.Left + Px(12), e.Bounds.Top + e.Bounds.Height / 2,
+                SnipMenuRenderer.DrawTick(graphics, row.Left + Px(12), row.Top + row.Height / 2,
                     Px(4), palette.HighContrast ? textColor : null);
 
-            var textBounds = Rectangle.FromLTRB(e.Bounds.Left + textInset, e.Bounds.Top,
-                Math.Max(e.Bounds.Left + textInset, e.Bounds.Right - previewWidth - trailingInset), e.Bounds.Bottom);
+            var textBounds = Rectangle.FromLTRB(row.Left + textInset, row.Top,
+                Math.Max(row.Left + textInset, row.Right - previewWidth - trailingInset), row.Bottom);
             TextRenderer.DrawText(graphics, options[e.Index], list.Font, textBounds, textColor,
                 OptionText | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis
                 | TextFormatFlags.PreserveGraphicsTranslateTransform);
             if (drawPreview is not null)
             {
-                var previewBounds = new Rectangle(e.Bounds.Right - previewWidth, e.Bounds.Top,
-                    previewWidth - Px(12), e.Bounds.Height);
-                if (previewBounds.Left >= e.Bounds.Left + textInset) drawPreview(graphics, previewBounds, e.Index);
+                var previewBounds = new Rectangle(row.Right - previewWidth, row.Top,
+                    previewWidth - Px(12), row.Height);
+                if (previewBounds.Left >= row.Left + textInset) drawPreview(graphics, previewBounds, e.Index);
             }
             buffer.Render();
         };
@@ -195,22 +241,22 @@ internal static class FluentChooser
         list.Dismissed += () => menu.Finish(ToolStripDropDownCloseReason.Keyboard);
         menu.Opened += (_, _) =>
         {
-            var rows = Math.Max(1, list.ClientSize.Height / list.ItemHeight);
-            if (selected >= 0) list.TopIndex = Math.Clamp(selected - rows / 2, 0, Math.Max(0, options.Count - rows));
+            var rows = Math.Max(1, list.ClientSize.Height / rowHeight);
+            if (selected >= 0 && groupTitles == null) list.TopIndex = Math.Clamp(selected - rows / 2, 0, Math.Max(0, options.Count - rows));
             list.Focus();
         };
 
-        ShowPopup(owner, anchor, menu, Math.Max(minimumWidth, anchor.Width), opening,
+        ShowPopup(owner, anchor, menu, minimumWidth, opening,
             header is null ? [list] : [header, list], contentWidth);
     }
 
-    internal static void ShowControl(Control owner, Rectangle anchor, Control content,
+    internal static void ShowControl(Control owner, Anchor anchor, Control content,
         Action<ContextMenuStrip>? opening = null) =>
-        ShowPopup(owner, anchor, CreatePopup(), anchor.Width, opening, [content], content.Width);
+        ShowPopup(owner, anchor, CreatePopup(), 0, opening, [content], content.Width);
 
     private static ChoicePopup CreatePopup()
     {
-        var menu = SnipMenu.Configure(new ChoicePopup(), roundedPopup: true);
+        var menu = SnipMenu.Configure(new ChoicePopup());
         menu.ShowCheckMargin = false;
         menu.LayoutStyle = ToolStripLayoutStyle.Flow;
         if (menu.LayoutSettings is FlowLayoutSettings flow)
@@ -221,32 +267,56 @@ internal static class FluentChooser
         return menu;
     }
 
-    private static void ShowPopup(Control owner, Rectangle anchor, ChoicePopup menu, int minimumWidth,
-        Action<ContextMenuStrip>? opening, Control[] contents, int contentWidth)
+    private static int ScaledGap(Control owner) => (int)Math.Round(Gap * owner.DeviceDpi / 96f);
+
+    internal readonly record struct Placement(Rectangle Area, int Left, int Edge, bool Above, int Room)
     {
-        var screenAnchor = owner.RectangleToScreen(anchor);
-        var area = Screen.FromRectangle(screenAnchor).WorkingArea;
-        var gap = Math.Max(2, owner.DeviceDpi / 32);
-        var above = Math.Clamp(screenAnchor.Top - gap, area.Top, area.Bottom);
-        var below = Math.Clamp(screenAnchor.Bottom + gap, area.Top, area.Bottom);
+        internal Point Location(Size size) => new(
+            Math.Clamp(Left, Area.Left, Math.Max(Area.Left, Area.Right - size.Width)),
+            Math.Clamp(Above ? Edge - size.Height : Edge, Area.Top, Math.Max(Area.Top, Area.Bottom - size.Height)));
+    }
+
+    internal static Placement Place(Rectangle field, Rectangle area, int height, int gap, bool preferAbove = false)
+    {
+        var above = Math.Clamp(field.Top - gap, area.Top, area.Bottom);
+        var below = Math.Clamp(field.Bottom + gap, area.Top, area.Bottom);
         var aboveSpace = above - area.Top;
         var belowSpace = area.Bottom - below;
+        return (preferAbove && height <= aboveSpace) || (height > belowSpace && aboveSpace > belowSpace)
+            ? new(area, field.Left, above, true, aboveSpace)
+            : new(area, field.Left, below, false, belowSpace);
+    }
+
+    private static void ShowPopup(Control owner, Anchor anchor, ChoicePopup menu, int minimumWidth,
+        Action<ContextMenuStrip>? opening, Control[] contents, int contentWidth)
+    {
+        var screenAnchor = owner.RectangleToScreen(anchor.Bounds);
+        menu.Padding = new Padding(ScaledGap(owner));
+        var area = Screen.FromRectangle(screenAnchor).WorkingArea;
         var height = contents.Sum(content => content.Height) + menu.Padding.Vertical;
-        var opensAbove = height > belowSpace && aboveSpace > belowSpace;
-        var room = opensAbove ? aboveSpace : belowSpace;
+        var placement = Place(screenAnchor, area, height, anchor.RowGap ?? ScaledGap(owner), anchor.PreferAbove);
         if (contents[^1] is ChoiceList list)
         {
             var fixedHeight = height - list.Height;
-            var rows = Math.Clamp((room - fixedHeight) / list.ItemHeight, 1, list.Height / list.ItemHeight);
-            list.Height = rows * list.ItemHeight;
-            list.ScrollAlwaysVisible = rows < list.Items.Count;
+            var room = Math.Max(1, placement.Room - fixedHeight);
+            if (list.DrawMode == DrawMode.OwnerDrawVariable)
+            {
+                list.Height = Math.Min(room, list.Height);
+                list.ScrollAlwaysVisible = list.Height < height - fixedHeight;
+            }
+            else
+            {
+                var rows = Math.Clamp(room / list.ItemHeight, 1, list.Height / list.ItemHeight);
+                list.Height = rows * list.ItemHeight;
+                list.ScrollAlwaysVisible = rows < list.Items.Count;
+            }
             if (list.ScrollAlwaysVisible)
                 contentWidth += SystemInformation.GetVerticalScrollBarWidthForDpi(owner.DeviceDpi);
             height = fixedHeight + list.Height;
         }
 
         var widestControl = contents.Where(content => content is not ChoiceList).Select(content => content.Width).DefaultIfEmpty(0).Max();
-        var width = Math.Clamp(Math.Max(minimumWidth,
+        var width = Math.Clamp(Math.Max(Math.Max(minimumWidth, anchor.Bounds.Width),
             Math.Max(contentWidth, widestControl) + menu.Padding.Horizontal), 1, area.Width);
         height = Math.Min(height, area.Height);
         menu.AutoSize = false;
@@ -276,14 +346,16 @@ internal static class FluentChooser
         owner.HandleDestroyed += CloseWithOwner;
         menu.Disposed += (_, _) => owner.HandleDestroyed -= CloseWithOwner;
         opening?.Invoke(menu);
-        var location = new Point(Math.Clamp(screenAnchor.Left, area.Left, area.Right - width),
-            Math.Clamp(opensAbove ? above - height : below, area.Top, Math.Max(area.Top, area.Bottom - height)));
-        menu.ShowAt(owner, location, opensAbove);
+        menu.ShowAt(owner, placement);
         if (!menu.Visible) SnipMenu.DisposeAfterClose(menu);
     }
 
     private sealed class ChoicePopup : ContextMenuStrip
     {
+        // ToolStripDropDownMenu reapplies its check/image gutter during layout.
+        // Hosted controls already include their own leading space.
+        protected override Padding DefaultPadding => new(ScaledGap(this));
+
         private readonly UiTransition _transition = new();
         private Action? _commit;
         private bool _finishing;
@@ -295,18 +367,14 @@ internal static class FluentChooser
             if (!_closed && !IsDisposed && Visible) Close();
         }
 
-        internal void ShowAt(Control owner, Point location, bool opensAbove)
+        internal void ShowAt(Control owner, Placement placement)
         {
-            var offset = (opensAbove ? 1 : -1) * Math.Max(2, owner.DeviceDpi / 24);
             if (UiTransition.Enabled) Opacity = .85;
-            Show(owner, owner.PointToClient(location));
+            Show(owner, owner.PointToClient(placement.Location(Size)));
             if (!Visible) return;
-            var openLocation = Location;
-            _transition.Start(120, progress =>
-            {
-                Opacity = .85 + .15 * progress;
-                Location = new Point(openLocation.X, openLocation.Y + (int)Math.Round(offset * (1 - progress)));
-            });
+            // WinForms may adjust the popup size when it first acquires the target monitor's DPI.
+            Location = placement.Location(Size);
+            _transition.Start(120, progress => Opacity = .85 + .15 * progress);
         }
 
         internal void Finish(ToolStripDropDownCloseReason reason, Action? commit = null)
@@ -347,7 +415,38 @@ internal static class FluentChooser
         internal event Action<int>? Confirmed;
         internal event Action? Dismissed;
 
-        public ChoiceList() => SetStyle(ControlStyles.Opaque, true);
+        private readonly IReadOnlyDictionary<int, string>? _titles;
+        private readonly int _titleHeight;
+
+        public ChoiceList(IReadOnlyDictionary<int, string>? titles, int titleHeight)
+        {
+            _titles = titles;
+            _titleHeight = titleHeight;
+            SetStyle(ControlStyles.Opaque, true);
+        }
+
+        // Group captions are part of the first item's drawing area, never list items.
+        // Keyboard navigation and callbacks therefore keep the original option indices.
+        internal int HeaderHeight(int index) => _titles?.ContainsKey(index) == true ? _titleHeight : 0;
+
+        private bool OnCaption(Point point, int index) =>
+            index >= 0 && HeaderHeight(index) > 0 && point.Y < GetItemRectangle(index).Top + _titleHeight;
+
+        private int OptionAt(Point point)
+        {
+            var index = IndexFromPoint(point);
+            return OnCaption(point, index) ? -1 : index;
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (_titles != null && m.Msg is 0x0201 or 0x0203) // WM_LBUTTONDOWN / WM_LBUTTONDBLCLK
+            {
+                var point = new Point(unchecked((int)m.LParam));
+                if (OnCaption(point, IndexFromPoint(point))) return;
+            }
+            base.WndProc(ref m);
+        }
 
         private void PreviewRow(int index)
         {
@@ -367,7 +466,7 @@ internal static class FluentChooser
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            PreviewRow(IndexFromPoint(e.Location));
+            PreviewRow(OptionAt(e.Location));
         }
 
         protected override void OnMouseLeave(EventArgs e)
@@ -379,13 +478,13 @@ internal static class FluentChooser
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
-            if (_hovered >= 0) PreviewRow(IndexFromPoint(e.Location));
+            if (_hovered >= 0) PreviewRow(OptionAt(e.Location));
         }
 
         protected override void OnMouseClick(MouseEventArgs e)
         {
             base.OnMouseClick(e);
-            var index = IndexFromPoint(e.Location);
+            var index = OptionAt(e.Location);
             if (e.Button == MouseButtons.Left && index >= 0) Confirmed?.Invoke(index);
         }
 

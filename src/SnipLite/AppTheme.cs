@@ -134,11 +134,14 @@ internal static class AppTheme
         if (!form.IsHandleCreated || !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763)) return;
         var dark = Current.Dark && !Current.HighContrast ? 1 : 0;
         DwmSetWindowAttribute(form.Handle, 20, ref dark, sizeof(int));
-        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
-        {
-            var round = 2;
-            DwmSetWindowAttribute(form.Handle, 33, ref round, sizeof(int));
-        }
+        TryRoundWindow(form);
+    }
+
+    internal static bool TryRoundWindow(Control window)
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return false;
+        var round = 2;
+        return DwmSetWindowAttribute(window.Handle, 33, ref round, sizeof(int)) == 0;
     }
 
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);

@@ -10,12 +10,12 @@ internal sealed class SnipMenuRenderer : ToolStripProfessionalRenderer
     internal static Color Back => AppTheme.Current.Card;
     internal static Color Hover => AppTheme.Current.Hover;
 
-    public SnipMenuRenderer(bool roundedPopup) : base(new SnipMenuColors())
+    public SnipMenuRenderer() : base(new SnipMenuColors())
     {
-        RoundedEdges = !roundedPopup;
+        RoundedEdges = false;
     }
 
-    internal static float PopupRadius(Control popup) => 7 * popup.DeviceDpi / 96f;
+    internal static float PopupRadius(Control popup) => 8 * popup.DeviceDpi / 96f;
 
     /// <summary>
     /// Render callbacks use item-local coordinates, even for rows below a separator.
@@ -59,8 +59,16 @@ internal sealed class SnipMenuRenderer : ToolStripProfessionalRenderer
             Math.Max(4, box.Width / 3));
     }
 
-    internal static void DrawHighlight(Graphics graphics, Rectangle row, float scale) =>
-        FluentDrawing.Surface(graphics, Rectangle.Inflate(row, -2, -1), 5 * scale, Hover);
+    internal static void DrawHighlight(Graphics graphics, Rectangle row, float scale)
+    {
+        var previous = graphics.PixelOffsetMode;
+        try
+        {
+            graphics.PixelOffsetMode = PixelOffsetMode.Half;
+            FluentDrawing.Surface(graphics, Rectangle.Inflate(row, -2, -1), 5 * scale, Hover);
+        }
+        finally { graphics.PixelOffsetMode = previous; }
+    }
 
     internal static void DrawTick(Graphics g, int x, int y, int arm, Color? color = null)
     {
@@ -85,7 +93,7 @@ internal sealed class SnipMenuRenderer : ToolStripProfessionalRenderer
     protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
     {
         var bounds = new Rectangle(Point.Empty, e.ToolStrip.Size);
-        var radius = RoundedEdges ? 7 : PopupRadius(e.ToolStrip);
+        var radius = PopupRadius(e.ToolStrip);
         FluentDrawing.Surface(e.Graphics, bounds, radius, fill: null, border: AppTheme.Current.Border);
     }
 
@@ -121,32 +129,54 @@ internal sealed class SnipMenuRenderer : ToolStripProfessionalRenderer
 internal static class SnipMenu
 {
     // The menu owns the supplied font, including the default font allocated here.
-    public static ContextMenuStrip Create(Font? font = null, bool roundedPopup = false) =>
-        Configure(new ContextMenuStrip(), font, roundedPopup);
+    public static ContextMenuStrip Create(Font? font = null) => Configure(new ContextMenuStrip(), font);
 
-    internal static T Configure<T>(T menu, Font? font = null, bool roundedPopup = false) where T : ContextMenuStrip
+    internal static T Configure<T>(T menu, Font? font = null) where T : ContextMenuStrip
     {
         var ownedFont = font ?? new Font("Microsoft YaHei UI", 9f);
         menu.Font = ownedFont;
+        menu.Disposed += (_, _) => ownedFont.Dispose();
+        ConfigurePopup(menu);
+        return menu;
+    }
+
+    // WinForms gives each submenu a separate window, even when it inherits the renderer.
+    internal class MenuItem(string text) : ToolStripMenuItem(text)
+    {
+        protected override ToolStripDropDown CreateDefaultDropDown()
+        {
+            var popup = base.CreateDefaultDropDown();
+            if (popup is ToolStripDropDownMenu menu) ConfigurePopup(menu);
+            return popup;
+        }
+    }
+
+    private static void ConfigurePopup(ToolStripDropDownMenu menu)
+    {
         menu.BackColor = SnipMenuRenderer.Back;
         menu.ForeColor = AppTheme.Current.Text;
         menu.ShowImageMargin = false;
         menu.ShowCheckMargin = true;
-        menu.DropShadowEnabled = !roundedPopup;
-        menu.Renderer = new SnipMenuRenderer(roundedPopup);
+        menu.DropShadowEnabled = false;
+        menu.Renderer = new SnipMenuRenderer();
         menu.Padding = new Padding(4);
-        if (roundedPopup)
+        // An explicit HRGN would override the compositor's antialiased corners.
+        var nativeCorners = false;
+        void UpdateCorners()
         {
-            // Clip the popup window itself so all four corners show the surface behind it.
-            void UpdateRegion() => FluentDrawing.ClipToRoundedBounds(menu, SnipMenuRenderer.PopupRadius(menu));
-            menu.SizeChanged += (_, _) => UpdateRegion();
-            menu.Opened += (_, _) => UpdateRegion();
+            if (!nativeCorners) FluentDrawing.ClipToRoundedBounds(menu, SnipMenuRenderer.PopupRadius(menu));
         }
+        menu.HandleCreated += (_, _) =>
+        {
+            menu.Region = null;
+            nativeCorners = AppTheme.TryRoundWindow(menu);
+            UpdateCorners();
+        };
+        menu.SizeChanged += (_, _) => { if (menu.IsHandleCreated) UpdateCorners(); };
         void ApplyTheme() { if (!menu.IsDisposed) { menu.BackColor = SnipMenuRenderer.Back; menu.ForeColor = AppTheme.Current.Text; menu.Invalidate(true); } }
         AppTheme.Changed += ApplyTheme;
-        menu.Disposed += (_, _) => { AppTheme.Changed -= ApplyTheme; ownedFont.Dispose(); };
+        menu.Disposed += (_, _) => AppTheme.Changed -= ApplyTheme;
         menu.Opening += (_, _) => { ApplyTheme(); UiText.Apply(menu); };
-        return menu;
     }
 
     public static void DisposeAfterClose(ContextMenuStrip menu)
@@ -161,12 +191,12 @@ internal static class SnipMenu
     public static ToolStripMenuItem Item(string text, Action? action = null, string shortcut = "", bool check = false, Image? pluginIcon = null, string? iconId = null)
     {
         iconId ??= FluentIcons.ForLabel(text);
-        var item = new ToolStripMenuItem(text)
+        var item = new MenuItem(text)
         {
             CheckOnClick = false,
             Checked = check,
             TextAlign = ContentAlignment.MiddleLeft,
-            Tag = (object?)pluginIcon ?? (iconId is null ? null : "fluent:" + iconId),
+            Tag = (object?)pluginIcon ?? (string.IsNullOrEmpty(iconId) ? null : "fluent:" + iconId),
             Padding = new Padding(0, 5, 0, 5)
         };
 

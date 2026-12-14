@@ -5,7 +5,7 @@ namespace SnipLite;
 /// <summary>
 /// Windows 11-style navigation and setting cards, bound directly to AppSettings.
 /// </summary>
-internal sealed partial class PreferencesForm : Form
+internal sealed partial class PreferencesForm : FluentWindow
 {
     // ---- design tokens (96 dpi units) -------------------------------------
     private const int WinW = 960;
@@ -30,12 +30,13 @@ internal sealed partial class PreferencesForm : Form
     private static Color Hint => AppTheme.Current.Muted;
     private static Color Field => AppTheme.Current.Field;
     private static Color FieldEdge => AppTheme.Current.Border;
-    private static readonly string[] TabIcons = { "settings", "palette", "capture", "pin", "output", "keyboard", "update", "about", "plugin" };
+    private static readonly string[] TabIcons = { "settings", "palette", "capture", "pin", "output", "keyboard", "update", "about", "plugin", "history" };
 
-    private readonly string[] _tabs = { "常规", "界面", "截屏", "贴图", "输出", "控制", "更新", "关于", "插件" };
+    private readonly string[] _tabs = { "常规", "界面", "截屏", "贴图", "输出", "控制", "更新", "关于", "插件", "截屏历史" };
     internal const int PluginsTab = 8;
+    internal const int HistoryTab = 9;
     internal const int ControlTab = 5;
-    private static readonly int[] NavigationOrder = { 0, 1, 2, 3, 4, 5, PluginsTab, 6, 7 };
+    private static readonly int[] NavigationOrder = { 0, 1, 2, HistoryTab, 3, 4, 5, PluginsTab, 6, 7 };
     private readonly FluentSettingsLayout.NavigationButton[] _navigation = new FluentSettingsLayout.NavigationButton[TabIcons.Length];
     private readonly Dictionary<(int Page, int Subpage), (Point Scroll, int[] Focus)> _pagePositions = new();
     private (int Page, int Subpage)? _shownPage;
@@ -72,9 +73,10 @@ internal sealed partial class PreferencesForm : Form
     /// <summary>Raised after an option changed, so the tray can re-apply hotkeys etc.</summary>
     public event Action? Applied;
 
-    public PreferencesForm(AppSettings settings, int startTab = 0, Plugins.PluginManager? plugins = null, ImageOpenWith? openWith = null)
+    public PreferencesForm(AppSettings settings, int startTab = 0, Plugins.PluginManager? plugins = null, ImageOpenWith? openWith = null, CaptureHistory? history = null)
     {
         _s = settings;
+        _history = history ?? new CaptureHistory();
         _openWith = openWith ?? ImageOpenWith.Current;
         _plugins = plugins;
         if (_plugins is not null) _plugins.Changed += RefreshPlugins;
@@ -83,10 +85,6 @@ internal sealed partial class PreferencesForm : Form
 
         Text = "SnipLite 首选项";
         Icon = AppIcon.Window;
-        FormBorderStyle = FormBorderStyle.Sizable;
-        MaximizeBox = false;
-        MinimizeBox = false;
-        ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Chrome;
         ApplyInterfaceFont();
@@ -142,12 +140,6 @@ internal sealed partial class PreferencesForm : Form
         AppTheme.ApplyWindow(this);
     }
 
-    protected override void OnHandleCreated(EventArgs e)
-    {
-        base.OnHandleCreated(e);
-        AppTheme.ApplyWindow(this);
-    }
-
     protected override void Dispose(bool disposing)
     {
         if (disposing)
@@ -185,11 +177,12 @@ internal sealed partial class PreferencesForm : Form
 
     private int Px(int value) => (int)Math.Round(value * _ui);
 
+    private int PageTop => TitleBar.Height + Px(65);
     private Rectangle PageRect() => new(
         Px(SidebarW + 22),
-        Px(86),
-        ClientSize.Width - Px(SidebarW + 44),
-        ClientSize.Height - Px(86 + FooterH));
+        PageTop,
+        Math.Max(1, ClientSize.Width - Px(SidebarW + 44)),
+        Math.Max(1, ClientSize.Height - PageTop - Px(FooterH)));
 
     protected override void OnLoad(EventArgs e)
     {
@@ -200,6 +193,7 @@ internal sealed partial class PreferencesForm : Form
         StyleButton(_reset, UiText.T("恢复默认", _s.DisplayLanguage));
 
         FluentSettingsLayout.SizeWindow(this, new Size(WinW, WinH), new Size(760, 520), initial: true);
+        if (StartPosition == FormStartPosition.CenterScreen) CenterToScreen();
         PlaceChrome();
 
         _ready = true;
@@ -218,8 +212,8 @@ internal sealed partial class PreferencesForm : Form
 
     private void PlaceChrome()
     {
-        var navTop = Math.Min(Px(105), Math.Max(Px(70), ClientSize.Height - Px(400)));
-        var navStep = Math.Clamp((ClientSize.Height - navTop - Px(45)) / _navigation.Length, 1, Px(40));
+        var navTop = TitleBar.Height + Px(16);
+        var navStep = Math.Clamp((ClientSize.Height - navTop - Px(48)) / _navigation.Length, 1, Px(40));
         for (var position = 0; position < NavigationOrder.Length; position++)
         {
             var index = NavigationOrder[position];
@@ -250,11 +244,21 @@ internal sealed partial class PreferencesForm : Form
     {
         base.OnResize(e);
 
-        if (!_ready) return;
+        if (!_ready || WindowState == FormWindowState.Minimized) return;
 
         PlaceChrome();
         ReflowPage();
         Invalidate();
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        _ui = e.DeviceDpiNew / 96f;
+        base.OnDpiChanged(e);
+        if (!_ready) return;
+        FluentSettingsLayout.SizeWindow(this, new Size(WinW, WinH), new Size(760, 520), initial: false);
+        PlaceChrome();
+        ReflowPage();
     }
 
     private void ReflowPage()
@@ -286,7 +290,7 @@ internal sealed partial class PreferencesForm : Form
         if (e.Control && e.KeyCode == Keys.Tab)
         {
             var position = Array.IndexOf(NavigationOrder, _selected);
-            SelectTab(NavigationOrder[(position + (e.Shift ? _tabs.Length - 1 : 1)) % _tabs.Length]);
+            SelectTab(NavigationOrder[FluentSettingsLayout.NextTab(position, _tabs.Length, e.Shift)]);
             e.Handled = e.SuppressKeyPress = true;
             return;
         }
@@ -306,14 +310,10 @@ internal sealed partial class PreferencesForm : Form
         var palette = AppTheme.Current;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         using (var chrome = new SolidBrush(Chrome)) g.FillRectangle(chrome, e.ClipRectangle);
-        using (var sidebar = new SolidBrush(palette.Sidebar)) g.FillRectangle(sidebar, 0, 0, Px(SidebarW), ClientSize.Height);
-        FluentIcons.Draw(g, "capture", new Rectangle(Px(23), Px(26), Px(26), Px(26)), palette.Accent);
-        using var brandFont = new Font(Font.FontFamily, Font.Size + 3, FontStyle.Bold);
-        TextRenderer.DrawText(g, "SnipLite", brandFont, new Rectangle(Px(58), Px(25), Px(116), Px(30)), Ink, TextFormatFlags.VerticalCenter);
-        TextRenderer.DrawText(g, UiText.T("首选项", _s.DisplayLanguage), Font, new Rectangle(Px(24), Px(65), Px(136), Px(24)), Muted);
+        using (var sidebar = new SolidBrush(palette.Sidebar)) g.FillRectangle(sidebar, 0, TitleBar.Height, Px(SidebarW), ClientSize.Height);
         using var headingFont = new Font(Font.FontFamily, Font.Size + 10, FontStyle.Bold);
         TextRenderer.DrawText(g, UiText.T(_tabs[_selected], _s.DisplayLanguage), headingFont,
-            new Rectangle(PageRect().X + Px(PagePad), Px(20), PageRect().Width, Px(44)), Ink, TextFormatFlags.VerticalCenter);
+            new Rectangle(PageRect().X + Px(PagePad), TitleBar.Height + Px(12), PageRect().Width, Px(44)), Ink, TextFormatFlags.VerticalCenter);
 
         TextRenderer.DrawText(g, AppInfo.Version, Font, new Rectangle(Px(24), ClientSize.Height - Px(34), Px(130), Px(20)), Hint);
         var footerY = ClientSize.Height - Px(FooterH) + Px(13);
@@ -367,7 +367,7 @@ internal sealed partial class PreferencesForm : Form
         BeginInvoke(() =>
         {
             if (IsDisposed) return;
-            if (_selected == PluginsTab || IsLayoutPage) ShowTab(_selected);
+            if (_selected == PluginsTab || IsLayoutPage || IsTrayMenuPage) ShowTab(_selected);
             if (!IsHotkeysPage) return;
             var commands = _plugins?.Commands ?? [];
             if (_pluginHotkeyIds.SequenceEqual(commands.Select(command => command.Id)))
@@ -431,6 +431,7 @@ internal sealed partial class PreferencesForm : Form
             case 4: BuildOutput(); break;
             case ControlTab: BuildControl(); break;
             case 6: BuildUpdate(); break;
+            case HistoryTab: BuildHistory(); break;
             case PluginsTab: SubPages(new[] { "已安装插件", "发现插件" }, PluginsPage, PluginCatalogPage); break;
             default: BuildAbout(); break;
         }
@@ -457,17 +458,21 @@ internal sealed partial class PreferencesForm : Form
         Invalidate();
     }
 
-    private void BuildGeneral() => SubPages(new[] { "常规", "布局" }, () => { _captions = true; GeneralPage(); }, LayoutPage);
+    private void BuildGeneral() => SubPages(new[] { "常规", "布局", "托盘菜单" }, () => { _captions = true; GeneralPage(); }, LayoutPage, TrayMenuPage);
     private void BuildInterface() => SubPages(new[] { "常规", "放大镜" }, InterfacePage, MagnifierPage);
     private void BuildCapture() => SubPages(new[] { "显示", "行为", "按键" }, CaptureDisplayPage, CaptureBehaviorPage, CaptureKeysPage);
     private void BuildPin() => SubPages(new[] { "显示", "行为", "转换" }, PinDisplayPage, PinBehaviorPage, PinConversionPage);
     private void BuildOutput() => SubPages(new[] { "文件", "剪贴板" }, OutputFilePage, OutputClipboardPage);
     private void BuildControl() => SubPages(new[] { "全局快捷键", "鼠标" }, HotkeysPage, MousePage);
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal Func<Task<(string Tag, Version Version)>> CheckRelease { get; init; } = ReleaseUpdates.CheckAsync;
+
     private void BuildUpdate()
     {
         Row("当前版本", MakeStatic(AppInfo.Version));
         Row("发布版本", MakeWebLink(AppInfo.ReleasesUrl));
         var status = MakeStatic("");
+        status.Name = "updateStatus";
         var check = new FluentButton();
         var download = new FluentButton();
         string Local(string text) => UiText.T(text, _s.DisplayLanguage);
@@ -484,7 +489,7 @@ internal sealed partial class PreferencesForm : Form
             status.Text = Local("正在检查更新…");
             try
             {
-                var latest = await ReleaseUpdates.CheckAsync();
+                var latest = await CheckRelease();
                 if (status.IsDisposed) return;
                 release = latest;
                 var current = Version.Parse(AppInfo.Version.Split('-')[0]);
@@ -524,23 +529,25 @@ internal sealed partial class PreferencesForm : Form
     }
     private void BuildAbout()
     {
-        Row("程序", MakeStatic("SnipLite " + AppInfo.Version));
+        Row("程序", MakeStatic("SnipLite " + AppInfo.Version + " · GxDongV"));
+        var community = MakeWebLink(AppInfo.QqGroupUrl, UiText.T("QQ 加群", _s.DisplayLanguage) + " · " + AppInfo.QqGroupNumber);
+        SettingRow("交流讨论", "feedback", null, community);
         var executable = MakeText(Application.ExecutablePath, FillWidth()); executable.ReadOnly = true; Row("程序文件", executable);
         Row("运行环境", MakeStatic(".NET 10 · WinForms")); Row("识别引擎", MakeStatic("SimdPaddleOCR · ZXing.Net"));
         Row("GitHub 项目", MakeWebLink(AppInfo.RepositoryUrl));
         Row("问题反馈", MakeWebLink(AppInfo.IssuesUrl));
-        var license = new LinkLabel { Text = "MIT License / Third-party notices", AutoSize = true,
+        var license = new LinkLabel { Text = "MPL 2.0 / Notices", AutoSize = true,
             LinkColor = _s.Accent, BackColor = Page, Cursor = Cursors.Hand, TabStop = true };
         license.LinkClicked += (_, _) => LicenseNotices.Show(this);
         Row("开源许可证", license);
         HintText("截图、贴图、标注、文字与二维码识别均在本机处理。");
     }
 
-    private LinkLabel MakeWebLink(string url)
+    private LinkLabel MakeWebLink(string url, string? caption = null)
     {
         var link = new LinkLabel
         {
-            Text = url, AutoSize = false, AutoEllipsis = true,
+            Text = caption ?? url, AccessibleName = caption, AutoSize = false, AutoEllipsis = true,
             Size = new Size(FillWidth(), Px(24)), TextAlign = ContentAlignment.MiddleLeft,
             BackColor = Page, LinkColor = _s.Accent, ActiveLinkColor = _s.Accent,
             VisitedLinkColor = _s.Accent, LinkBehavior = LinkBehavior.HoverUnderline,
@@ -696,6 +703,12 @@ internal sealed partial class PreferencesForm : Form
         void Layout(int width) => FluentSettingsLayout.LayoutRow(card, title, fields, width, Px(LabelW + ControlGap), _ui, stretch);
         _reflow[card] = Layout;
         Layout(ContentWidth());
+        // Empty auto-sized fields gain their footprint when an asynchronous result arrives.
+        foreach (var field in controls.OfType<Label>().Where(field => field.AutoSize))
+            field.TextChanged += (_, _) =>
+            {
+                if (_ready && !IsDisposed && !Disposing && _reflow.ContainsKey(card)) ReflowPage();
+            };
         _y += card.Height + Px(6);
         return card;
     }

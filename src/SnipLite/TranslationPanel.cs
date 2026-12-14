@@ -23,8 +23,20 @@ internal sealed class TranslationPanel : UserControl
     private readonly Button _target;
     private readonly Button _swap;
     private readonly FluentToolbarButton _view;
-    private readonly Button _copy;
+    private readonly FluentToolbarButton _copy;
+    private readonly Action<string> _writeClipboard;
     private readonly Button _retry;
+    private readonly FluentToolbarButton _compare;
+    private TranslationComparison? _comparison;
+    private bool _started;
+    private bool _collapsed;
+    private IReadOnlyList<TranslationPair> _pairs = [];
+    internal RectangleF Highlight { get; private set; }
+    internal Func<Rectangle>? ComparisonArea;
+    internal Func<Rectangle>? ComparisonViewport;
+    internal bool Comparing { get; private set; }
+    internal Func<Rectangle>? ComparisonObstacle;
+    internal Func<TranslationComparison.ToolbarRows>? ComparisonRows;
     private readonly Label _status;
     private readonly List<ContextMenuStrip> _menus = new();
     private readonly float _scale;
@@ -48,8 +60,10 @@ internal sealed class TranslationPanel : UserControl
     public event Action<ContextMenuStrip>? MenuOpening;
     private int Px(int value) => (int)Math.Round(value * _scale);
 
-    public TranslationPanel(float scale, string source, string target, Color? accent = null, TranslationProviderKind provider = TranslationProviderKind.Google, InterfaceTypography? typography = null)
+    public TranslationPanel(float scale, string source, string target, Color? accent = null, TranslationProviderKind provider = TranslationProviderKind.Google, InterfaceTypography? typography = null,
+        Action<string>? writeClipboard = null)
     {
+        _writeClipboard = writeClipboard ?? Clipboard.SetText;
         _scale = scale; _accent = accent ?? AnnotationBar.DefaultAccent;
         SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.ResizeRedraw, true);
         AutoScaleMode = AutoScaleMode.None; BackColor = Color.Transparent; ForeColor = Ink;
@@ -62,12 +76,37 @@ internal sealed class TranslationPanel : UserControl
         _target = MakeDropdown("目标语言", () => ShowLanguages(false));
         _swap = MakeIconButton("交换源语言和目标语言", SwapLanguages, "swap");
         _tips.SetToolTip(_swap, UiText.T("交换源语言和目标语言"));
-        _view = MakeIconButton("切换原文 / 译文", ToggleView, "eye");
-        _copy = MakeIconButton("复制识别文字", CopyText, "copy");
+        _view = MakeIconButton("原位翻译", () => SelectMode(false), "");
+        // Clicking from comparison switches modes. Only a press that began in-place is a peek.
+        _view.MouseDown += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Left && !Comparing && ResultText.Length > 0)
+            {
+                _view.Capture = true;
+                PreviewOriginal(true);
+            }
+        };
+        _view.MouseUp += (_, e) => { if (e.Button == MouseButtons.Left) PreviewOriginal(false); };
+        _view.MouseCaptureChanged += (_, _) => { if (!_view.Capture) PreviewOriginal(false); };
+        _view.LostFocus += (_, _) => PreviewOriginal(false);
+        _compare = MakeIconButton("对照", () => SelectMode(true), "");
+        _copy = MakeIconButton("复制译文", CopyText, "copy");
+        VisibleChanged += (_, _) =>
+        {
+            if (Visible) SyncReader();
+            else
+            {
+                PreviewOriginal(false);
+                _started = false;
+                _comparison?.Dispose();
+                _comparison = null;
+                Highlight = RectangleF.Empty;
+            }
+        };
         _retry = MakeIconButton("重新翻译", () => RetryRequested?.Invoke(), "update");
         _tips.SetToolTip(_retry, UiText.T("重新翻译"));
         _providerButton = MakeDropdown("翻译服务", ShowProviders);
-        _status = new Label { BackColor = Surface, ForeColor = AppTheme.Current.Muted, Font = _contentFont, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+        _status = new StatusLabel { BackColor = Surface, ForeColor = AppTheme.Current.Muted, Font = _contentFont };
         Controls.Add(_status);
         Width = Px(680);
         Height = Math.Max(Px(AnnotationBar.SecondaryRowHeight), (int)Math.Ceiling(_contentFont.Size * 1.4f) + Px(10));
@@ -82,12 +121,13 @@ internal sealed class TranslationPanel : UserControl
         CloseMenus();
         foreach (var button in Controls.OfType<Button>())
             if (button.Tag is string source) button.AccessibleName = UiText.T(source);
+        _tips.SetToolTip(_compare, UiText.T("对照"));
         UpdateLanguages();
         UpdateProviderLabel();
         if (_close is not null) _tips.SetToolTip(_close, UiText.T("Esc 关闭"));
         _tips.SetToolTip(_swap, UiText.T("交换源语言和目标语言"));
         _tips.SetToolTip(_retry, UiText.T("重新翻译"));
-        if (_statusText is not null) { _status.Text = _statusText(); _tips.SetToolTip(_status, _status.Text); }
+        if (_statusText is not null) SetStatus(_statusText);
         RefreshView();
     }
 
@@ -133,10 +173,21 @@ internal sealed class TranslationPanel : UserControl
         return button;
     }
 
+    // Label.AutoEllipsis still measures wrapped lines, shifting long messages toward the top.
+    private sealed class StatusLabel : Label
+    {
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, ForeColor,
+                TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix |
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
+    }
+
     protected override void OnLayout(LayoutEventArgs e)
     {
         base.OnLayout(e); if (_status is null) return;
-        var compact = _close is not null && Width < Px(680);
+        var compact = Width < Px(680);
         var button = compact ? Px(28) : Math.Max(Px(AnnotationBar.RowButtonSize), Height - Px(10));
         var x = Px(_close is null ? 5 : 6); var y = (Height - button) / 2; var gap = Px(compact ? 2 : 6);
         var right = Width - x;
@@ -145,28 +196,25 @@ internal sealed class TranslationPanel : UserControl
             _close.SetBounds(right - button, y, button, button);
             right = _close.Left - gap;
         }
-        var dropdownWidth = Math.Clamp((right - x - button * 4 - gap * 5 - Px(20) - Px(72)) / 3, 1, Px(120));
-        var sourceWidth = dropdownWidth;
-        var targetWidth = dropdownWidth;
-        var providerWidth = dropdownWidth;
-        if (compact)
-        {
-            // Give the space saved on short language names to the provider and status.
-            var available = Math.Max(3, right - x - 4 * button - 4 * gap - Px(26) - Px(66));
-            int Measure(Button control) => TextRenderer.MeasureText(control.Text, control.Font).Width + Px(32);
-            sourceWidth = Math.Min(Measure(_source), available / 3);
-            targetWidth = Math.Min(Measure(_target), (available - sourceWidth) / 2);
-            providerWidth = Math.Min(Measure(_providerButton), available - sourceWidth - targetWidth);
-        }
+        var mode = Math.Max(button, Math.Min(Px(76), (right - x) / 10));
+        var available = Math.Max(3, right - x - 3 * button - 2 * mode - 7 * gap - Px(compact ? 32 : 66));
+        var field = Math.Min(Px(120), available / 3);
+        int FieldWidth(Button control) => Math.Min(field, TextRenderer.MeasureText(control.Text, control.Font).Width
+            + (int)Math.Ceiling(36 * control.DeviceDpi / 96f));
+        var sourceWidth = FieldWidth(_source);
+        var providerWidth = FieldWidth(_providerButton);
+        var targetWidth = Math.Min(Px(154), available - sourceWidth - providerWidth);
         _source.SetBounds(x, y, sourceWidth, button); x = _source.Right + gap;
         _swap.SetBounds(x, y, button, button); x = _swap.Right + gap;
-        _target.SetBounds(x, y, targetWidth, button); x = _target.Right + Px(8);
-        _view.SetBounds(x, y, button, button); x = _view.Right + Px(12);
+        _target.SetBounds(x, y, targetWidth, button); x = _target.Right + gap;
+        _providerButton.SetBounds(x, y, providerWidth, button);
         _copy.SetBounds(right - button, y, button, button);
         _retry.SetBounds(_copy.Left - gap - button, y, button, button);
-        _providerButton.SetBounds(x, y, providerWidth, button);
+        _compare.SetBounds(_retry.Left - gap - mode, y, mode, button);
+        _view.SetBounds(_compare.Left - mode, y, mode, button);
         x = _providerButton.Right + gap;
-        _status.SetBounds(x, y, Math.Max(1, _retry.Left - x - Px(6)), button);
+        _status.SetBounds(x, y, Math.Max(1, _view.Left - x - gap), button);
+        RefreshView();
     }
 
     protected override void OnPaintBackground(PaintEventArgs e)
@@ -191,7 +239,7 @@ internal sealed class TranslationPanel : UserControl
     {
         base.OnPaint(e);
         using var divider = new Pen(AppTheme.Current.Border);
-        e.Graphics.DrawLine(divider, _view.Right + Px(5), Px(10), _view.Right + Px(5), Height - Px(10));
+        e.Graphics.DrawLine(divider, _compare.Right + Px(1), Px(10), _compare.Right + Px(1), Height - Px(10));
     }
 
     internal void SelectLanguage(bool source, string code)
@@ -240,13 +288,8 @@ internal sealed class TranslationPanel : UserControl
         UpdateLanguages();
     }
 
-    private void ShowProviders()
-    {
-        var choices = TranslationProviders.Choices;
-        FluentChooser.Show(_providerButton, _providerButton.ClientRectangle, choices.Select(choice => UiText.T(choice.Label)).ToArray(),
-            Array.FindIndex(choices, choice => choice.Kind == Provider),
-            index => ProviderRequested?.Invoke(choices[index].Kind), Px(168), TrackMenu);
-    }
+    private void ShowProviders() => TranslationProviders.ShowChoices(_providerButton, Provider,
+        provider => ProviderRequested?.Invoke(provider), Px(168), TrackMenu, configuredOnly: true);
 
     private void UpdateProviderLabel() => UpdateDropdownLabel(_providerButton, TranslationProviders.Label(Provider));
 
@@ -255,7 +298,7 @@ internal sealed class TranslationPanel : UserControl
         button.Text = value;
         button.AccessibleName = $"{UiText.T((string)button.Tag!)} · {value}";
         _tips.SetToolTip(button, value);
-        if (_close is not null) PerformLayout();
+        PerformLayout();
     }
 
     private void TrackMenu(ContextMenuStrip menu)
@@ -266,52 +309,175 @@ internal sealed class TranslationPanel : UserControl
         MenuOpening?.Invoke(menu);
     }
 
+    internal void BeginTranslation(bool compare)
+    {
+        // Only a new session inherits the preference. A new crop replaces content in place.
+        if (!_started)
+        {
+            Comparing = compare;
+            _collapsed = false;
+        }
+        _started = true;
+        _originalText = "";
+        DetectedLanguage = null;
+        SetBusy(() => UiText.T("正在识别…"));
+        SyncReader();
+    }
+
     public void SetOriginal(string text) => _originalText = text;
     public void SetBusy(string status)
     {
-        ResultText = ""; ShowOriginal = false;
-        _view.Enabled = _copy.Enabled = _retry.Enabled = false;
-        _status.ForeColor = AppTheme.Current.Muted; SetStatus(status); RefreshView();
+        ResultText = "";
+        _pairs = [];
+        PreviewOriginal(false);
+        SetHighlight(RectangleF.Empty);
+        _copy.Enabled = _retry.Enabled = false;
+        _status.ForeColor = AppTheme.Current.Muted;
+        SetStatus(status);
+        RefreshView();
     }
     public void SetBusy(Func<string> status) { SetBusy(status()); _statusText = status; }
     public void SetProgress(int completed, int total) => SetStatus(() => Localization.LanguageService.Format("翻译中 {0}/{1}", completed, total));
-    public void SetResult(TranslationResult result)
+    public void SetResult(TranslationResult result, IReadOnlyList<TranslationPair>? pairs = null)
     {
-        ResultText = result.Text; DetectedLanguage = result.DetectedLanguage;
-        _view.Enabled = _copy.Enabled = _retry.Enabled = true;
-        SetStatus(() => UiText.T("已翻译")); _tips.SetToolTip(_retry, UiText.T("重新翻译"));
-        UpdateLanguages(); RefreshView();
+        ResultText = result.Text;
+        DetectedLanguage = result.DetectedLanguage;
+        _pairs = pairs ?? [new TranslationPair(_originalText, ResultText, RectangleF.Empty)];
+        _comparison?.SetContent(_pairs);
+        _copy.Enabled = ResultText.Length > 0;
+        _retry.Enabled = true;
+        SetStatus(() => UiText.T("已翻译"));
+        _tips.SetToolTip(_retry, UiText.T("重新翻译"));
+        UpdateLanguages();
+        RefreshView();
     }
     public void SetError(string error)
     {
-        ResultText = ""; _view.Enabled = _copy.Enabled = false; _retry.Enabled = true;
-        _status.ForeColor = AppTheme.Current.Dark ? Color.FromArgb(255, 160, 155) : Color.FromArgb(178, 48, 42); SetStatus(error);
-        _tips.SetToolTip(_retry, UiText.T("重试翻译")); RefreshView();
+        SetBusy(error);
+        _retry.Enabled = true;
+        _status.ForeColor = AppTheme.Current.ErrorText;
+        _tips.SetToolTip(_retry, UiText.T("重试翻译"));
     }
     public void SetError(Func<string> error) { SetError(error()); _statusText = error; }
+
     internal void SetStatus(Func<string> status) { SetStatus(status()); _statusText = status; }
     internal void SetStatus(string status)
     {
         _statusText = null;
-        _status.Text = status; _tips.SetToolTip(_status, status);
+        _status.Text = status.ReplaceLineEndings(" ");
+        _tips.SetToolTip(_status, status);
+        if (_pairs.Count == 0) _comparison?.SetMessage(status);
     }
-    internal void ToggleView()
+
+    private void PreviewOriginal(bool pressed)
     {
-        if (!_view.Enabled) return;
-        ShowOriginal = !ShowOriginal; SetStatus(() => ShowOriginal ? UiText.T("显示原文") : UiText.T("已翻译"));
-        RefreshView(); ViewChanged?.Invoke();
+        if (ShowOriginal == pressed) return;
+        ShowOriginal = pressed;
+        ViewChanged?.Invoke();
     }
+
     private void RefreshView()
     {
-        _view.Selected = ShowOriginal;
-        _tips.SetToolTip(_view, ShowOriginal ? UiText.T("查看译文（当前显示原文）") : UiText.T("查看原文（当前显示译文）"));
-        _tips.SetToolTip(_copy, ShowOriginal ? UiText.T("复制原文") : UiText.T("复制译文"));
+        void Mode(FluentToolbarButton button, string label, string fallback, string hint, bool selected)
+        {
+            button.Selected = selected;
+            button.Text = label;
+            button.IconId = TextRenderer.MeasureText(label, button.Font).Width <= button.Width - Px(4) ? "" : fallback;
+            button.AccessibleName = hint;
+            _tips.SetToolTip(button, hint);
+        }
+        Mode(_view, UiText.T("原位"), "eye", Comparing ? UiText.T("原位翻译") : UiText.T("按住查看原文，松开恢复译文"), !Comparing);
+        Mode(_compare, UiText.T("对照"), "compare", UiText.T("对照翻译"), Comparing && !_collapsed);
+        _tips.SetToolTip(_copy, UiText.T("复制译文"));
     }
-    public void CopyText()
+
+    internal void ArrangeComparison()
     {
-        var text = ShowOriginal ? _originalText : ResultText; if (string.IsNullOrEmpty(text)) return;
-        try { Clipboard.SetText(text); SetStatus(() => ShowOriginal ? UiText.T("原文已复制") : UiText.T("译文已复制")); }
-        catch { SetStatus(() => UiText.T("复制失败，请重试")); }
+        if (_comparison is null || Parent is not { } host || !Comparing || _collapsed) return;
+        _comparison.Arrange(ComparisonViewport?.Invoke() ?? host.ClientRectangle,
+            ComparisonArea?.Invoke() ?? host.ClientRectangle, ComparisonObstacle?.Invoke() ?? Bounds,
+            ComparisonRows?.Invoke() ?? default);
+    }
+
+    internal bool CollapseComparison()
+    {
+        if (!Comparing || _collapsed || !Visible) return false;
+        _collapsed = true;
+        SyncReader();
+        return true;
+    }
+
+    private void SelectMode(bool compare)
+    {
+        if (Comparing == compare && !_collapsed) return;
+        PreviewOriginal(false);
+        Comparing = compare;
+        _collapsed = false;
+        SyncReader();
+    }
+
+    private void SetHighlight(RectangleF bounds)
+    {
+        if (bounds == Highlight) return;
+        Highlight = bounds;
+        ViewChanged?.Invoke();
+    }
+
+    private void SyncReader()
+    {
+        if (!Visible || Parent is not { } host) return;
+        if (Comparing && !_collapsed)
+        {
+            if (_comparison is null)
+            {
+                _comparison = new TranslationComparison(_contentFont, () => CollapseComparison(), Copy, SetHighlight)
+                    { Visible = false };
+                host.Controls.Add(_comparison);
+                if (_pairs.Count > 0) _comparison.SetContent(_pairs);
+                else _comparison.SetMessage(_status.Text);
+            }
+            ArrangeComparison();
+            _comparison.Show();
+            _comparison.BringToFront();
+            if (Dock == DockStyle.None) BringToFront();
+        }
+        else
+        {
+            _comparison?.Hide();
+            SetHighlight(RectangleF.Empty);
+        }
+        RefreshView();
+        ViewChanged?.Invoke();
+    }
+
+    private void CopyText() => Copy(TranslationCopy.Result, _copy);
+    private void Copy(TranslationCopy kind, FluentToolbarButton sender)
+    {
+        if (_pairs.Count == 0) return;
+        var text = kind switch
+        {
+            TranslationCopy.Source => _originalText,
+            TranslationCopy.Bilingual => string.Join(Environment.NewLine + Environment.NewLine,
+                _pairs.Select(p => p.Source + Environment.NewLine + p.Result)),
+            _ => ResultText
+        };
+        if (string.IsNullOrEmpty(text)) return;
+        try
+        {
+            _writeClipboard(text);
+            sender.ShowFeedback(UiText.T("已复制"));
+            SetStatus(() => kind switch
+            {
+                TranslationCopy.Source => UiText.T("原文已复制"),
+                TranslationCopy.Bilingual => UiText.T("已复制"),
+                _ => UiText.T("译文已复制")
+            });
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            sender.ShowFeedback(UiText.T("复制失败，请重试"), failed: true);
+            SetStatus(() => UiText.T("复制失败，请重试"));
+        }
     }
     public void CloseMenus() { foreach (var menu in _menus.ToArray()) if (menu.Visible) menu.Close(); }
 
@@ -320,6 +486,7 @@ internal sealed class TranslationPanel : UserControl
     {
         if (disposing)
         {
+            _comparison?.Dispose();
             AppTheme.Changed -= ApplyTheme;
             Localization.LanguageService.Changed -= RefreshLanguage;
             CloseMenus(); var menus = _menus.ToArray(); _menus.Clear();

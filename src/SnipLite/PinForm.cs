@@ -1,9 +1,10 @@
 using System.Drawing.Drawing2D;
+using SnipLite.Plugins;
 using System.Runtime.InteropServices;
 
 namespace SnipLite;
 
-internal sealed class PinForm : Form
+internal sealed partial class PinForm : Form
 {
     private static readonly List<PinForm> Open = new();
     private sealed record HistoryEntry(byte[] Png)
@@ -13,9 +14,11 @@ internal sealed class PinForm : Form
 
     private static readonly List<HistoryEntry> History = new();
     private HistoryEntry? _historyEntry;
+    internal byte[]? HistoryPng => _historyEntry?.Png;
     private static int _group = 1;
-    private readonly Bitmap _image;
+    private Bitmap _image;
     private readonly AppSettings _settings;
+    private readonly PluginHostServices? _previewHost;
     private Font? _interfaceFont;
     private bool _resourcesReleased;
     private CancellationTokenSource? _ocrCancellation;
@@ -33,9 +36,21 @@ internal sealed class PinForm : Form
     private const int MinimumVisiblePixels = 32;
     private readonly System.Windows.Forms.Timer _zoomBadgeTimer = new() { Interval = 1000 };
     private Screen CurrentScreen => Screen.FromRectangle(new Rectangle(_location, _windowSize));
-    private float MaxScale(Rectangle area) => Math.Min(
-        Math.Min(MaxZoom, _settings.PinMaxSize / (float)Math.Max(_image.Width, _image.Height)),
-        Math.Min(area.Width / (float)_image.Width, area.Height / (float)_image.Height));
+    // The HWND stays bounded. The scaled image can be much taller or wider than the desktop.
+    private Size _scaledSize;
+    private Point _offset;
+    private Bitmap? _scaledCache;
+    private Rectangle _cacheArea;
+    private Size _cacheScale;
+    private bool _cacheSmooth;
+    private Point ImageOrigin => new(_location.X - _offset.X, _location.Y - _offset.Y);
+    private Size ViewLimit(Rectangle area) => new(Math.Min(_settings.PinMaxSize, area.Width),
+        Math.Min(_settings.PinMaxSize, area.Height));
+    private float FitScale(Rectangle area)
+    {
+        var limit = ViewLimit(area);
+        return Math.Min(limit.Width / (float)_image.Width, limit.Height / (float)_image.Height);
+    }
     private double _opacity;
     private bool _dragging;
     private Point _grab;
@@ -52,13 +67,15 @@ internal sealed class PinForm : Form
     private int _shadowColor;
     private int _shadowDpi;
     public Bitmap Image => _image;
+    internal static event Action? LastPinClosed;
     public static bool AnyVisible => Open.Any(form => form.Visible);
     public static int OpenCount => Open.Count;
     internal static bool HasMouseThrough => Open.Any(pin => pin._mouseThrough);
     public static int RecoverableCount => History.Count(entry => !Open.Any(pin => pin._historyEntry == entry));
 
-    public PinForm(Bitmap image, Point? screenPoint = null, int opacityPercent = 100, AppSettings? settings = null)
+    public PinForm(Bitmap image, Point? screenPoint = null, int opacityPercent = 100, AppSettings? settings = null, PluginHostServices? previewHost = null)
     {
+        _previewHost = previewHost;
         _image = image; _settings = settings ?? AppSettings.Load(); _pinGroup = _group;
         FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual;
         TopMost = true; DoubleBuffered = true; BackColor = Color.Black; KeyPreview = true; Text = UiText.T("SnipLite 贴图");
@@ -69,16 +86,17 @@ internal sealed class PinForm : Form
         _location = new Point(anchor.X - _windowSize.Width / 2, anchor.Y - _windowSize.Height / 2);
         _location = ClampLocation(_location, area);
         ContextMenuStrip = BuildMenu(); Open.Add(this);
-        _flashTimer.Tick += (_, _) =>
-        {
-            _flashTicks--;
-            Opacity = _settings.PinTranslucentFlash && _flashTicks > 0 && _flashTicks % 2 == 0 ? Math.Min(.65, _opacity) : _opacity;
-            Invalidate(); if (_flashTicks <= 0) _flashTimer.Stop();
-        };
+        _flashTimer.Tick += (_, _) => SetFlashPhase(_flashTicks - 1);
         _zoomBadgeTimer.Tick += (_, _) => { _zoomBadgeTimer.Stop(); Invalidate(); };
         VisibleChanged += (_, _) =>
         {
-            if (!Visible) { _shadow?.Hide(); return; }
+            if (!Visible)
+            {
+                _shadow?.Hide();
+                _scaledCache?.Dispose();
+                _scaledCache = null;
+                return;
+            }
             if (IsHandleCreated) ApplyLayout();
             RecordHistory();
         };
@@ -104,10 +122,11 @@ internal sealed class PinForm : Form
     {
         foreach (var pin in Open.ToArray())
         {
+            pin.ApplyTextPreferences();
             pin.Text = UiText.T("SnipLite 贴图");
             var previousFont = pin._interfaceFont;
             pin.Font = pin._interfaceFont = pin._settings.CreateInterfaceFont();
-            previousFont?.Dispose(); pin.UpdateShadow(); pin.Invalidate();
+            previousFont?.Dispose(); pin.ApplyLayout(); pin.Invalidate();
             var previous = pin.ContextMenuStrip; pin.ContextMenuStrip = pin.BuildMenu();
             if (previous is not null) SnipMenu.DisposeAfterClose(previous);
         }
@@ -126,7 +145,7 @@ internal sealed class PinForm : Form
         _group = _group % 3 + 1;
         foreach (var pin in Open.ToArray())
         {
-            if (pin._pinGroup == _group) { pin.Show(); if (pin._settings.FlashOnGroupSwitch) pin.Flash(); }
+            if (pin._pinGroup == _group) { pin.Show(); if (pin._settings.FlashOnGroupSwitch) pin.Flash(3); }
             else pin.Hide();
         }
         Toast.Show(Localization.LanguageService.Format("贴图分组 {0}", _group));
@@ -149,12 +168,24 @@ internal sealed class PinForm : Form
         var pin = Open.LastOrDefault(pin => pin._pinGroup == _group);
         if (pin is null) return false; ShowAll(); pin.Activate(); return true;
     }
+    internal static SessionHistory.State Snapshot(CaptureHistory captures, uint? sequence) =>
+        new(captures.Entries.Where(c => c.File == null).ToArray(), History.Select(p => new SessionHistory.Pin(p.Png, p.Location)).ToArray(),
+            _group, sequence);
+
+    internal static void RestoreHistory(SessionHistory.State state, int limit)
+    {
+        _group = state.Group;
+        History.Clear();
+        foreach (var pin in state.Pins.Take(limit))
+            History.Add(new(pin.Png) { Location = pin.Location });
+    }
+
     public static void TrimHistory(int limit)
     {
         if (History.Count > limit) History.RemoveRange(limit, History.Count - limit);
     }
 
-    public static bool RestoreLast(AppSettings settings)
+    public static bool RestoreLast(AppSettings settings, PluginHostServices previewHost)
     {
         TrimHistory(settings.HistoryImageLimit);
         var entry = History.FirstOrDefault(item => !Open.Any(pin => pin._historyEntry == item));
@@ -162,7 +193,7 @@ internal sealed class PinForm : Form
 
         using var stream = new MemoryStream(entry.Png);
         using var decoded = new Bitmap(stream);
-        var pin = new PinForm(new Bitmap(decoded), opacityPercent: settings.PinOpacityPercent, settings: settings)
+        var pin = new PinForm(new Bitmap(decoded), opacityPercent: settings.PinOpacityPercent, settings: settings, previewHost: previewHost)
         {
             _historyEntry = entry,
             _location = entry.Location
@@ -174,9 +205,7 @@ internal sealed class PinForm : Form
     private void RecordHistory()
     {
         if (_historyEntry is not null || _settings.HistoryImageLimit <= 0) return;
-        using var stream = new MemoryStream();
-        _image.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
-        _historyEntry = new HistoryEntry(stream.ToArray()) { Location = _location };
+        _historyEntry = new HistoryEntry(CaptureHistory.Encode(_image)) { Location = _location };
         History.Insert(0, _historyEntry);
         TrimHistory(_settings.HistoryImageLimit);
     }
@@ -205,8 +234,8 @@ internal sealed class PinForm : Form
     {
         base.OnShown(e);
         if (_settings.ActivateNewPin) Win32.SetForegroundWindow(Handle);
-        if (_settings.FlashNewPin) Flash();
-        _ = RecognizeText(copyAll: false);
+        if (_settings.FlashNewPin && !Capture) Flash(1);
+        ApplyTextPreferences();
     }
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
@@ -221,6 +250,7 @@ internal sealed class PinForm : Form
     {
         if (_resourcesReleased) return;
         _resourcesReleased = true;
+        _editor?.Close();
         _ocrCancellation?.Cancel(); _ocrCancellation = null;
         _ocrDocument = null;
         Open.Remove(this); _flashTimer.Dispose(); _zoomBadgeTimer.Dispose(); _shadow?.Close(); _shadow?.Dispose();
@@ -230,65 +260,155 @@ internal sealed class PinForm : Form
         if (menu is not null) SnipMenu.DisposeAfterClose(menu);
         Font = Control.DefaultFont;
         _interfaceFont?.Dispose(); _interfaceFont = null;
+        _scaledCache?.Dispose();
         _image.Dispose();
+        if (Open.Count == 0) LastPinClosed?.Invoke();
     }
-    private void Flash() { _flashTicks = 6; _flashTimer.Start(); Invalidate(); }
+    private bool FlashVisible => _flashTicks % 2 == 1;
+
+    private void Flash(int count)
+    {
+        _flashTimer.Stop();
+        SetFlashPhase(count * 2 - 1);
+        _flashTimer.Start();
+    }
+
+    private void SetFlashPhase(int remaining)
+    {
+        _flashTicks = Math.Max(0, remaining);
+        if (_flashTicks == 0) _flashTimer.Stop();
+        Opacity = _settings.PinTranslucentFlash && FlashVisible ? Math.Min(.65, _opacity) : _opacity;
+        Invalidate();
+    }
+
     private void FitSize(Rectangle area)
     {
-        _scale = Math.Min(_scale, MaxScale(area));
-        _windowSize = new Size(Math.Max(1, (int)Math.Round(_image.Width * _scale)), Math.Max(1, (int)Math.Round(_image.Height * _scale)));
+        _scale = Math.Min(_scale, FitScale(area));
+        _scaledSize = _windowSize = ScaledSize(_scale);
+        _offset = Point.Empty;
     }
+
+    private Size ScaledSize(float scale) => new(Math.Max(1, (int)Math.Round(_image.Width * scale)),
+        Math.Max(1, (int)Math.Round(_image.Height * scale)));
 
     private Point ClampLocation(Point location, Rectangle area) => new(
         Math.Clamp(location.X, area.Left, area.Right - _windowSize.Width),
         Math.Clamp(location.Y, area.Top, area.Bottom - _windowSize.Height));
 
-    private void ApplyLayout() => ApplyLayout(CurrentScreen);
+    private void ApplyLayout() => ApplyLayout(CurrentScreen, ImageOrigin);
 
-    private void ApplyLayout(Screen screen)
+    private void ApplyLayout(Screen screen, Point origin)
     {
-        FitSize(screen.WorkingArea);
+        var area = screen.WorkingArea;
+        var limit = ViewLimit(area);
+        var size = ScaledSize(_scale);
+        var window = new Size(Math.Min(size.Width, limit.Width), Math.Min(size.Height, limit.Height));
+        // When the image spans both edges, move the pixels under the pointer. At an end,
+        // resume moving the window itself, keeping a grip just as with a small pin.
+        static (int Location, int Offset) Axis(int start, int length, int view, int workStart, int workLength, int low, int high)
+        {
+            var grip = Math.Min(MinimumVisiblePixels, view);
+            start = Math.Clamp(start, low - length + grip, high - grip);
+            var offset = Math.Clamp(workStart + (workLength - view) / 2 - start, 0, length - view);
+            return (start + offset, offset);
+        }
         var bounds = screen.Bounds;
-        var visibleWidth = Math.Min(MinimumVisiblePixels, _windowSize.Width);
-        var visibleHeight = Math.Min(MinimumVisiblePixels, _windowSize.Height);
-        _location = new Point(
-            Math.Clamp(_location.X, bounds.Left - _windowSize.Width + visibleWidth, bounds.Right - visibleWidth),
-            Math.Clamp(_location.Y, bounds.Top - _windowSize.Height + visibleHeight, bounds.Bottom - visibleHeight));
-        Win32.SetWindowPos(Handle, Win32.HWND_TOPMOST, _location.X, _location.Y, _windowSize.Width, _windowSize.Height, Win32.SWP_NOACTIVATE);
-        UpdateShadow(); Invalidate();
+        var x = Axis(origin.X, size.Width, window.Width, area.Left, area.Width, bounds.Left, bounds.Right);
+        var y = Axis(origin.Y, size.Height, window.Height, area.Top, area.Height, bounds.Top, bounds.Bottom);
+        var offset = new Point(x.Offset, y.Offset);
+        var redraw = _scaledSize != size || _offset != offset || _windowSize != window;
+        _scaledSize = size;
+        _offset = offset;
+        _location = new Point(x.Location, y.Location);
+        _windowSize = window;
+        var resize = Size != window;
+        if (resize || Location != _location)
+        {
+            var flags = Win32.SWP_NOACTIVATE | (resize ? 0u : Win32.SWP_NOSIZE);
+            Win32.SetWindowPos(Handle, Win32.HWND_TOPMOST, _location.X, _location.Y, window.Width, window.Height, flags);
+        }
+        UpdateShadow();
+        if (redraw || resize) Invalidate();
     }
     private void UpdateShadow()
     {
-        if (!_settings.PinShadow || !Visible) { _shadow?.Hide(); return; }
+        if (_resizing || !_settings.PinShadow || !Visible) { _shadow?.Hide(); return; }
         _shadow ??= new PinShadowWindow();
         if (!_shadow.Visible) _shadow.Show(this);
         var scale = DeviceDpi / 96f;
         var margin = PinShadowWindow.MarginAtScale(scale);
-        if (_shadowSize != _windowSize || _shadowColor != _settings.PinShadowColor || _shadowDpi != DeviceDpi || !_dragging)
+        if (_shadowSize != _windowSize || _shadowColor != _settings.PinShadowColor || _shadowDpi != DeviceDpi)
         {
             _shadow.UpdateShadow(new Rectangle(_location, _windowSize), Color.FromArgb(_settings.PinShadowColor), scale);
             _shadowSize = _windowSize; _shadowColor = _settings.PinShadowColor; _shadowDpi = DeviceDpi;
         }
-        else Win32.SetWindowPos(_shadow.Handle, Win32.HWND_TOPMOST, _location.X - margin, _location.Y - margin, 0, 0, Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
+        else if (_shadow.Left != _location.X - margin || _shadow.Top != _location.Y - margin)
+            Win32.SetWindowPos(_shadow.Handle, Win32.HWND_TOPMOST, _location.X - margin, _location.Y - margin,
+                0, 0, Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
     }
+    private void PaintImage(Graphics graphics, Rectangle clip)
+    {
+        var visible = Rectangle.Intersect(new Rectangle(Point.Empty, _windowSize), clip);
+        if (visible.Width <= 0 || visible.Height <= 0) return;
+        if (_resizing)
+        {
+            // Avoid allocating a new high-quality cache at every intermediate grip position.
+            graphics.InterpolationMode = _settings.PinSmoothScaling ? InterpolationMode.Bilinear : InterpolationMode.NearestNeighbor;
+            graphics.PixelOffsetMode = PixelOffsetMode.Half;
+            ZoomImageViewport.DrawVisible(graphics, _image, new Rectangle(-_offset.X, -_offset.Y, _scaledSize.Width, _scaledSize.Height), visible);
+            return;
+        }
+        if (_scaledSize == _image.Size)
+        {
+            _scaledCache?.Dispose();
+            _scaledCache = null;
+            ZoomImageViewport.DrawVisible(graphics, _image, new Rectangle(-_offset.X, -_offset.Y, _scaledSize.Width, _scaledSize.Height), visible);
+            return;
+        }
+
+        // Cache a little beyond the viewport so a pan usually needs only an unscaled blit.
+        var view = new Rectangle(_offset, _windowSize);
+        if (_scaledCache == null || _cacheScale != _scaledSize || !_cacheArea.Contains(view) || _cacheSmooth != _settings.PinSmoothScaling)
+        {
+            const int padding = 256;
+            var width = Math.Min(_scaledSize.Width, view.Width + padding * 2);
+            var height = Math.Min(_scaledSize.Height, view.Height + padding * 2);
+            var area = new Rectangle(Math.Clamp(view.X - padding, 0, _scaledSize.Width - width),
+                Math.Clamp(view.Y - padding, 0, _scaledSize.Height - height), width, height);
+            var surface = ZoomImageViewport.Surface(ref _scaledCache, area.Size);
+            using var canvas = Graphics.FromImage(surface);
+            canvas.Clear(BackColor);
+            canvas.InterpolationMode = _settings.PinSmoothScaling ? InterpolationMode.HighQualityBicubic : InterpolationMode.NearestNeighbor;
+            canvas.PixelOffsetMode = PixelOffsetMode.Half;
+            ZoomImageViewport.DrawVisible(canvas, _image, new Rectangle(-area.X, -area.Y, _scaledSize.Width, _scaledSize.Height),
+                new Rectangle(Point.Empty, area.Size));
+            _cacheScale = _scaledSize;
+            _cacheArea = area;
+            _cacheSmooth = _settings.PinSmoothScaling;
+        }
+        var source = visible;
+        source.Offset(view.X - _cacheArea.X, view.Y - _cacheArea.Y);
+        graphics.DrawImage(_scaledCache!, visible, source, GraphicsUnit.Pixel);
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.InterpolationMode = _settings.PinSmoothScaling ? InterpolationMode.HighQualityBicubic : InterpolationMode.NearestNeighbor;
-        g.PixelOffsetMode = PixelOffsetMode.Half; g.DrawImage(_image, new Rectangle(Point.Empty, _windowSize));
+        PaintImage(g, e.ClipRectangle);
         DrawTextSelection(g);
+        DrawPinControls(g);
         if (_zoomBadgeTimer.Enabled)
         {
             var label = $"{_scale:P0}";
             var padding = Math.Max(3, DeviceDpi / 24);
             var size = TextRenderer.MeasureText(label, Font);
-            var badge = new Rectangle(padding, padding, size.Width + padding * 2, size.Height + padding);
+            var badge = new Rectangle(padding, _controlsVisible ? EditBounds.Bottom + padding : padding, size.Width + padding * 2, size.Height + padding);
             using var background = new SolidBrush(Color.FromArgb(220, 25, 25, 25));
             g.FillRectangle(background, badge);
             TextRenderer.DrawText(g, label, Font, badge, Color.White,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
         }
-        if (_flashTicks > 0 && _flashTicks % 2 == 0)
+        if (FlashVisible)
         { using var border = new Pen(_settings.Accent, Math.Max(2, 2 * DeviceDpi / 96f)); g.DrawRectangle(border, 1, 1, Math.Max(1, _windowSize.Width - 2), Math.Max(1, _windowSize.Height - 2)); }
     }
     private bool Gesture(MouseBinding binding, PointerGesture gesture) => binding.Gesture == gesture && binding.Modifiers == ModifierKeys;
@@ -302,6 +422,8 @@ internal sealed class PinForm : Form
     }
     protected override void OnMouseDown(MouseEventArgs e)
     {
+        if (_flashTimer.Enabled) SetFlashPhase(0);
+        if (e.Button == MouseButtons.Left && BeginPinControl(e.Location)) return;
         var gesture = e.Button == MouseButtons.Middle ? PointerGesture.MiddleClick : e.Button == MouseButtons.Right ? PointerGesture.RightClick : e.Clicks >= 2 ? PointerGesture.LeftDoubleClick : PointerGesture.LeftClick;
         if (HandleGesture(gesture)) { _suppressContext = e.Button == MouseButtons.Right; return; }
         if (e.Button != MouseButtons.Left) return;
@@ -310,7 +432,7 @@ internal sealed class PinForm : Form
             _textEnd = -1;
             Invalidate();
         }
-        _textAnchor = ModifierKeys == Keys.None ? HitText(e.Location) : -1;
+        _textAnchor = GetKeyState((int)Keys.Space) >= 0 && _settings.CanSelectPinText(ModifierKeys) ? HitText(e.Location) : -1;
         if (_textAnchor >= 0)
         {
             _textDragStart = e.Location;
@@ -322,9 +444,13 @@ internal sealed class PinForm : Form
     }
     protected override void OnMouseMove(MouseEventArgs e)
     {
+        if (_resizing) { ResizePin(Win32.CursorPosition()); return; }
+        if (_editPressed) return;
         if (_selectingText) { ExtendTextSelection(e.Location); return; }
         if (!_dragging)
         {
+            UpdatePinHover(e.Location);
+            if (_hotControl != PinControl.None) return;
             UpdateTextCursor(e.Location);
             return;
         }
@@ -349,14 +475,27 @@ internal sealed class PinForm : Form
 
     private void MovePin(Point cursor)
     {
-        _location.Offset(cursor.X - _grab.X, cursor.Y - _grab.Y);
+        if (_grab == cursor) return;
+        var origin = ImageOrigin;
+        origin.Offset(cursor.X - _grab.X, cursor.Y - _grab.Y);
         _grab = cursor;
-        ApplyLayout(Screen.FromPoint(cursor));
+        ApplyLayout(Screen.FromPoint(cursor), origin);
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
         if (e.Button != MouseButtons.Left) return;
+        if (_resizing || _editPressed)
+        {
+            var edit = _editPressed && EditBounds.Contains(e.Location);
+            _resizing = _editPressed = false;
+            Capture = false;
+            UpdatePinHover(e.Location);
+            UpdateShadow();
+            Invalidate();
+            if (edit) EditPin();
+            return;
+        }
         if (_selectingText)
         {
             ExtendTextSelection(e.Location);
@@ -373,8 +512,13 @@ internal sealed class PinForm : Form
     {
         base.OnMouseCaptureChanged(e);
         if (Capture) return;
-        _selectingText = _dragging = false;
-        if (!_resourcesReleased) UpdateTextCursor(PointToClient(Cursor.Position));
+        var resizing = _resizing;
+        _selectingText = _dragging = _resizing = _editPressed = false;
+        if (_resourcesReleased) return;
+        if (resizing) { UpdateShadow(); Invalidate(); }
+        var pointer = PointToClient(Cursor.Position);
+        UpdatePinHover(pointer);
+        if (_hotControl == PinControl.None) UpdateTextCursor(pointer);
     }
     protected override void WndProc(ref Message m)
     {
@@ -383,7 +527,7 @@ internal sealed class PinForm : Form
     }
     protected override void OnMouseWheel(MouseEventArgs e)
     {
-        AdjustImage(ModifierKeys, Math.Sign(e.Delta), _settings.PinWheelZoom);
+        if (!_resizing) AdjustImage(ModifierKeys, Math.Sign(e.Delta), _settings.PinWheelZoom);
     }
     private void AdjustImage(Keys modifiers, int direction, bool allowZoom)
     {
@@ -395,15 +539,35 @@ internal sealed class PinForm : Form
     private void AdjustOpacity(int direction) { _opacity = Math.Clamp(_opacity + direction * .1, .1, 1); Opacity = _opacity; }
     private void Zoom(float factor)
     {
-        var previous = _scale; var anchor = _settings.PinZoomAtCursor ? Win32.CursorPosition() : new Point(_location.X + _windowSize.Width / 2, _location.Y + _windowSize.Height / 2);
         var screen = CurrentScreen;
-        var max = MaxScale(screen.WorkingArea);
-        _scale = Math.Clamp(_scale * factor, Math.Min(MinZoom, max), max);
-        _location = new Point((int)Math.Round(anchor.X - (anchor.X - _location.X) * _scale / previous), (int)Math.Round(anchor.Y - (anchor.Y - _location.Y) * _scale / previous));
+        var cursor = Win32.CursorPosition();
+        var anchor = _settings.PinZoomAtCursor && Bounds.Contains(cursor) ? cursor : WindowCenter;
+        var fit = FitScale(screen.WorkingArea);
+        var next = Math.Clamp(_scale * factor, Math.Min(MinZoom, fit), MaxZoom);
+        if (next < fit && _scale > fit) next = fit;
+        SetScale(next, anchor, screen);
         _thumbnail = false;
         _zoomBadgeTimer.Stop();
         _zoomBadgeTimer.Start();
-        ApplyLayout(screen);
+        Invalidate();
+    }
+
+    private Point WindowCenter => new(_location.X + _windowSize.Width / 2, _location.Y + _windowSize.Height / 2);
+
+    private void SetScale(float scale, Point anchor, Screen screen)
+    {
+        var origin = ImageOrigin;
+        var size = ScaledSize(scale);
+        origin = new Point(anchor.X - (int)Math.Round((anchor.X - origin.X) * (double)size.Width / _scaledSize.Width),
+            anchor.Y - (int)Math.Round((anchor.Y - origin.Y) * (double)size.Height / _scaledSize.Height));
+        var area = screen.WorkingArea;
+        if (scale <= FitScale(area) && scale < _scale)
+        {
+            origin.X = Math.Clamp(origin.X, area.Left, area.Right - size.Width);
+            origin.Y = Math.Clamp(origin.Y, area.Top, area.Bottom - size.Height);
+        }
+        _scale = scale;
+        ApplyLayout(screen, origin);
     }
     protected override void OnKeyDown(KeyEventArgs e)
     {
@@ -425,12 +589,17 @@ internal sealed class PinForm : Form
         }
         base.OnKeyDown(e);
     }
-    private void Reset() { if (_thumbnail && !_settings.ThumbnailAcceptReset) return; _thumbnail = false; _scale = 1; ApplyLayout(); }
+    private void Reset()
+    {
+        if (_thumbnail && !_settings.ThumbnailAcceptReset) return;
+        _thumbnail = false;
+        SetScale(1, WindowCenter, CurrentScreen);
+    }
     private void ToggleThumbnail()
     {
         _thumbnail = !_thumbnail;
-        _scale = _thumbnail ? Math.Min(_settings.ThumbnailWidth / (float)_image.Width, _settings.ThumbnailHeight / (float)_image.Height) : 1;
-        ApplyLayout();
+        var scale = _thumbnail ? Math.Min(_settings.ThumbnailWidth / (float)_image.Width, _settings.ThumbnailHeight / (float)_image.Height) : 1;
+        SetScale(scale, WindowCenter, CurrentScreen);
     }
     internal static void RestoreMouseInput()
     {
@@ -469,11 +638,11 @@ internal sealed class PinForm : Form
     private bool HasTextSelection => _ocrDocument is not null && _textAnchor >= 0 && _textEnd >= 0;
 
     private int HitText(Point point, bool nearest = false) => _ocrDocument?.HitTest(new PointF(
-        point.X * (float)_image.Width / _windowSize.Width,
-        point.Y * (float)_image.Height / _windowSize.Height), nearest) ?? -1;
+        (point.X + _offset.X) * (float)_image.Width / _scaledSize.Width,
+        (point.Y + _offset.Y) * (float)_image.Height / _scaledSize.Height), nearest) ?? -1;
 
     private void UpdateTextCursor(Point point) =>
-        Cursor = ClientRectangle.Contains(point) && HitText(point) >= 0 ? Cursors.IBeam : Cursors.Default;
+        Cursor = _settings.CanSelectPinText(ModifierKeys) && ClientRectangle.Contains(point) && HitText(point) >= 0 ? Cursors.IBeam : Cursors.Default;
 
     private void ExtendTextSelection(Point point)
     {
@@ -489,13 +658,13 @@ internal sealed class PinForm : Form
         if (!HasTextSelection) return;
         var first = Math.Min(_textAnchor, _textEnd);
         var last = Math.Max(_textAnchor, _textEnd);
-        var sx = _windowSize.Width / (float)_image.Width;
-        var sy = _windowSize.Height / (float)_image.Height;
+        var sx = _scaledSize.Width / (float)_image.Width;
+        var sy = _scaledSize.Height / (float)_image.Height;
         using var fill = new SolidBrush(Color.FromArgb(100, _settings.Accent));
         for (var i = first; i <= last; i++)
         {
             var bounds = _ocrDocument!.Characters[i].Bounds;
-            graphics.FillRectangle(fill, bounds.X * sx, bounds.Y * sy, bounds.Width * sx, bounds.Height * sy);
+            graphics.FillRectangle(fill, bounds.X * sx - _offset.X, bounds.Y * sy - _offset.Y, bounds.Width * sx, bounds.Height * sy);
         }
     }
 
@@ -504,6 +673,28 @@ internal sealed class PinForm : Form
         if (string.IsNullOrWhiteSpace(text)) { Toast.Show(UiText.T("没有识别到文字")); return; }
         try { Clipboard.SetText(text); Toast.Show(UiText.T("文字已复制")); }
         catch { Toast.Error(UiText.T("复制失败，请重试")); }
+    }
+
+    private bool _autoOcrEnabled;
+    private void ApplyTextPreferences()
+    {
+        if (_autoOcrEnabled != _settings.PinAutoOcr)
+        {
+            _autoOcrEnabled = _settings.PinAutoOcr;
+            if (_autoOcrEnabled) _ = RecognizeText(copyAll: false);
+            else
+            {
+                if (!_copyAllAfterOcr)
+                {
+                    _ocrCancellation?.Cancel();
+                    _ocrCancellation = null;
+                }
+                _ocrDocument = null;
+                _textAnchor = _textEnd = -1;
+                if (_selectingText) { _selectingText = false; Capture = false; }
+            }
+        }
+        UpdateTextCursor(PointToClient(Cursor.Position));
     }
 
     private async Task RecognizeText(bool copyAll = true)
@@ -521,7 +712,7 @@ internal sealed class PinForm : Form
         try
         {
             OcrDocument document;
-            using (var snapshot = new Bitmap(_image))
+            using (var snapshot = _image.Clone(new Rectangle(Point.Empty, _image.Size), System.Drawing.Imaging.PixelFormat.Format32bppArgb))
                 document = await Services.RecognizeTextAsync(snapshot, cancellation.Token);
             if (_resourcesReleased || IsDisposed || cancellation.IsCancellationRequested) return;
             _ocrDocument = document;
@@ -535,13 +726,17 @@ internal sealed class PinForm : Form
         }
         finally
         {
-            _copyAllAfterOcr = false;
-            if (ReferenceEquals(_ocrCancellation, cancellation)) _ocrCancellation = null;
+            if (ReferenceEquals(_ocrCancellation, cancellation))
+            {
+                _copyAllAfterOcr = false;
+                _ocrCancellation = null;
+            }
         }
     }
     private async void ScanQr()
     {
-        using var snapshot = new Bitmap(_image); var text = await Task.Run(() => Services.DecodeQr(snapshot));
+        using var snapshot = _image.Clone(new Rectangle(Point.Empty, _image.Size), System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        var text = await Task.Run(() => Services.DecodeQr(snapshot));
         if (IsDisposed) return;
         if (string.IsNullOrEmpty(text)) { Toast.Show(UiText.T("没有检测到二维码 / 条码")); return; }
         using var dialog = new RecognitionResultForm(text, _settings); dialog.ShowDialog(this);
@@ -550,6 +745,7 @@ internal sealed class PinForm : Form
     {
         var menu = SnipMenu.Create(_settings.CreateInterfaceFont());
         ToolStripMenuItem Item(string text, Action action, string key = "") => SnipMenu.Item(text, action, _settings.PinMenuShortcuts ? key : "");
+        if (_previewHost != null) menu.Items.Add(SnipMenu.Item(UiText.T("标注贴图"), EditPin, iconId: "pen"));
         menu.Items.Add(Item("复制图像", Copy, "Ctrl+C")); menu.Items.Add(Item("另存为…", SaveAs, "Ctrl+S"));
         menu.Items.Add(Item("识别文字", () => _ = RecognizeText())); menu.Items.Add(Item("识别二维码", ScanQr));
         menu.Items.Add(new ToolStripSeparator()); menu.Items.Add(Item("原始大小", Reset, "Ctrl+0"));
@@ -560,6 +756,7 @@ internal sealed class PinForm : Form
         menu.Items.Add(Item("隐藏 / 显示所有贴图", ToggleAll)); menu.Items.Add(Item("恢复 100% 不透明度", () => { _opacity = 1; Opacity = 1; }));
         UiText.Apply(menu, _settings.DisplayLanguage); return menu;
     }
+    [DllImport("user32.dll")] private static extern short GetKeyState(int key);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr(IntPtr window, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] private static extern IntPtr SetWindowLongPtr(IntPtr window, int index, IntPtr value);
 }

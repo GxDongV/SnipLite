@@ -1,6 +1,6 @@
 # Third-party notices
 
-SnipLite's original source code is licensed under the MIT License. Dependencies retain their own licenses.
+See [NOTICE](NOTICE) for the scope of [MPL-2.0](LICENSE) and the [MIT exceptions](LICENSE-MIT). Dependencies retain their own licenses.
 
 ## SimdPaddleOCR and embedded PP-OCRv6 Small models
 
@@ -30,6 +30,15 @@ Maintained by Michael Jahn and contributors. ZXing.Net is a port of the ZXing ba
 
 - Upstream: https://github.com/micjahn/ZXing.Net
 - License text: [Apache License 2.0](licenses/ZXing-Apache-2.0.txt)
+
+## AI translation clients
+
+SnipLite uses the following [MIT-licensed client libraries](licenses/AI-clients-MIT.txt).
+
+- [Microsoft.Extensions.AI.OpenAI and Microsoft.Extensions.AI.Abstractions](https://github.com/dotnet/extensions) 10.11.1
+- [OpenAI .NET](https://github.com/openai/openai-dotnet) 2.14.0
+- [System.ClientModel](https://github.com/Azure/azure-sdk-for-net) 1.15.0
+- [Microsoft.Extensions dependencies and System.Memory.Data](https://github.com/dotnet/runtime) 10.0.9
 
 ## .NET and Windows components
 

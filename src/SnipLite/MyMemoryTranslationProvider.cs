@@ -18,14 +18,11 @@ internal sealed class MyMemoryTranslationProvider(HttpClient? client = null) : I
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(text)) throw new InvalidOperationException(UiText.T("没有识别到可翻译的文字。"));
-        if (text.Length > 12_000) throw new InvalidOperationException(UiText.T("文字较多，请缩小截图选区后翻译。"));
         source = TranslationLanguages.Normalize(source, true, "en");
         target = TranslationLanguages.Normalize(target, false, "zh-CN");
         if (source == "auto") throw new InvalidOperationException(UiText.T("请在翻译栏选择源语言。"));
         if (source == target) return new(text, source);
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(35));
         var languagePair = Uri.EscapeDataString(source + "|" + target);
         var translated = new StringBuilder();
         try
@@ -36,12 +33,12 @@ internal sealed class MyMemoryTranslationProvider(HttpClient? client = null) : I
                 {
                     var url = "https://api.mymemory.translated.net/get?langpair=" + languagePair
                         + "&q=" + Uri.EscapeDataString(chunk);
-                    using var response = await (client ?? SharedClient).GetAsync(url, timeout.Token).ConfigureAwait(false);
+                    using var response = await (client ?? SharedClient).GetAsync(url, cancellationToken).ConfigureAwait(false);
                     if (response.StatusCode == HttpStatusCode.TooManyRequests)
                         throw new InvalidOperationException(UiText.T("MyMemory 请求受限，请稍后重试或切换服务。"));
                     if (!response.IsSuccessStatusCode)
                         throw new InvalidOperationException(Localization.LanguageService.Format("MyMemory 请求失败（HTTP {0}）。", (int)response.StatusCode));
-                    translated.Append(ParseResponse(await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false)));
+                    translated.Append(ParseResponse(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false)));
                 }
                 translated.Append(separator);
             }

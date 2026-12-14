@@ -4,7 +4,7 @@ namespace SnipLite.Plugins;
 internal sealed class CropToolbar : Panel
 {
     internal const int Free = 0, Original = 1, Custom = 2, Pixels = 3;
-    private static readonly Size[] Presets = [new(1, 1), new(4, 3), new(3, 2), new(16, 9), new(5, 4), new(3, 4), new(2, 3), new(9, 16), new(4, 5)];
+    private static Size[] Presets => AspectRatios.Presets;
     private readonly string[] _choices = [UiText.T("自由裁剪"), UiText.T("原图比例"), UiText.T("自定义比例"), UiText.T("像素尺寸"),
         .. Presets.Select(p => $"{p.Width} : {p.Height}")];
     private readonly Button _mode;

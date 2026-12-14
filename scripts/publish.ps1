@@ -21,17 +21,11 @@ if (Test-Path -LiteralPath $output) {
 
 dotnet publish $project -c Release -r win-x64 --self-contained $contained -p:PublishSingleFile=$single -p:IncludeNativeLibrariesForSelfExtract=$single -p:EnableCompressionInSingleFile=$single -p:PublishTrimmed=false -o $output --nologo
 if ($LASTEXITCODE -ne 0) { throw "Publish failed with exit code $LASTEXITCODE." }
-foreach ($name in @('README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md')) {
+foreach ($name in @('LICENSE', 'LICENSE-MIT', 'NOTICE', 'TRADEMARK.md', 'THIRD_PARTY_NOTICES.md')) {
     Copy-Item -LiteralPath (Join-Path $projectRoot $name) -Destination $output
 }
 Copy-Item -LiteralPath (Join-Path $projectRoot 'licenses') -Destination $output -Recurse -Force
-$docsOutput = Join-Path $output 'docs'
-New-Item -ItemType Directory -Force -Path $docsOutput | Out-Null
-foreach ($document in Get-ChildItem -LiteralPath (Join-Path $projectRoot 'docs') -Filter 'README.*.md') {
-    Copy-Item -LiteralPath $document.FullName -Destination $docsOutput -Force
-}
-foreach ($name in @('LOCALIZATION.md', 'languages.json')) {
-    Copy-Item -LiteralPath (Join-Path $projectRoot ('docs/' + $name)) -Destination $docsOutput -Force
-}
-Copy-Item -LiteralPath (Join-Path $projectRoot 'docs/images') -Destination $docsOutput -Recurse -Force
+$logoOutput = Join-Path $output 'logo'
+New-Item -ItemType Directory -Force -Path $logoOutput | Out-Null
+Copy-Item -LiteralPath (Join-Path $projectRoot 'logo/SnipLite.png') -Destination $logoOutput
 Write-Host "Published to $output"

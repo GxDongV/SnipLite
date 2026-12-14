@@ -127,9 +127,10 @@ internal static class FrameMatcher
             forward = forward with { Status = AlignmentStatus.LowTexture };
         if (forward.Status == AlignmentStatus.Accepted && forward.Verification is null)
             return new(new(MatchKind.Forward, forward.Best!.Value.Offset), forward);
-        var reverse = Find(current, previous, token);
-        if (reverse.Status == AlignmentStatus.Accepted)
-            return new(new(MatchKind.Reverse), reverse with { Status = AlignmentStatus.Reverse });
+        var reverse = Find(current, previous, token, verifyAmbiguous: true);
+        if (reverse.Status == AlignmentStatus.Accepted && HasOverlapDetail(current, previous, reverse.Best!.Value.Offset)
+            && (forward.Status != AlignmentStatus.Accepted || reverse.Verification is null))
+            return new(new(MatchKind.Reverse, reverse.Best.Value.Offset), reverse with { Status = AlignmentStatus.Reverse });
         return forward.Status == AlignmentStatus.Accepted
             ? new(new(MatchKind.Forward, forward.Best!.Value.Offset), forward)
             : new(new(MatchKind.Uncertain), forward);

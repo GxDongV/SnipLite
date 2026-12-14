@@ -9,6 +9,7 @@ internal static class AnnotationGeometry
     {
         RectShape => ToolKind.Rectangle,
         EllipseShape => ToolKind.Ellipse,
+        StepShape => ToolKind.Step,
         ArrowShape => ToolKind.Arrow,
         PenShape => ToolKind.Pen,
         MarkerShape => ToolKind.Marker,
@@ -22,6 +23,7 @@ internal static class AnnotationGeometry
     {
         RectShape rectangle => rectangle.Rect,
         EllipseShape ellipse => ellipse.Rect,
+        StepShape step => step.Bounds,
         ArrowShape arrow => new Rectangle(Math.Min(arrow.Start.X, arrow.End.X), Math.Min(arrow.Start.Y, arrow.End.Y),
             Math.Max(1, Math.Abs(arrow.Start.X - arrow.End.X)), Math.Max(1, Math.Abs(arrow.Start.Y - arrow.End.Y))),
         PenShape pen => PointBounds(CollectionsMarshal.AsSpan(pen.Points)),
@@ -48,6 +50,34 @@ internal static class AnnotationGeometry
         return new Rectangle(left, top, Math.Max(1, right - left), Math.Max(1, bottom - top));
     }
 
+    // A rectangular/elliptical mark has a known ink extent. Round out to tiles so
+    // dragging a corner by one pixel does not allocate a new bitmap every frame.
+    internal static Rectangle LayerBounds(Rectangle crop, List<Shape> shapes, Shape? current)
+    {
+        const int tile = 256;
+        if ((long)crop.Width * crop.Height <= tile * tile) return crop;
+        var ink = Rectangle.Empty;
+        for (var i = 0; i < shapes.Count + (current is null ? 0 : 1); i++)
+        {
+            var shape = i < shapes.Count ? shapes[i] : current!;
+            Rectangle bounds;
+            if (shape is RectShape rectangle) bounds = rectangle.Rect;
+            else if (shape is EllipseShape ellipse) bounds = ellipse.Rect;
+            else return crop; // Text, arrows, effects and freehand can extend past their handles.
+            var margin = (int)Math.Ceiling(shape.Width / 2) + 2;
+            bounds.Inflate(margin, margin);
+            bounds.Intersect(crop);
+            if (bounds.Width > 0 && bounds.Height > 0)
+                ink = ink.IsEmpty ? bounds : Rectangle.Union(ink, bounds);
+        }
+        if (ink.IsEmpty) return crop;
+        return Rectangle.FromLTRB(
+            crop.Left + (ink.Left - crop.Left) / tile * tile,
+            crop.Top + (ink.Top - crop.Top) / tile * tile,
+            Math.Min(crop.Right, crop.Left + (ink.Right - crop.Left + tile - 1) / tile * tile),
+            Math.Min(crop.Bottom, crop.Top + (ink.Bottom - crop.Top + tile - 1) / tile * tile));
+    }
+
     public static bool Hit(Shape shape, Point point, float tolerance)
     {
         using var path = new GraphicsPath();
@@ -60,6 +90,12 @@ internal static class AnnotationGeometry
             case EllipseShape ellipse:
                 path.AddEllipse(ellipse.Rect);
                 break;
+            case StepShape step:
+                var half = step.Width / 2 + tolerance;
+                var distance = new PointF(point.X - step.Center.X, point.Y - step.Center.Y);
+                return step.Style == StepStyle.Circle
+                    ? distance.X * distance.X + distance.Y * distance.Y <= half * half
+                    : Math.Abs(distance.X) <= half && Math.Abs(distance.Y) <= half;
             case ArrowShape arrow:
                 if (arrow.HitHead(point, tolerance)) return true;
                 path.AddLine(arrow.Start, arrow.End);
@@ -200,6 +236,10 @@ internal static class AnnotationGeometry
 
         switch (target)
         {
+            case StepShape step:
+                step.Center = Map(((StepShape)original).Center);
+                step.Width = Math.Max(8, Math.Min(to.Width, to.Height));
+                break;
             case RectShape rectangle:
                 rectangle.Rect = MapRectangle(((RectShape)original).Rect);
                 break;

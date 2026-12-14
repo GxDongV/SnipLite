@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName WindowsBase, PresentationCore
 
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $logoDir = Join-Path $projectRoot 'logo'
@@ -7,55 +7,48 @@ $logoDir = Join-Path $projectRoot 'logo'
 $culture = [Globalization.CultureInfo]::InvariantCulture
 $viewBox = @($svg.DocumentElement.GetAttribute('viewBox').Split(' ') | ForEach-Object { [float]::Parse($_, $culture) })
 
-# Render the SVG's round polylines at 4x resolution, then downsample for small Windows icons.
-function New-LogoBitmap([int]$size) {
-    $large = [Drawing.Bitmap]::new($size * 4, $size * 4)
-    $graphics = [Drawing.Graphics]::FromImage($large)
-    try {
-        $graphics.Clear([Drawing.Color]::Transparent)
-        $graphics.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
-        $graphics.ScaleTransform($large.Width / $viewBox[2], $large.Height / $viewBox[3])
-        $graphics.TranslateTransform(-$viewBox[0], -$viewBox[1])
-        foreach ($element in $svg.DocumentElement.ChildNodes) {
-            if ($element.LocalName -in @('title', 'desc')) { continue }
-            if ($element.LocalName -ne 'polyline') { throw "Unsupported logo element: $($element.LocalName)" }
-            [Drawing.PointF[]]$points = @($element.GetAttribute('points').Split(' ', [StringSplitOptions]::RemoveEmptyEntries) | ForEach-Object {
-                $xy = $_.Split(',')
-                [Drawing.PointF]::new([float]::Parse($xy[0], $culture), [float]::Parse($xy[1], $culture))
-            })
-            $pen = [Drawing.Pen]::new([Drawing.ColorTranslator]::FromHtml($element.GetAttribute('stroke')), [float]::Parse($element.GetAttribute('stroke-width'), $culture))
-            try {
-                $pen.StartCap = $pen.EndCap = [Drawing.Drawing2D.LineCap]::Round
-                $pen.LineJoin = [Drawing.Drawing2D.LineJoin]::Round
-                $graphics.DrawLines($pen, $points)
-            } finally { $pen.Dispose() }
+# The logo uses SVG paths with optional matrix transforms and round stroke caps.
+$drawing = [Windows.Media.DrawingVisual]::new()
+$context = $drawing.RenderOpen()
+try {
+    foreach ($element in $svg.DocumentElement.ChildNodes) {
+        if ($element.LocalName -in @('title', 'desc')) { continue }
+        if ($element.LocalName -ne 'path') { throw "Unsupported logo element: $($element.LocalName)" }
+        $geometry = [Windows.Media.Geometry]::Parse($element.GetAttribute('d')).Clone()
+        if ($element.HasAttribute('transform')) {
+            if ($element.GetAttribute('transform') -notmatch '^matrix\(([^)]+)\)$') { throw 'Expected an SVG matrix.' }
+            $geometry.Transform = [Windows.Media.MatrixTransform]::new([Windows.Media.Matrix]::Parse($Matches[1]))
         }
-        $bitmap = [Drawing.Bitmap]::new($size, $size)
-        $scaled = [Drawing.Graphics]::FromImage($bitmap)
-        try {
-            $scaled.CompositingMode = [Drawing.Drawing2D.CompositingMode]::SourceCopy
-            $scaled.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-            $scaled.PixelOffsetMode = [Drawing.Drawing2D.PixelOffsetMode]::HighQuality
-            $scaled.DrawImage($large, [Drawing.Rectangle]::new(0, 0, $size, $size))
-        } finally { $scaled.Dispose() }
-        return ,$bitmap
-    } finally { $graphics.Dispose(); $large.Dispose() }
+        $fill = $pen = $null
+        if ($element.GetAttribute('fill') -ne 'none') { $fill = [Windows.Media.Brush]$element.GetAttribute('fill') }
+        if ($element.HasAttribute('stroke')) {
+            $pen = [Windows.Media.Pen]::new([Windows.Media.Brush]$element.GetAttribute('stroke'), [double]::Parse($element.GetAttribute('stroke-width'), $culture))
+            $pen.StartLineCap = $pen.EndLineCap = [Windows.Media.PenLineCap]::Round
+        }
+        $context.DrawGeometry($fill, $pen, $geometry)
+    }
+} finally { $context.Close() }
+
+function New-LogoPng([int]$size) {
+    # Supersample each icon to keep the corners and diagonal pin smooth.
+    $dpi = 96.0 * $size * 4 / $viewBox[2]
+    $bitmap = [Windows.Media.Imaging.RenderTargetBitmap]::new($size*4, $size*4, $dpi, $dpi, [Windows.Media.PixelFormats]::Pbgra32)
+    $bitmap.Render($drawing)
+    $scaled = [Windows.Media.Imaging.TransformedBitmap]::new($bitmap, [Windows.Media.ScaleTransform]::new(0.25, 0.25))
+    $encoder = [Windows.Media.Imaging.PngBitmapEncoder]::new()
+    $encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($scaled))
+    $stream = [IO.MemoryStream]::new()
+    try {
+        $encoder.Save($stream)
+        return ,$stream.ToArray()
+    } finally { $stream.Dispose() }
 }
 
-$png = New-LogoBitmap 512
-try { $png.Save((Join-Path $logoDir 'SnipLite.png'), [Drawing.Imaging.ImageFormat]::Png) }
-finally { $png.Dispose() }
+[IO.File]::WriteAllBytes((Join-Path $logoDir 'SnipLite.png'), (New-LogoPng 512))
 
 # ICO directory with PNG-compressed RGBA frames; Windows chooses the matching DPI size.
 $sizes = @(16, 20, 24, 32, 40, 48, 64, 128, 256)
-$frames = @($sizes | ForEach-Object {
-    $bitmap = New-LogoBitmap $_
-    $stream = [IO.MemoryStream]::new()
-    try {
-        $bitmap.Save($stream, [Drawing.Imaging.ImageFormat]::Png)
-        ,$stream.ToArray()
-    } finally { $stream.Dispose(); $bitmap.Dispose() }
-})
+$frames = @($sizes | ForEach-Object { New-LogoPng $_ })
 $file = [IO.File]::Create((Join-Path $logoDir 'SnipLite.ico'))
 $writer = [IO.BinaryWriter]::new($file)
 try {

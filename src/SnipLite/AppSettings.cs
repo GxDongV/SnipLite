@@ -17,10 +17,10 @@ internal sealed partial class AppSettings
     /// <summary>Alpha of the dimming mask over the frozen desktop (0-200).</summary>
     public int MaskOpacity { get; set; } = 110;
 
-    /// <summary>Magnifier scale used while Alt is held (4-16).</summary>
-    public int MagnifierZoom { get; set; } = 6;
+    /// <summary>Magnifier scale in physical pixels (2-16).</summary>
+    public int MagnifierZoom { get; set; } = 10;
 
-    /// <summary>Crosshair over the whole screen before a region is picked.</summary>
+    /// <summary>Full-screen guides for picking, resizing and inspecting a region.</summary>
     public bool ShowCrosshair { get; set; } = true;
 
     /// <summary>Pinned images keep their own zoom; this is the opacity they open with.</summary>
