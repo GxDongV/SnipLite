@@ -1,9 +1,10 @@
 <p align="center">
-  <img src="../logo/SnipLite.png" width="64" height="64" alt="SnipLite">
+  <img src="../logo/SnipLite.png" width="80" height="80" alt="SnipLite">
 </p>
 <h1 align="center">SnipLite</h1>
 <p align="center">An open-source Windows screenshot tool. Press F1 to capture and F3 to pin.</p>
 <p align="center">
+  <a href="https://github.com/GxDongV/SnipLite/releases/latest"><img src="https://img.shields.io/github/v/release/GxDongV/SnipLite?color=1764dd" alt="SnipLite release"></a>
   <a href="https://github.com/GxDongV/SnipLite/stargazers"><img src="https://img.shields.io/github/stars/GxDongV/SnipLite?style=flat&amp;color=E59B18" alt="GitHub stars"></a>
   <a href="https://github.com/GxDongV/SnipLite/forks"><img src="https://img.shields.io/github/forks/GxDongV/SnipLite?style=flat&amp;color=596CCB" alt="GitHub forks"></a>
   <a href="https://github.com/GxDongV/SnipLite/releases"><img src="https://img.shields.io/github/downloads/GxDongV/SnipLite/total?color=009B76" alt="GitHub release asset downloads"></a>
@@ -17,28 +18,40 @@
 <!-- languages:end -->
 
 <p align="center">
-  <a href="https://www.star-history.com/#GxDongV/SnipLite&amp;Date">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date&amp;theme=dark">
-      <img src="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date" width="360" alt="Star history">
-    </picture>
-  </a>
+  <img src="images/demos/annotate-pin.gif" width="100%" alt="Number the steps, then press Ctrl+T to update the pinned image">
+  <br>
+  <em>Number the steps, then press Ctrl+T to update the pinned image</em>
 </p>
 
-## Features
+## Quick start
 
-- **Smart selection** — Detect windows and controls. Scroll to expand or shrink the selection.
-- **AI translation** (`Ctrl+Alt+T`) — Translate a page in context, read in place or compare paragraphs. Local models supported.
-- **Scrolling capture** — Stitch a page or document as it scrolls and preview the result.
-- **[Screen recording](https://github.com/GxDongV/SnipLite-ScreenRecorder)** — Install the recorder plugin to capture a region as MP4 or GIF.
-- **Annotate and pin** — Add arrows, text or mosaic blur. Pin the result and adjust zoom and opacity.
-- **Local OCR** — Select and copy Chinese or English text from a capture. Read QR codes too.
+1. [**Download for Windows x64**](https://github.com/GxDongV/SnipLite/releases/latest) · Choose <code>single.exe</code> to run directly or <code>setup.exe</code> for the installer. For <code>portable.zip</code>, extract the entire archive and run <code>SnipLite.exe</code>.
+2. Press <kbd>F1</kbd>, point at a window or control, scroll to adjust the selection and click to confirm. You can also drag to select a region.
+3. Press <kbd>F3</kbd> to pin the selection. Click the pen in the upper-left corner to edit the pin.
 
-## Preview
+Scrolling capture is built in. Install [Screen Recorder](https://github.com/GxDongV/SnipLite-ScreenRecorder) under Preferences → Plugins → Discover plugins.
+
+## See it in action
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><strong>AI translation</strong> <kbd>Ctrl+Alt+T</kbd><br><br><a href="images/demos/translate.gif"><img src="images/demos/translate.gif" width="100%" alt="AI translation"></a><br>Read the translation in place or compare paragraphs side by side.</td>
+    <td width="50%" valign="top"><strong>Two-way scrolling capture</strong> <kbd>F1</kbd> → Scroll Capture<br><br><a href="images/demos/scroll.gif"><img src="images/demos/scroll.gif" width="100%" alt="Two-way scrolling capture"></a><br>Start halfway down a page and scroll in either direction.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Local OCR</strong> <kbd>Ctrl+Alt+O</kbd><br><br><a href="images/demos/ocr.gif"><img src="images/demos/ocr.gif" width="100%" alt="Local OCR"></a><br>Select a region and drag over just the words you want to copy.</td>
+    <td width="50%" valign="top"><strong>Recorder effects</strong> <kbd>F1</kbd> → Record<br><br><a href="images/demos/record.gif"><img src="images/demos/record.gif" width="100%" alt="Recorder effects"></a><br>Preview six pointer trails or import a GIF for clicks.</td>
+  </tr>
+</table>
+
+<details>
+<summary>View stills of annotation, recording and scrolling capture</summary>
 
 | Annotation | Recording | Scrolling capture |
 | :---: | :---: | :---: |
 | [![Annotation](images/sniplite-annotation-en-US.png)](images/sniplite-annotation-en-US.png) | [![Recording](images/sniplite-recording.png)](images/sniplite-recording.png) | [![Scrolling capture](images/sniplite-scroll.png)](images/sniplite-scroll.png) |
+
+</details>
 
 ## Shortcuts
 
@@ -47,11 +60,11 @@
 | `Ctrl+C`　Copy image | `Ctrl+S`　Save as |
 | `Ctrl+Alt+O`　Recognize text | `Ctrl+Alt+Q`　Scan QR |
 
-Choose from eight interface languages in Preferences → General → Display language. Install Screen Recorder under Plugins → Discover plugins.
+Choose from eight interface languages in Preferences → General → Display language.
 
-### Capture and pin
+### Annotate and share
 
-Press `F1`, click a highlighted window or drag to select a region. Add annotations, then press `F3` or `Ctrl+T` to pin the result above other windows.
+After selecting a region, draw an arrow, press `N` to number steps or `T` to add text. Use the mosaic tool to obscure details. Press `Ctrl+C` to copy, `Ctrl+S` to save or `Ctrl+T` to pin.
 
 ### Set an exact size
 
@@ -60,6 +73,16 @@ Click the width × height label beside the selection. Enter `1280` and `720` pix
 ### Work with pins
 
 Press `F3` after copying an image or text. Hidden pins are restored first. Scroll to zoom, hold `Ctrl` while scrolling to change opacity, and press `Ctrl+0` to reset the size.
+
+### Find a previous capture
+
+Right-click the tray icon and open Capture history. Filter by date to copy, pin, edit or save a capture again. SnipLite keeps the last 20 captures by default.
+
+### Set up AI translation
+
+Under Preferences → General, choose a translation service such as DeepSeek or OpenAI, or connect to Ollama or LM Studio locally. Press `Ctrl+Alt+T` and select a region. Hold the in-place translation button to see the original text and release it to return to the translation.
+
+OCR runs locally. Cloud AI translation sends recognized text, language settings and paragraph IDs to the selected service. The screenshot stays on your computer.
 
 ## Discussion and feedback
 
@@ -72,3 +95,14 @@ Report bugs or suggest features on [GitHub Issues](https://github.com/GxDongV/Sn
 From v0.4.0, the app and bundled Scroll Capture source use [MPL-2.0](../LICENSE). The plugin SDK, examples and project code released through v0.3.40 retain the [MIT License](../LICENSE-MIT). See [license scope](../NOTICE) and [brand guidelines](../TRADEMARK.md).
 
 [ZXing.Net](https://github.com/micjahn/ZXing.Net) decodes QR codes and barcodes. Enhanced OCR uses [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR) and PP-OCRv6 Small. See [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) for dependency notices.
+
+## Star history
+
+<p align="center">
+  <a href="https://www.star-history.com/#GxDongV/SnipLite&amp;Date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date&amp;theme=dark">
+      <img src="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date" width="100%" alt="Star history">
+    </picture>
+  </a>
+</p>

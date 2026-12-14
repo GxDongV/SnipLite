@@ -1,9 +1,10 @@
 <p align="center">
-  <img src="../logo/SnipLite.png" width="64" height="64" alt="SnipLite">
+  <img src="../logo/SnipLite.png" width="80" height="80" alt="SnipLite">
 </p>
 <h1 align="center">SnipLite</h1>
 <p align="center">Open-Source-Tool für Windows. Mit F1 aufnehmen, mit F3 anheften.</p>
 <p align="center">
+  <a href="https://github.com/GxDongV/SnipLite/releases/latest"><img src="https://img.shields.io/github/v/release/GxDongV/SnipLite?color=1764dd" alt="SnipLite release"></a>
   <a href="https://github.com/GxDongV/SnipLite/stargazers"><img src="https://img.shields.io/github/stars/GxDongV/SnipLite?style=flat&amp;color=E59B18" alt="GitHub stars"></a>
   <a href="https://github.com/GxDongV/SnipLite/forks"><img src="https://img.shields.io/github/forks/GxDongV/SnipLite?style=flat&amp;color=596CCB" alt="GitHub forks"></a>
   <a href="https://github.com/GxDongV/SnipLite/releases"><img src="https://img.shields.io/github/downloads/GxDongV/SnipLite/total?color=009B76" alt="GitHub release asset downloads"></a>
@@ -17,28 +18,40 @@
 <!-- languages:end -->
 
 <p align="center">
-  <a href="https://www.star-history.com/#GxDongV/SnipLite&amp;Date">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date&amp;theme=dark">
-      <img src="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date" width="360" alt="Entwicklung der Sterne">
-    </picture>
-  </a>
+  <img src="images/demos/annotate-pin.gif" width="100%" alt="Schritte nummerieren und das angeheftete Bild mit Ctrl+T aktualisieren">
+  <br>
+  <em>Schritte nummerieren und das angeheftete Bild mit Ctrl+T aktualisieren</em>
 </p>
 
-## Funktionen
+## Schnellstart
 
-- **Intelligente Auswahl** — Fenster und Bedienelemente erkennen und den Bereich per Mausrad anpassen.
-- **KI-Übersetzung** (`Ctrl+Alt+T`) — Die ganze Seite im Kontext übersetzen und im Bild oder absatzweise vergleichen. Auch mit lokalen Modellen.
-- **Scrollaufnahme** — Lange Seiten automatisch zusammenfügen und das Ergebnis direkt prüfen.
-- **[Bildschirmvideo](https://github.com/GxDongV/SnipLite-ScreenRecorder)** — Mit dem Aufnahme-Plugin einen Bereich als MP4 oder GIF aufzeichnen.
-- **Markieren und anheften** — Pfeile, Text und Mosaik hinzufügen. Zoom und Deckkraft angehefteter Bilder anpassen.
-- **Lokale OCR** — Chinesischen oder englischen Text aus Bildern kopieren und QR-Codes lesen.
+1. [**Download für Windows x64**](https://github.com/GxDongV/SnipLite/releases/latest) · Mit <code>single.exe</code> direkt starten oder mit <code>setup.exe</code> installieren. Bei <code>portable.zip</code> zuerst das ganze Archiv entpacken und dann <code>SnipLite.exe</code> starten.
+2. <kbd>F1</kbd> drücken, auf ein Fenster zeigen, die Auswahl mit dem Mausrad anpassen und klicken. Alternativ einen Bereich aufziehen.
+3. Mit <kbd>F3</kbd> anheften und zum Bearbeiten auf den Stift oben links klicken.
 
-## Vorschau
+Die Scrollaufnahme ist integriert. Das [Aufnahme-Plugin](https://github.com/GxDongV/SnipLite-ScreenRecorder) ist in den Einstellungen im Plugin-Katalog verfügbar.
+
+## Funktionen in Aktion
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><strong>KI-Übersetzung</strong> <kbd>Ctrl+Alt+T</kbd><br><br><a href="images/demos/translate.gif"><img src="images/demos/translate.gif" width="100%" alt="KI-Übersetzung"></a><br>Die Übersetzung im Bild lesen oder absatzweise mit dem Original vergleichen.</td>
+    <td width="50%" valign="top"><strong>Scrollaufnahme in beide Richtungen</strong> <kbd>F1</kbd> → Scrollaufnahme<br><br><a href="images/demos/scroll.gif"><img src="images/demos/scroll.gif" width="100%" alt="Scrollaufnahme in beide Richtungen"></a><br>In der Seitenmitte beginnen und nach oben oder unten scrollen.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Lokale Texterkennung</strong> <kbd>Ctrl+Alt+O</kbd><br><br><a href="images/demos/ocr.gif"><img src="images/demos/ocr.gif" width="100%" alt="Lokale Texterkennung"></a><br>Einen Bereich auswählen und nur die gewünschten Wörter markieren und kopieren.</td>
+    <td width="50%" valign="top"><strong>Mauseffekte bei der Aufnahme</strong> <kbd>F1</kbd> → Aufnehmen<br><br><a href="images/demos/record.gif"><img src="images/demos/record.gif" width="100%" alt="Mauseffekte bei der Aufnahme"></a><br>Sechs Mausspuren ausprobieren oder ein GIF für Klicks importieren.</td>
+  </tr>
+</table>
+
+<details>
+<summary>Standbilder der Werkzeuge anzeigen</summary>
 
 | Markierungen | Bildschirmvideo | Scrollaufnahme |
 | :---: | :---: | :---: |
 | [![Markierungen](images/sniplite-annotation-de.png)](images/sniplite-annotation-de.png) | [![Bildschirmvideo](images/sniplite-recording.png)](images/sniplite-recording.png) | [![Scrollaufnahme](images/sniplite-scroll.png)](images/sniplite-scroll.png) |
+
+</details>
 
 ## Tastenkürzel
 
@@ -47,11 +60,7 @@
 | `Ctrl+C`　Bild kopieren | `Ctrl+S`　Speichern unter |
 | `Ctrl+Alt+O`　Text erkennen | `Ctrl+Alt+Q`　QR-Code lesen |
 
-Unter Einstellungen → Allgemein stehen acht Sprachen zur Wahl. Das Aufnahme-Plugin ist im Plugin-Katalog verfügbar.
-
-### Aufnehmen und anheften
-
-Drücken Sie `F1`. Klicken Sie auf ein markiertes Fenster oder ziehen Sie einen Bereich auf. Fügen Sie Anmerkungen hinzu und heften Sie das Bild mit `F3` oder `Ctrl+T` an.
+Unter Einstellungen → Allgemein stehen acht Sprachen zur Wahl.
 
 ### Genaue Größe festlegen
 
@@ -72,3 +81,14 @@ Bitte melden Sie Fehler und Wünsche über [GitHub Issues](https://github.com/Gx
 Ab v0.4.0 gilt die [MPL-2.0](../LICENSE) für den Quellcode der Anwendung und des mitgelieferten Scrollaufnahme-Plugins. Das Plugin-SDK, die Beispiele und der Projektcode bis einschließlich v0.3.40 bleiben unter [MIT](../LICENSE-MIT). Siehe [Geltungsbereich](../NOTICE) und [Markenrichtlinien](../TRADEMARK.md).
 
 SnipLite nutzt [ZXing.Net](https://github.com/micjahn/ZXing.Net) für QR- und Barcodes sowie [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR) und PP-OCRv6 Small für die erweiterte OCR. Hinweise zu Abhängigkeiten finden Sie in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+
+## GitHub-Sterne im Zeitverlauf
+
+<p align="center">
+  <a href="https://www.star-history.com/#GxDongV/SnipLite&amp;Date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date&amp;theme=dark">
+      <img src="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date" width="100%" alt="Entwicklung der Sterne">
+    </picture>
+  </a>
+</p>
