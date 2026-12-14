@@ -1,106 +1,74 @@
 <p align="center">
-  <img src="../logo/SnipLite.png" width="88" height="88" alt="SnipLite">
+  <img src="../logo/SnipLite.png" width="64" height="64" alt="SnipLite">
 </p>
 <h1 align="center">SnipLite</h1>
+<p align="center">Windows 用のオープンソースのスクリーンショットツール。F1 で撮影、F3 で最前面に固定。</p>
 <p align="center">
-  <a href="https://github.com/GxDongV/SnipLite/releases/latest"><img src="https://img.shields.io/github/v/release/GxDongV/SnipLite?color=1764DD" alt="GitHub release"></a>
   <a href="https://github.com/GxDongV/SnipLite/stargazers"><img src="https://img.shields.io/github/stars/GxDongV/SnipLite?style=flat&amp;color=E59B18" alt="GitHub stars"></a>
   <a href="https://github.com/GxDongV/SnipLite/forks"><img src="https://img.shields.io/github/forks/GxDongV/SnipLite?style=flat&amp;color=596CCB" alt="GitHub forks"></a>
   <a href="https://github.com/GxDongV/SnipLite/releases"><img src="https://img.shields.io/github/downloads/GxDongV/SnipLite/total?color=009B76" alt="GitHub release asset downloads"></a>
 </p>
 <p align="center">
-  <a href="https://github.com/GxDongV/SnipLite/releases/latest"><strong>Windows x64 版をダウンロード</strong></a> · <a href="https://github.com/GxDongV/SnipLite">GxDongV/SnipLite</a> · <a href="https://github.com/GxDongV/SnipLite/issues">問題を報告</a>
+  <a href="https://github.com/GxDongV/SnipLite/releases/latest"><strong>Windows x64 版をダウンロード</strong></a> · <a href="https://github.com/GxDongV/SnipLite">GxDongV/SnipLite</a> · <a href="https://qm.qq.com/q/BTsJrR0pl">QQ グループ 1136072662</a> · <a href="https://github.com/GxDongV/SnipLite/issues">問題を報告</a>
 </p>
 
 <!-- languages:start -->
 [简体中文](../README.md) · [English](README.en.md) · [繁體中文](README.zh-TW.md) · **日本語** · [한국어](README.ko.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Español](README.es.md)
 <!-- languages:end -->
 
-**F1** で範囲を選び、**F3** で画像を最前面に固定できます。選択範囲で注釈の追加、文字の抽出、翻訳、QR コードの読み取りも可能です。
-
-**AI 翻訳 · v0.4.0 プレビュー** — **Ctrl + Alt + T** で範囲を選ぶと、認識した全文を一度にモデルに送ります。画像上の翻訳と対訳表示を切り替えても再送信されません。段落にポインターを合わせると元の位置が強調されます。DeepSeek や OpenAI のほか、Ollama や LM Studio のローカルモデルも選べます。
-
-## プレビュー
-
-### スクリーンショットと注釈
-
-現在のアプリのツールバーと描画ツールを使った注釈の例。長方形、楕円、矢印、ペン、蛍光ペン、編集可能なテキスト、ピクセルモザイクを表示しています。
-
-![SnipLite の日本語スクリーンショット注釈画面](images/sniplite-annotation-ja.png)
-
-### 設定
-
-現在のアプリの日本語設定画面（ライトモード）。
-
-![SnipLite の日本語設定画面](images/sniplite-preferences-ja.png)
+<p align="center">
+  <a href="https://www.star-history.com/#GxDongV/SnipLite&amp;Date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date&amp;theme=dark">
+      <img src="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date" width="360" alt="スター数の推移">
+    </picture>
+  </a>
+</p>
 
 ## 主な機能
 
-- ウィンドウやアクセシビリティ対応の UI 要素を自動検出。クリックでもドラッグでも範囲を選択できます。
-- 長方形、楕円、矢印、ペン、蛍光ペン、ピクセルモザイク、消しゴム。テキストは再編集、移動、サイズ変更が可能です。
-- SimdPaddleOCR + PP-OCRv6 Small によるローカル OCR。日常的な中国語・英語の読み取り向けです。
-- 認識した文字を画像上で選択してコピー。QR コードとバーコードの結果はツールバーの下に表示します。
-- 翻訳文を元の文字の位置に重ねて表示。サービス、言語、原文・訳文表示を切り替えられます。
-- 画像の最前面固定、ズーム、透明度、サムネイル、グループ、非表示・復元、マウス操作の透過。
-- ピクセル拡大鏡、全画面の十字線、RGB / HEX の取得。Windows のライト・ダークテーマに対応。
+- **自動選択**　ウィンドウや操作部品を検出し、ホイールで範囲を調整できます。
+- **AI 翻訳** (`Ctrl+Alt+T`)　ページ全体の文脈で翻訳し、画像上または段落ごとの対訳で表示。ローカルモデルにも対応。
+- **スクロール撮影**　ページを自動でスクロールし、結合結果をその場で確認できます。
+- **[画面録画](https://github.com/GxDongV/SnipLite-ScreenRecorder)**　録画プラグインで選択範囲を MP4 または GIF に保存できます。
+- **注釈と固定**　矢印、文字、モザイクを追加し、固定した画像の倍率や透明度を調整できます。
+- **ローカル OCR**　画像から中国語や英語を選択してコピー。QR コードも読み取れます。
 
-## ダウンロード
+## プレビュー
 
-[Releases](https://github.com/GxDongV/SnipLite/releases) から Windows x64 版を選択してください。
+| 注釈 | 画面録画 | スクロール撮影 |
+| :---: | :---: | :---: |
+| [![注釈](images/sniplite-annotation-ja.png)](images/sniplite-annotation-ja.png) | [![画面録画](images/sniplite-recording.png)](images/sniplite-recording.png) | [![スクロール撮影](images/sniplite-scroll.png)](images/sniplite-scroll.png) |
 
-| ファイル | 使い方 |
-| --- | --- |
-| `single.exe` | 実行ファイルを直接起動 |
-| `setup.exe` | ウィザードでインストール |
-| `portable.zip` | 全体を展開して `SnipLite.exe` を起動 |
+## ショートカット
 
-いずれも .NET ランタイムを含みます。起動後はシステムトレイに常駐し、右クリックで設定や終了を選べます。対象は Windows 10 2004 / ビルド 19041 以降です。ランタイムとシステムコンポーネントの動作条件も適用されます。
+| `F1`　撮影 | `F3`　最前面に固定 |
+| :--- | :--- |
+| `Ctrl+C`　画像をコピー | `Ctrl+S`　名前を付けて保存 |
+| `Ctrl+Alt+O`　文字認識 | `Ctrl+Alt+Q`　QR 読み取り |
 
-## 基本操作
+設定 → 一般 → 表示言語で 8 言語から選べます。録画機能はプラグインの検索画面から追加できます。
 
-| キー | 操作 |
-| --- | --- |
-| `F1` | スクリーンショットを開始 |
-| `F3` | 現在の選択範囲を固定。選択中でなければクリップボードから固定、または以前の画像を復元 |
-| `Ctrl+Alt+O` / `Ctrl+Alt+Q` | 範囲を選択して OCR / QR 認識 |
-| `Alt` / `C` | 拡大鏡 / ポインター位置の色をコピー |
-| `Enter` / `Ctrl+C` | 確定 / コピー |
-| `Ctrl+S` / `Ctrl+T` | 名前を付けて保存 / 固定 |
-| 右クリック / `Esc` | キャンセル、または認識モードを終了 |
+### 撮影して最前面に固定
 
-## OCR・翻訳・画像の固定
+`F1` を押し、強調されたウィンドウをクリックするかドラッグで範囲を選びます。注釈を加えたら `F3` または `Ctrl+T` で固定します。
 
-範囲を選択して **OCR** をクリックすると、画像上で文字をドラッグして選択できます。`Ctrl+A` ですべて選択、`Ctrl+C` でコピー、`Esc` で注釈編集に戻ります。QR コードの結果は下の行に表示され、右側のボタンでコピーできます。
+### ピクセル単位でサイズを指定
 
-画像上の翻訳では訳文と注釈を、対訳表示では元の画像と注釈を書き出します。
+選択枠の横にある「幅 × 高さ」をクリックします。16:9 なら幅に `1280`、高さに `720` を入力して確定します。選択後も変更できます。
 
-`F3` で選択範囲を固定します。固定画像はドラッグで移動、ホイールでズーム、`Ctrl` + ホイールで透明度を調整、`Ctrl+0` で元のサイズに戻せます。右クリックでグループ、サムネイル、マウス操作の透過を設定できます。
+### 固定画像の操作
 
-## 表示言語
+画像や文字をコピーして `F3` を押します。非表示の画像がある場合は先に再表示されます。ホイールで拡大縮小、`Ctrl` を押しながら回すと透明度を調整できます。`Ctrl+0` で元のサイズに戻ります。
 
-初回は Windows の表示言語に従います。設定の「一般 → 表示言語」で、自動または 8 言語から選択できます。変更はすぐに反映され、編集中の画像や認識結果は保持されます。未対応の言語は英語になります。既存の言語設定も保持します。
+## 交流とフィードバック
 
-表示言語、OCR の認識言語、翻訳の言語は独立しています。表示が日本語でも、拡張 OCR モデルの対応言語が増えるわけではありません。表示言語のリソースは同梱され、オフラインで利用できます。
+[SnipLite の QQ グループ（1136072662）](https://qm.qq.com/q/BTsJrR0pl) で使い方のコツやアイデアを共有できます。
 
-## 翻訳とデータ
+不具合の報告や機能の提案は [GitHub Issues](https://github.com/GxDongV/SnipLite/issues) へ。SnipLite と Windows のバージョン、表示倍率、再現手順、関連ログを添えてください。画像は該当部分だけで十分です。
 
-OCR と QR 認識、画像処理は端末内で行います。翻訳時は抽出した文字だけを選択したサービスに送り、画像はアップロードしません。初期設定は Bing、翻訳方向は英語から簡体字中国語です。Google、MyMemory、Microsoft Azure にも切り替えられます。Azure はご自身の API キーが必要です。他のサービスにも利用制限や仕様変更の可能性があります。
+## ライセンスと謝辞
 
-設定は `%APPDATA%\SnipLite\settings.json` に保存します。スクリーンショットと固定画像の履歴は現在のセッション内だけ保持します。
+v0.4.0 から、本体と同梱のスクロール撮影プラグインのソースコードには [MPL-2.0](../LICENSE) が適用されます。プラグイン SDK、サンプル、v0.3.40 以前のコードは引き続き [MIT](../LICENSE-MIT) です。[適用範囲](../NOTICE)と[ブランドガイドライン](../TRADEMARK.md)をご覧ください。
 
-## フィードバックとライセンス
-
-不具合や要望は [GitHub Issues](https://github.com/GxDongV/SnipLite/issues) へ。アプリと Windows のバージョン、画面の拡大率、再現手順を添えてください。
-
-[MIT](../LICENSE) · [サードパーティのライセンス](../THIRD_PARTY_NOTICES.md)
-
-OCR は SimdPaddleOCR / PP-OCRv6 Small、コード認識は ZXing.Net を使用します。SnipLite は Snipaste と提携していません。
-
-## スター数の推移
-
-<a href="https://www.star-history.com/#GxDongV/SnipLite&amp;Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date&amp;theme=dark">
-    <img src="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date" width="680" alt="GxDongV/SnipLite · スター数の推移">
-  </picture>
-</a>
+QR コードとバーコードの読み取りには [ZXing.Net](https://github.com/micjahn/ZXing.Net)、拡張 OCR には [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR) と PP-OCRv6 Small を使用しています。依存関係の表記は [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) をご覧ください。

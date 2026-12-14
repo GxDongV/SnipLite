@@ -1,106 +1,74 @@
 <p align="center">
-  <img src="../logo/SnipLite.png" width="88" height="88" alt="SnipLite">
+  <img src="../logo/SnipLite.png" width="64" height="64" alt="SnipLite">
 </p>
 <h1 align="center">SnipLite</h1>
+<p align="center">Herramienta de captura de código abierto para Windows. F1 para capturar y F3 para fijar la imagen.</p>
 <p align="center">
-  <a href="https://github.com/GxDongV/SnipLite/releases/latest"><img src="https://img.shields.io/github/v/release/GxDongV/SnipLite?color=1764DD" alt="GitHub release"></a>
   <a href="https://github.com/GxDongV/SnipLite/stargazers"><img src="https://img.shields.io/github/stars/GxDongV/SnipLite?style=flat&amp;color=E59B18" alt="GitHub stars"></a>
   <a href="https://github.com/GxDongV/SnipLite/forks"><img src="https://img.shields.io/github/forks/GxDongV/SnipLite?style=flat&amp;color=596CCB" alt="GitHub forks"></a>
   <a href="https://github.com/GxDongV/SnipLite/releases"><img src="https://img.shields.io/github/downloads/GxDongV/SnipLite/total?color=009B76" alt="GitHub release asset downloads"></a>
 </p>
 <p align="center">
-  <a href="https://github.com/GxDongV/SnipLite/releases/latest"><strong>Descargar para Windows x64</strong></a> · <a href="https://github.com/GxDongV/SnipLite">GxDongV/SnipLite</a> · <a href="https://github.com/GxDongV/SnipLite/issues">Informar de un problema</a>
+  <a href="https://github.com/GxDongV/SnipLite/releases/latest"><strong>Descargar para Windows x64</strong></a> · <a href="https://github.com/GxDongV/SnipLite">GxDongV/SnipLite</a> · <a href="https://qm.qq.com/q/BTsJrR0pl">Grupo de QQ 1136072662</a> · <a href="https://github.com/GxDongV/SnipLite/issues">Informar de un problema</a>
 </p>
 
 <!-- languages:start -->
 [简体中文](../README.md) · [English](README.en.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · **Español**
 <!-- languages:end -->
 
-Selecciona una zona con **F1** y fija la captura sobre las demás ventanas con **F3**. En la selección puedes añadir anotaciones, extraer texto, traducirlo o leer códigos QR.
-
-**Traducción con IA · avance de la versión 0.4.0** — Selecciona una zona con **Ctrl + Alt + T**. El modelo recibe todo el texto de la página en una sola solicitud. Cambia entre la traducción superpuesta y la vista bilingüe sin repetir la solicitud. Pasa el cursor sobre un párrafo para localizarlo en la captura. Puedes usar DeepSeek, OpenAI o un modelo local con Ollama o LM Studio.
-
-## Vista previa
-
-### Captura y anotación
-
-Ejemplo con la barra de herramientas y las herramientas de dibujo de la aplicación actual: rectángulos, elipses, flechas, lápiz, resaltador, texto editable y mosaico de píxeles.
-
-![Captura y anotación de SnipLite en español](images/sniplite-annotation-es.png)
-
-### Preferencias
-
-Preferencias de la aplicación actual en español, en modo claro.
-
-![Preferencias de SnipLite en español](images/sniplite-preferences-es.png)
+<p align="center">
+  <a href="https://www.star-history.com/#GxDongV/SnipLite&amp;Date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date&amp;theme=dark">
+      <img src="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date" width="360" alt="Evolución de las estrellas">
+    </picture>
+  </a>
+</p>
 
 ## Funciones
 
-- Detección automática de ventanas y elementos de interfaz accesibles; selección con un clic o arrastrando.
-- Rectángulos, elipses, flechas, lápiz, resaltador, mosaico de píxeles y borrador. El texto se puede volver a editar, mover y redimensionar.
-- OCR local con SimdPaddleOCR + PP-OCRv6 Small para textos habituales en chino e inglés.
-- Selección y copia del texto reconocido sobre la captura. Los resultados QR y de códigos de barras aparecen debajo de la barra de herramientas.
-- Traducción superpuesta en la posición original, con selección de servicio e idiomas y cambio entre original y traducción.
-- Imágenes fijadas, zoom, opacidad, miniaturas, grupos, ocultación, restauración y paso de clics del ratón.
-- Lupa de píxeles, cruz de pantalla completa, colores RGB / HEX y temas claro y oscuro de Windows.
+- **Selección inteligente** — Detecta ventanas y controles. Ajusta la selección con la rueda del ratón.
+- **Traducción con IA** (`Ctrl+Alt+T`) — Traduce con el contexto de toda la página y lee sobre la imagen o compara párrafos. Admite modelos locales.
+- **Captura con desplazamiento** — Une páginas largas automáticamente y revisa el resultado al instante.
+- **[Grabación de pantalla](https://github.com/GxDongV/SnipLite-ScreenRecorder)** — Instala el complemento de grabación y guarda una zona en MP4 o GIF.
+- **Anotaciones y fijación** — Añade flechas, texto o mosaico. Ajusta el zoom y la opacidad de la imagen fijada.
+- **OCR local** — Selecciona y copia texto en chino o inglés y lee códigos QR.
 
-## Descarga
+## Vista previa
 
-Elige un paquete para Windows x64 en [Releases](https://github.com/GxDongV/SnipLite/releases).
+| Anotación | Grabación | Desplazamiento |
+| :---: | :---: | :---: |
+| [![Anotación](images/sniplite-annotation-es.png)](images/sniplite-annotation-es.png) | [![Grabación](images/sniplite-recording.png)](images/sniplite-recording.png) | [![Desplazamiento](images/sniplite-scroll.png)](images/sniplite-scroll.png) |
 
-| Archivo | Uso |
-| --- | --- |
-| `single.exe` | Ejecutar el archivo directamente |
-| `setup.exe` | Instalar con el asistente |
-| `portable.zip` | Extraer todo y ejecutar `SnipLite.exe` |
+## Atajos
 
-Los tres incluyen el entorno de ejecución .NET. La aplicación permanece en la bandeja del sistema; un clic derecho permite abrir las preferencias o salir. El proyecto está dirigido a Windows 10 2004 / compilación 19041 y posteriores, sujeto también a los requisitos del entorno y los componentes del sistema.
+| `F1`　Capturar | `F3`　Fijar |
+| :--- | :--- |
+| `Ctrl+C`　Copiar imagen | `Ctrl+S`　Guardar como |
+| `Ctrl+Alt+O`　Reconocer texto | `Ctrl+Alt+Q`　Leer QR |
 
-## Controles predeterminados
+Elige entre ocho idiomas en Preferencias → General. Instala el grabador desde el catálogo de complementos.
 
-| Tecla | Acción |
-| --- | --- |
-| `F1` | Iniciar captura |
-| `F3` | Fijar la selección; si no hay selección, usar el portapapeles o restaurar una imagen |
-| `Ctrl+Alt+O` / `Ctrl+Alt+Q` | Seleccionar una zona para OCR / lectura QR |
-| `Alt` / `C` | Lupa / copiar el color bajo el puntero |
-| `Enter` / `Ctrl+C` | Confirmar / copiar |
-| `Ctrl+S` / `Ctrl+T` | Guardar como / fijar |
-| Clic derecho / `Esc` | Cancelar o salir del modo de reconocimiento |
+### Capturar y fijar
 
-## OCR, traducción e imágenes fijadas
+Pulsa `F1` y haz clic en una ventana resaltada o arrastra para seleccionar una zona. Añade anotaciones y pulsa `F3` o `Ctrl+T` para fijar la captura sobre las demás ventanas.
 
-Selecciona una zona y pulsa **OCR**; después arrastra sobre el texto reconocido. `Ctrl+A` selecciona todo, `Ctrl+C` copia y `Esc` vuelve a las anotaciones. Los resultados QR aparecen en la fila inferior con un botón de copia a la derecha.
+### Definir el tamaño exacto
 
-La vista superpuesta exporta la traducción con las anotaciones. La vista bilingüe exporta el original anotado.
+Haz clic en la etiqueta de ancho × alto junto a la selección. Para una captura de 16:9, introduce `1280` y `720` píxeles y confirma. También puedes ajustar una selección existente.
 
-Pulsa `F3` para fijar la selección. Arrastra una imagen fijada para moverla, usa la rueda para el zoom, `Ctrl` + rueda para la opacidad y `Ctrl+0` para restaurar el tamaño original. El menú contextual ofrece grupos, miniaturas y paso de clics.
+### Ajustar imágenes fijadas
 
-## Idioma de la interfaz
+Copia una imagen o texto y pulsa `F3`. Primero se restauran las imágenes ocultas. Usa la rueda para cambiar el zoom y mantenla en movimiento con `Ctrl` pulsado para ajustar la opacidad. Pulsa `Ctrl+0` para recuperar el tamaño original.
 
-En el primer inicio se utiliza el idioma de pantalla de Windows. En **Preferencias → General → Idioma de pantalla** puedes elegir el modo automático o uno de los ocho idiomas. El cambio es inmediato y conserva las imágenes, las anotaciones y los resultados. Los idiomas no disponibles usan inglés. Se conservan las preferencias guardadas en versiones anteriores.
+## Debate y comentarios
 
-Los recursos se incluyen con la aplicación y funcionan sin conexión. El idioma de la interfaz, el del OCR y los idiomas de traducción son independientes. Elegir español no añade idiomas al modelo OCR mejorado.
+Comparte consejos e ideas en el [grupo de SnipLite en QQ (1136072662)](https://qm.qq.com/q/BTsJrR0pl).
 
-## Traducción y datos
+Comunica errores o sugiere funciones en [GitHub Issues](https://github.com/GxDongV/SnipLite/issues). Indica las versiones de SnipLite y Windows, la escala de pantalla, los pasos para reproducir el problema y los registros pertinentes. Puedes recortar la captura al área afectada.
 
-El OCR, la lectura QR y el procesamiento de imágenes son locales. Al traducir, solo se envía el texto extraído al servicio seleccionado, sin subir la captura. El servicio inicial es Bing y la dirección inicial inglés → chino simplificado. También se ofrecen Google, MyMemory y Microsoft Azure. Azure necesita tu propia clave API; los demás servicios pueden imponer cuotas o cambiar sus interfaces.
+## Licencia y agradecimientos
 
-La configuración se guarda en `%APPDATA%\SnipLite\settings.json`. El historial de capturas e imágenes fijadas solo se conserva durante la sesión actual.
+Desde la v0.4.0, el código de la aplicación y del complemento incluido de captura con desplazamiento se publica bajo [MPL-2.0](../LICENSE). El SDK, los ejemplos y el código publicado hasta la v0.3.40 inclusive conservan la licencia [MIT](../LICENSE-MIT). Consulta el [alcance de las licencias](../NOTICE) y las [directrices de marca](../TRADEMARK.md).
 
-## Comentarios y licencia
-
-Envía problemas y sugerencias a [GitHub Issues](https://github.com/GxDongV/SnipLite/issues), indicando la versión de la aplicación y de Windows, la escala de pantalla y los pasos para reproducirlos.
-
-[MIT](../LICENSE) · [Licencias de terceros](../THIRD_PARTY_NOTICES.md)
-
-El OCR utiliza SimdPaddleOCR / PP-OCRv6 Small; la lectura de códigos utiliza ZXing.Net. SnipLite no está afiliado a Snipaste.
-
-## Evolución de las estrellas
-
-<a href="https://www.star-history.com/#GxDongV/SnipLite&amp;Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date&amp;theme=dark">
-    <img src="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date" width="680" alt="GxDongV/SnipLite · Evolución de las estrellas">
-  </picture>
-</a>
+SnipLite usa [ZXing.Net](https://github.com/micjahn/ZXing.Net) para leer códigos QR y de barras, y [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR) con PP-OCRv6 Small para el OCR mejorado. Consulta [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) para ver los avisos de las dependencias.

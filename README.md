@@ -1,247 +1,75 @@
 <p align="center">
-  <img src="logo/SnipLite.png" width="88" height="88" alt="SnipLite">
+  <img src="logo/SnipLite.png" width="64" height="64" alt="SnipLite">
 </p>
 <h1 align="center">SnipLite</h1>
-<p align="center">Windows 开源截图工具 · 贴图、标注、长截图、本地 OCR 与 AI 翻译</p>
+<p align="center">Windows 开源截图工具，按 F1 截图，按 F3 贴到桌面。</p>
 <p align="center">
-  <a href="https://github.com/GxDongV/SnipLite/releases/latest"><img src="https://img.shields.io/github/v/release/GxDongV/SnipLite?color=1764DD" alt="GitHub release"></a>
   <a href="https://github.com/GxDongV/SnipLite/stargazers"><img src="https://img.shields.io/github/stars/GxDongV/SnipLite?style=flat&amp;color=E59B18" alt="GitHub 星标数"></a>
   <a href="https://github.com/GxDongV/SnipLite/forks"><img src="https://img.shields.io/github/forks/GxDongV/SnipLite?style=flat&amp;color=596CCB" alt="GitHub forks"></a>
   <a href="https://github.com/GxDongV/SnipLite/releases"><img src="https://img.shields.io/github/downloads/GxDongV/SnipLite/total?color=009B76" alt="所有版本的附件累计下载次数"></a>
 </p>
 <p align="center">
-  <a href="https://github.com/GxDongV/SnipLite/releases/latest"><strong>下载 Windows x64 版</strong></a> · <a href="https://github.com/GxDongV/SnipLite">GxDongV/SnipLite</a> · <a href="https://github.com/GxDongV/SnipLite/issues">问题反馈</a>
+  <a href="https://github.com/GxDongV/SnipLite/releases/latest"><strong>下载 Windows x64 版</strong></a> · <a href="https://github.com/GxDongV/SnipLite">GxDongV/SnipLite</a> · <a href="https://qm.qq.com/q/BTsJrR0pl">QQ 交流群 1136072662</a> · <a href="https://github.com/GxDongV/SnipLite/issues">问题反馈</a>
 </p>
 
 <!-- languages:start -->
 **简体中文** · [English](docs/README.en.md) · [繁體中文](docs/README.zh-TW.md) · [日本語](docs/README.ja.md) · [한국어](docs/README.ko.md) · [Français](docs/README.fr.md) · [Deutsch](docs/README.de.md) · [Español](docs/README.es.md)
 <!-- languages:end -->
 
-按 **F1** 框选屏幕，按 **F3** 把截图钉在其他窗口上方。在截图工具栏点击「译」，就能在原图上看译文。
+<p align="center">
+  <a href="https://www.star-history.com/#GxDongV/SnipLite&amp;Date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date&amp;theme=dark">
+      <img src="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date" width="360" alt="Star 增长曲线">
+    </picture>
+  </a>
+</p>
 
-## AI 截图翻译
+## 核心功能
 
-> **v0.4.0 功能预览**　AI 翻译及下方的翻译快捷键尚未包含在 v0.3.40 中。请在 [Releases](https://github.com/GxDongV/SnipLite/releases) 查看已发布版本。
-
-看英文设置页时，你可以直接在开关旁边读中文。按住「原位」查看英文，松开恢复译文。想把操作步骤发给同事，还能在同一张图上画箭头、加序号。
-
-| 想做什么 | 怎么用 |
-| --- | --- |
-| 看懂菜单和按钮 | 选「原位」，译文按原文区域换行、缩放。导出时保留译文和标注。 |
-| 读长截图或文档 | 切到「对照」，可以通读译文或逐段看双语。鼠标悬停在段落上，原图会高亮对应区域。 |
-| 整理双语笔记 | 分别复制原文、译文或双语内容。对照模式下导出的图片保留原图和标注。 |
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/sniplite-translation-pairs-dark.png">
-  <img src="docs/images/sniplite-translation-pairs.png" alt="SnipLite 对照面板，左侧为英文原文，右侧为中文译文，底部可复制原文、双语或译文" width="900">
-</picture>
-
-### 整页翻译与隐私
-
-- **整页一起翻译**　 本机 OCR 先提取文字，SnipLite 再把选区全文和按阅读顺序编号的段落一次发给模型。模型能结合上下文理解短句，程序按编号把译文放回各自的位置。
-- **切换视图不重复请求**　 原位和对照共用同一份译文。调整选区或更换语言、服务会重新翻译，失败后可手动重试。
-- **截图留在本机**　 使用云端模型时，识别出的全文、段落及语言信息会发送给所选服务，图片、坐标和排版留在本机。敏感内容可选用确实在本机推理的 Ollama 或 LM Studio 模型。
-
-### 第一次使用
-
-1. 在「首选项 → 常规 → 翻译服务」中选择 AI 服务。默认仍为必应网页翻译。
-2. 选择或填写模型，按需输入 API Key，点击「测试翻译」后保存。可选 DeepSeek、OpenAI、千问、智谱 GLM、Kimi、Gemini、Azure OpenAI、Claude 兼容层（实验性）、Ollama、LM Studio 或自定义 OpenAI 兼容接口。
-3. 按 **Ctrl + Alt + T** 框选，或在截图和图片查看器中点击「译」。长截图拼接完成后也能直接翻译。
-
-测试与翻译可能产生服务费用。模型需要支持相应的结构化输出。OCR 误识会影响译文，复杂背景建议切到「对照」核对。
+- **智能选区**　自动识别窗口和控件，滚轮切换选区范围。
+- **AI 翻译** (`Ctrl+Alt+T`)　结合全文翻译，原位看译文或逐段对照，支持本地模型。
+- **长截图**　自动滚动拼接网页和文档，也可手动从中间向上、向下截取，在缩略图上调整保留范围。
+- **[屏幕录制](https://github.com/GxDongV/SnipLite-ScreenRecorder)**　在「首选项 → 插件 → 发现插件」安装录屏插件，框选录制 MP4 或 GIF。
+- **标注与贴图**　用箭头、文字和马赛克标记截图，置顶后可缩放、调透明度。
+- **本地 OCR 与扫码**　在本机识别中英文，拖选即可复制，也能读取二维码。
 
 ## 界面预览
 
-### 截图与涂鸦标注
-
-使用当前程序的工具栏与绘图工具展示标注效果：矩形、椭圆、箭头、画笔、马克笔、可编辑文字与像素马赛克。
-
-![SnipLite 简体中文截图与涂鸦标注界面](docs/images/sniplite-annotation-zh-CN.png)
-
-### 首选项
-
-当前程序的简体中文首选项界面（浅色模式）。
-
-![SnipLite 简体中文首选项界面](docs/images/sniplite-preferences-zh-CN.png)
-
-## 亮点
-
-- **自动长截图**。按 F1 框选正文，再点击长截图图标。插件会自动滚动和拼接，完成后可缩放预览、裁剪、复制、保存或贴图。
-- **屏幕录制**。在「首选项 → 插件 → 发现插件」安装并启用「屏幕录制」。按 F1 框选后，点击截图工具栏插件组的「录制」。支持 MP4、GIF、APNG 和动态 WebP。
-- **截图后直接识别文字**：工具栏内置 OCR，在原图上拖动选字，支持全选、复制，按 Esc 返回标注。中英文日常识别在本机完成，无需 API Key。
-- **二维码结果就地显示**：二维码及常见条码识别结果显示在工具栏下方，点击右侧按钮复制完整内容，长结果支持省略与悬停查看。
-- **步骤标注（v0.4.0 预览）**　 按 `N` 连续标出操作顺序，可选数字、字母或中文数字。截图和图片查看器都能使用。
-- **文字标注可以反复修改**：已有文字可再次点击编辑，定位插入、拖动选字、替换内容，支持字体、字号、粗体与斜体。工字形光标随字号调整，文字框可移动和缩放。
-- **常用标注工具齐全**：矩形、椭圆、多种箭头、画笔、半透明马克笔、像素马赛克与橡皮擦，支持调色、大小调整及撤销、重做。
-- **把参考图贴在桌面上**：图片置顶显示，拖动移动、滚轮缩放、调整透明度；支持隐藏与恢复贴图、贴图分组、缩略图和鼠标穿透，也可将剪贴板文字转成图片。
-- **精细选区与取色**：窗口及可访问控件自动框选、全屏辅助十字线、像素放大镜、RGB / HEX 取色，拖动鼠标可随时自定义截图范围。
-- **八语言界面**：默认跟随 Windows 显示语言，可手动切换英语、简繁中文、日语、韩语、法语、德语和西班牙语，切换后即时生效。
-- **本地识别**　 OCR 和条码识别可离线使用。翻译可以连接本机模型或在线服务。
-
-## 下载与启动
-
-在 [Releases](https://github.com/GxDongV/SnipLite/releases) 选择 Windows x64 版本：
-
-| 版本 | 使用方式 |
-| --- | --- |
-| `single.exe` 单文件版 | 下载一个 EXE 后直接运行 |
-| `setup.exe` 安装版 | 通过向导安装，提供开始菜单快捷方式和卸载入口 |
-| `portable.zip` 解压版 | 完整解压后运行 `SnipLite.exe` |
-
-这三种发布包均包含 .NET 运行时，无需另外安装 .NET。单文件版首次启动会释放原生依赖。项目许可、品牌说明与第三方许可证可在「帮助 → 开源许可证」中离线查看。
-
-当前目标系统最低为 Windows 10 2004（Build 19041）。实际可用性还取决于所用 .NET 运行时与系统组件。增强 OCR 模型随程序附带，首次使用时加载，无需联网下载。
-
-三个版本都自带长截图插件，默认启用。「首选项 → 插件」可管理、安装和更新插件。屏幕录制支持 Windows x64，最低主程序版本和安装包见[录屏插件最新发布页](https://github.com/GxDongV/SnipLite-ScreenRecorder/releases/latest)。[录屏项目说明](https://github.com/GxDongV/SnipLite-ScreenRecorder) · [插件接入规范](docs/PLUGIN_DEVELOPMENT.zh-CN.md)
+| 截图标注 | 屏幕录制 | 长截图 |
+| :---: | :---: | :---: |
+| [![截图标注](docs/images/sniplite-annotation-zh-CN.png)](docs/images/sniplite-annotation-zh-CN.png) | [![屏幕录制](docs/images/sniplite-recording.png)](docs/images/sniplite-recording.png) | [![长截图](docs/images/sniplite-scroll.png)](docs/images/sniplite-scroll.png) |
 
 ## 常用操作
 
-以下为默认绑定，可在「首选项 → 控制」修改全局快捷键。
+| `F1`　截图 | `F3`　置顶贴图 |
+| :--- | :--- |
+| `Ctrl+C`　复制截图 | `Ctrl+S`　另存为 |
+| `Ctrl+Alt+O`　识别文字 | `Ctrl+Alt+Q`　识别二维码 |
 
-| 操作 | 功能 |
-| --- | --- |
-| `F1` | 开始截图 |
-| `F3` | 已有截图选区时直接贴出当前选区，平时贴出剪贴板图片、文字或恢复贴图 |
-| `Ctrl+Alt+T` | 框选屏幕并使用当前服务翻译（v0.4.0 预览） |
-| `Ctrl+Alt+O` | 框选后识别文字，完成后的操作可在首选项中设置 |
-| `Ctrl+Alt+Q` | 框选识别二维码 / 条码，显示可复制结果 |
-| 单击高亮区域 / 拖动鼠标 | 自动选区 / 自定义选区 |
-| 鼠标右键 | 取消当前截图 |
-| `Alt` / `C` | 显示放大镜 / 复制指针处颜色 |
-| `Enter` / `Ctrl+C` | 确认当前截图 / 复制截图 |
-| `Ctrl+S` / `Ctrl+T` | 另存为 / 将选区贴到桌面 |
-| `Ctrl+Z` / `Ctrl+Y` | 撤销 / 重做标注 |
+在「首选项 → 常规 → 显示语言」切换界面语言，支持简繁中文、英语、日语、韩语、法语、德语和西班牙语。
+
+### 截图后直接贴到桌面
+
+按 `F1`，单击高亮的窗口或控件，也可以拖出自定义选区。需要标注时，先画箭头或加文字，再按 `F3` 或 `Ctrl+T` 把选区置顶。按 `Ctrl+C` 复制截图，按 `Ctrl+S` 另存为文件。
 
 ### 输入精确的截图尺寸
 
-按 `F1` 后，智能选取识别到目标时，「宽 × 高」标签会跟随选框更新。单击标签可输入像素宽度和高度。调整时优先保留原选区的左上角，必要时移动选区，使指定尺寸完整落在屏幕范围内。
+按 `F1` 后，单击选框旁的「宽 × 高」标签，分别输入宽度和高度（像素）。例如要截一张 16∶9 的图片，输入 `1280` 和 `720`，确认后即可继续标注或保存。也可以直接选择宽高比，确认后拖动手柄即可等比例调整选区。
 
-在选区外单击会保留当前标注。拖出有效的新选区并松开鼠标后，按 `Ctrl+Z` 可恢复上一个选区及标注。拖动中按 `Esc` 可取消本次操作。
+### 使用贴图
 
-### 长截图回看与裁剪
+- **贴出剪贴板内容**　复制图片或文字后按 `F3`。如果有隐藏的贴图，第一次按 `F3` 会先恢复它们。
+- **调整贴图**　拖动贴图可以移动位置，滚轮缩放，`Ctrl` + 滚轮调整透明度，`Ctrl+0` 恢复原始大小。
 
-点击缩略图可回看已截内容，浅蓝色区域表示当前视野。将鼠标移回原页面即可继续滚动。选区外空间不足时，点击「暂停预览」查看缩略图，点击「继续」收起预览并恢复采集。
+## 讨论与反馈
 
-拖动上下手柄调整保留范围，截图框会放大显示边界附近的像素。将指针停在手柄上滚动，每格微调 1 像素。暂停后，点击手柄并将指针留在缩略图内，也可以按 `↑` 或 `↓` 逐行微调。
+欢迎加入 [GxDongV/SnipLite 交流群（QQ 群号 1136072662）](https://qm.qq.com/q/BTsJrR0pl)，交流使用技巧和功能建议。
 
-向上拖动底部手柄后，新增内容会保留在缓存中。点击「底部已锁定 · 跟随最新」可将新内容纳入导出范围，同时保留顶部裁剪。
-
-完成后，在图像预览工具栏点击裁剪图标，输入顶部和底部要移除的像素数。按 `Ctrl+Z` 逐次撤销裁剪，或点击「恢复原图」返回本次预览打开时的图片。
-
-### 用滚轮框选父元素和子元素
-
-按 `F1` 进入截图。还没确认选区时，把鼠标停在图标或控件上，直接滚动滚轮。向上滚一格选父元素，向下滚一格选光标下的子元素。单击高亮框即可确认选区。按住 `Alt` 滚动滚轮可调整放大镜倍率。
-
-在「首选项 → 截屏 → 行为」中开启「自动检测界面元素」，并在「首选项 → 截屏 → 按键」中保持「禁用鼠标滚轮功能」关闭。
-
-### 标注与识别
-
-选区后通过工具栏使用矩形、椭圆、箭头、画笔、马克笔、文字、马赛克和橡皮擦。
-
-文字工具下，单击已有文字即可继续编辑；按 Enter 提交，Shift+Enter 换行，Esc 取消本轮修改。拖动文字框边缘移动文字，右下角手柄用于缩放。
-
-点击 **OCR** 后按钮保持选中，上方完整工具栏保留，下方另加状态行显示识别进度和划词提示。拖动选字、Ctrl+A 全选、Ctrl+C 复制；状态行「复制文字」复制选中文字，未选字时复制全部结果。再次点击 OCR 或按 Esc 返回编辑，点击其他标注工具可直接退出划词并切换工具。上方复制、保存和贴图按钮继续按截图功能执行。点击 **QR** 查看单行结果，点击「复制」复制完整内容，Esc 收起结果。识别模式中的快捷键优先作用于文字或识别结果。
-
-识别在本机完成，使用本地增强引擎自动识别中英文，不提供引擎或识别语言选项；识别失败时会提示，可再次尝试。界面语言与识别语言相互独立。OCR 划词允许在字符框边缘附近按下鼠标，拖动时吸附最近文字。
-
-点击 **译** 后，选择「原位」或「对照」。首次默认从英语翻译为简体中文，之后记住语言选择。双向箭头可交换语言方向。更换语言会复用识别结果，调整选区后会重新识别和翻译。
-
-翻译时可以继续做标注。按 Esc 可先收起对照面板，再点「对照」即可恢复阅读。网络错误或请求受限时，悬停在状态栏上可查看详情，点击重试图标重新翻译。
-
-原位覆盖按照文字区域周围的背景颜色填充，再将译文缩放排入原区域，适合常见浅色/深色界面和纯色文字背景；复杂图片背景、旋转文字及特别密集的排版可能无法无痕还原背景。原图始终保留，切换显示不会修改源像素。
-
-「首选项 → 常规 → 翻译服务」默认使用必应网页翻译，也可选择 Google、MyMemory 或 Microsoft Azure。必应和 Google 使用各自的网页接口，无需用户配置密钥，网页接口可能限流或变更。选择 Microsoft Azure 时，先填写 Azure Translator 资源的密钥和区域（全局 Translator 资源的区域可留空）。密钥由 Windows 按当前用户加密保存在本机。[微软接入文档](https://learn.microsoft.com/en-us/azure/cognitive-services/translator/quickstart-translator)
-
-MyMemory 无需注册或配置密钥，使用时在翻译栏手动选择源语言。匿名额度为每天 5,000 字符，程序按单次最多 500 个 UTF-8 字节分段，并在额度用尽时提示。[额度说明](https://mymemory.translated.net/doc/usagelimits.php) · [API 文档](https://mymemory.translated.net/doc/spec.php)
-
-首选项设置默认翻译服务。截图后也可以点击翻译栏上的服务名称切换本次截图的服务，程序用已识别的文字重新翻译。
-
-### 打开本地图片
-
-在「首选项 → 常规 → 启动与运行」开启「在图片的『打开方式』中显示 SnipLite」，即可右键点击 PNG、JPG 或 JPEG 图片，选择「打开方式 → SnipLite」。安装版和便携版都支持，默认看图程序保持不变。移动便携版后，请在新位置重新开启此选项。
-
-本地图片和长截图共用预览窗口。点击「裁剪」，从下拉菜单选择自由裁剪、原图比例、常用比例、自定义比例或像素尺寸。拖动边角调整范围，框内拖动可移动，方向键微调。Enter 或双击框内确认，Esc 取消，Ctrl+Z 撤销。
-
-点击 OCR 旁的翻译按钮可选择语言、切换原文与译文或复制文字。原位模式导出译文和标注，对照模式导出原图和标注。
-
-### 贴图
-
-截图选区确定后按 F3，直接将当前选区（包含标注及当前显示的译文）贴到桌面。未打开截图时，F3 可恢复隐藏贴图或贴出新复制的内容。截图、剪贴板图片和文字生成的贴图都进入同一份贴图历史。关闭贴图后，继续按 F3 会按创建时间从新到旧逐张恢复。
-
-复制网页或聊天文字后按 F3，贴图会根据剪贴板中的 HTML 保留段落、列表、粗体、对齐方式和代码缩进。连续的普通网页换行最多留一行空白。需要完整保留纯文本中的空行时，在「首选项 → 贴图 → 转换」勾选「总是忽略 HTML 格式」。这里也可以调整字体、页边距和图片最大宽度。
-
-滚轮缩放时，贴图左上角会短暂显示相对于原图的比例。普通贴图缩放范围为 10%–500%，同时受首选项中的最大窗口尺寸限制。
-
-贴图开启鼠标穿透后，右键单击系统托盘中的 SnipLite 图标，选择「恢复所有贴图鼠标操作」即可关闭全部贴图的穿透。
-
-拖动贴图移动位置，滚轮缩放，Ctrl+滚轮调整透明度，Ctrl+0 恢复原始大小。右键菜单提供复制、保存、识别及贴图管理功能。
-
-## 界面语言
-
-首次启动默认跟随 Windows 显示语言。可在「首选项 → 常规 → 显示语言」选择跟随系统、English、简体中文、繁體中文、日本語、한국어、Français、Deutsch 或 Español，切换后即时生效。未支持的系统语言使用英文，旧版保存的语言选择保持不变。界面语言与 OCR 识别语言、翻译方向相互独立；增强 OCR 仍以中英文日常识别为主。
-
-所有界面语言资源随程序离线附带，不需要下载语言包或调用翻译服务。
-
-## 首选项与数据
-
-界面采用 Windows 11 风格的侧边导航、圆角设置卡片和矢量线条图标，自动跟随 Windows 的浅色 / 深色模式，运行中切换无需重启。默认托盘图标单独跟随任务栏的明暗设置；也可继续选择彩色或自定义图标。
-
-首选项支持主题色、界面字体、放大镜、自动选区、截图动作、贴图行为、保存路径、文件名模板、快捷键与冲突提示等设置，修改后即时保存。
-
-托盘右键 →「帮助」可查看项目来源，并直接点击 GitHub 仓库地址或问题反馈链接；「更新」页提供发布版本入口。
-
-| 数据 | 默认位置 / 行为 |
-| --- | --- |
-| 设置 | `%APPDATA%\SnipLite\settings.json`，可在首选项中迁移 |
-| 应用日志 | `%LOCALAPPDATA%\SnipLite\app.log`，日志级别可配置 |
-| 异常日志 | `%TEMP%\SnipLite\error.log` |
-| 截图文件 | 默认通过复制或手动保存输出，自动保存可在首选项中开启 |
-| 截图及贴图历史 | 当前运行会话内保留，退出后不恢复 |
-
-## 版本对比
-
-v0.3.21 在 v0.3.20 基础上更新了截图选区、标注、OCR、输出和工具栏布局。[v0.3.21 发布说明](docs/releases/0.3.21.md) · [v0.3.20 发布说明](docs/releases/0.3.20.md)
-
-v0.3.19 将长截图和图片处理插件的结果统一到主程序的图像预览。v0.3.20 新增管理员重启。在首选项开启「以管理员身份开机启动」后，确认 Windows 授权即可立即以管理员身份重启，并在以后的 Windows 登录时以管理员身份启动。这适用于任务管理器等管理员窗口处于前台时按 F1 截图的场景。[v0.3.19 发布说明](docs/releases/0.3.19.md)
-
-| 功能 | v0.3.20 | v0.3.21 |
-| --- | --- | --- |
-| 滚轮切换截图目标 | 自动高亮窗口或控件 | 确认选区前，鼠标指向控件，直接上滚选父元素、下滚选子元素。需开启界面元素检测及截图滚轮。 |
-| 拖动时的放大镜 | 自动放大镜在开始拖动框选时隐藏 | 启用自动放大镜后，拖动框选时仍可看见放大镜和当前选区边缘。 |
-| 精确截图尺寸 | 通过托盘的「自定义截屏…」输入位置和尺寸 | 进入截图后可单击「宽 × 高」标签指定像素尺寸，也可在已有选区旁单击标签修改。尺寸弹窗打开时，截图界面保留。 |
-| 标注二次编辑 | 已有文字可重新编辑，图形主要通过撤销后重画 | 在工具栏选中对应工具，再单击已画的同类标注，即可移动、拖手柄缩放，或调整该工具支持的颜色、粗细等样式。箭头可以单独拖动端点。 |
-| 标注删除与克隆 | 提供撤销和重做 | 选中标注后，`Del` 删除，`Ctrl+Shift+C` 复制，`Ctrl+Shift+V` 粘贴，按住 `Ctrl` 拖动可克隆。 |
-| Shift 绘制与缩放 | 矩形和椭圆按自由比例绘制 | 绘制矩形或椭圆时按住 `Shift`，可得到正方形或正圆。对画好的图形拖动角或边手柄时也可按住 `Shift`，松键即恢复自由比例。 |
-| 笔触粗细预览 | 通过工具栏滑块调节粗细 | 拖动滑块时，截图选区中心显示实际尺寸的笔触和「当前值 / 最大值」，单位为像素。松开后预览消失。 |
-| 将剪贴板图片粘贴到文件夹 | 复制图片数据，可粘贴到支持图片的应用 | 在「首选项 → 输出 → 剪贴板」启用「复制图片时同时复制 PNG 文件」后，复制截图或贴图即可在资源管理器中按 `Ctrl+V` 粘贴为 PNG。文件名沿用输出设置的模板。 |
-| 自动保存保留规则 | 自动保存的截图一直保留 | 在「首选项 → 输出 → 文件」可选择全部保留、保留最新 N 张或清理超过 N 天的截图。对应输入框出现在规则右侧，张数和天数的初始值分别为 20 和 30。 |
-| 首选项下拉菜单 | 弹出框比选项行宽时，高亮只覆盖左侧，右下角会出现方边 | 选项的高亮和点击区域覆盖整行，弹出框四角统一使用圆角。 |
-| 截图工具栏排序 | 在布局设置中可显示或隐藏按钮，顺序固定 | 打开「首选项 → 常规 → 布局」，拖动上方预览中的内置按钮或插件按钮，松手后保存新顺序。 |
-| 贴图直接 OCR 划词 | 贴图右键「识别文字」识别整张贴图并复制全文 | 贴图显示后用原图在本机后台识别。识别完成后，从文字上拖动可选字，`Ctrl+C` 复制选中文字。从空白处拖动可移动贴图。没有选中文字时，`Ctrl+C` 复制图片。 |
-| OCR 首尾字高亮 | 字符框估算可能漏掉行首和行尾的部分字形，鼠标需要靠近字中央才命中 | 截图和贴图共用整行边界校正，首字左缘可开始拖选，末字右缘也会被高亮覆盖。 |
-| OCR 像素读取 | 每次识别把位图像素复制到临时数组 | 遇到连续排列的像素行时直接读取位图缓冲区，减少一次临时分配和像素拷贝。 |
-
-自动保存默认全部保留。选择按张数或按天数保留后，清理在每次启动约两分钟后执行一次，范围为新版在当前自动保存目录登记的截图。旧版自动保存的截图会继续保留。
-
-## 问题反馈
-
-欢迎通过 [GitHub Issues](https://github.com/GxDongV/SnipLite/issues) 反馈问题或提出功能建议。反馈时请提供程序版本、Windows 版本、屏幕缩放比例、复现步骤和相关日志；截图可仅保留与问题有关的区域。
+欢迎通过 [GitHub Issues](https://github.com/GxDongV/SnipLite/issues) 反馈问题或提出功能建议。反馈时请提供程序版本、Windows 版本、屏幕缩放比例、复现步骤和相关日志。截图可仅保留与问题有关的区域。
 
 ## 许可证与致谢
 
-当前公开版本采用 [MIT 许可证](LICENSE)。
+从 v0.4.0 起，主程序和内置长截图插件的源码采用 [MPL-2.0](LICENSE)。插件 SDK、示例及 v0.3.40 和更早版本的项目代码继续采用 [MIT](LICENSE-MIT)。详见[许可范围](NOTICE)和[品牌使用说明](TRADEMARK.md)。
 
 二维码与条码解码使用 [ZXing.Net](https://github.com/micjahn/ZXing.Net)，相关依赖声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。增强 OCR 使用 [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR) 与 PP-OCRv6 Small。
-
-SnipLite 与 Snipaste 没有隶属关系；Snipaste 名称及其相关权利归原权利人所有。
-
-## Star 增长记录
-
-顶部的下载量统计所有 GitHub Releases 附件的累计下载次数，包含同一用户的重复下载。
-
-<a href="https://www.star-history.com/#GxDongV/SnipLite&amp;Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date&amp;theme=dark">
-    <img src="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date" width="680" alt="GxDongV/SnipLite · Star 增长记录">
-  </picture>
-</a>
