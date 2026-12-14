@@ -5649,6 +5649,9 @@ internal static partial class Program
         {
             var preferences = Path.Combine(root.FullName, "plugins.json");
             var packages = Path.Combine(root.FullName, "packages");
+            // Exercise the downloaded package even when the same version ships with the host.
+            File.WriteAllText(preferences, System.Text.Json.JsonSerializer.Serialize(
+                new PluginPreferences { BundledScrollCaptureRemoved = true }));
             using var client = live ? null : new HttpClient(new PackageHandler(bytes));
             using (var manager = new PluginManager(new FakeHost(), () => true, preferences, packages))
             {
@@ -5665,9 +5668,10 @@ internal static partial class Program
                     Check(manager.CatalogRecord(entry.Id)?.PendingVersion == entry.Version, "upgrade staged for restart");
             }
             using var restarted = new PluginManager(new FakeHost(), () => true, preferences, packages);
+            restarted.DiscoverBundled(Path.Combine(root.FullName, "bundled"));
             restarted.DiscoverInstalled();
             var record = restarted.CatalogRecord(entry.Id);
-            Check(record?.Manifest?.Version == entry.Version && record.Error.Length == 0,
+            Check(record is { Bundled: false } && record.Manifest?.Version == entry.Version && record.Error.Length == 0,
                 "the installed release still matches the catalog after restart");
             Console.WriteLine($"PASS: {entry.Id} {entry.Version} ({entry.Architecture}), host >= {entry.MinHostVersion}, {hash}");
         }
