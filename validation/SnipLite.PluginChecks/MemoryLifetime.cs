@@ -59,24 +59,24 @@ internal static partial class Program
         trayType.GetField("_settings", CaptureMembers)!.SetValue(context, settings);
         trayType.GetField("_plugins", CaptureMembers)!.SetValue(context, plugins);
         trayType.GetField("_history", CaptureMembers)!.SetValue(context, new CaptureHistory());
-        var opening = typeof(ToolStripDropDown).GetMethod("OnOpening", CaptureMembers)!;
+        var anchor = Cursor.Position;
         try
         {
             foreach (var language in LanguageService.Languages)
             {
                 settings.DisplayLanguage = language.Code;
                 LanguageService.Configure(language.Code);
-                using var menu = (ContextMenuStrip)trayType.GetMethod("BuildMenu", CaptureMembers)!.Invoke(context, null)!;
+                using var menu = (TrayMenu)trayType.GetMethod("BuildMenu", CaptureMembers)!.Invoke(context, null)!;
                 Check(menu.Items.Count == 0, "unopened tray has no allocated command items");
-                var args = new System.ComponentModel.CancelEventArgs(true);
-                opening.Invoke(menu, [args]);
+                menu.ShowAt(anchor);
                 int count = menu.Items.Count;
-                Check(count >= 10 && !args.Cancel && menu.Items[0].Text == UiText.T("截屏"),
+                Check(count >= 10 && menu.Visible && menu.Items[0].Text == UiText.T("截屏"),
                     "first tray opening populates the selected language");
                 var toggle = menu.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == UiText.T("全局快捷键"));
                 Check(!toggle.Checked, "disabled hotkey state on first opening");
                 settings.HotkeysEnabled = true;
-                opening.Invoke(menu, [args]);
+                menu.Close();
+                menu.ShowAt(anchor);
                 Check(toggle.Checked && count == menu.Items.Count, "reopening updates state without duplicates");
                 settings.HotkeysEnabled = false;
             }

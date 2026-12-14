@@ -28,11 +28,19 @@ internal static partial class Program
         Plugin("example/test", "测试插件");
         var s = new AppSettings { DisplayLanguage = "zh-CN" };
         var work = Screen.FromPoint(Cursor.Position).WorkingArea;
+        var secondary = new Rectangle(-1920, -100, 1920, 1040);
+        var size = new Size(450, 480);
+        Check(TrayMenu.PopupLocation(new(-900, 800), size, secondary, 144) == new Point(-1125, 311),
+            "Hidden tray: center above click on a scaled secondary monitor");
+        Check(TrayMenu.PopupLocation(new(-5, 970), size, secondary, 144) == new Point(-450, 460),
+            "Bottom taskbar: keep the menu inside the work area");
+        Check(TrayMenu.PopupLocation(new(-1920, -110), size, secondary, 144) == secondary.Location,
+            "Top taskbar: open below and clamp to the left edge");
         string? last = null;
-        ContextMenuStrip Show(string name)
+        TrayMenu Show(string name)
         {
             var menu = TrayMenu.Create(s, plugins, id => last = id);
-            menu.Show(new Point(work.Left + 100, work.Top + 30));
+            menu.ShowAt(new Point(work.Left + 100, work.Top + 30));
             var until = Environment.TickCount64 + 180;
             do { Application.DoEvents(); Thread.Sleep(5); } while (Environment.TickCount64 < until);
             using var image = new Bitmap(menu.Width, menu.Height);
@@ -58,6 +66,13 @@ internal static partial class Program
                 && !menu.Items.ContainsKey("example/test") && !menu.Items.ContainsKey("translate"), "default commands");
             Check(menu.Items["preferences"]!.Bounds.Top == menu.Items["more"]!.Bounds.Top
                 && menu.Items["crop"]!.Bounds.Top == menu.Items["capture"]!.Bounds.Top, "footer and split buttons share rows");
+            Check(menu.Top > work.Top + 30, $"Open below a click near the top: {menu.Bounds}");
+            menu.Close();
+            var anchor = new Point(work.Left + work.Width / 2, work.Bottom - 48);
+            menu.ShowAt(anchor);
+            Application.DoEvents();
+            Check(menu.Visible && menu.Left + menu.Width / 2 == anchor.X && menu.Bottom < anchor.Y
+                && work.Contains(menu.Bounds), $"Reopen above {anchor}: {menu.Bounds}");
             var split = (ToolStripMenuItem)menu.Items["crop"]!;
             split.ShowDropDown();
             Application.DoEvents();

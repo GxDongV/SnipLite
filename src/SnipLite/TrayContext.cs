@@ -6,7 +6,7 @@ namespace SnipLite;
 internal sealed class TrayContext : ApplicationContext
 {
     private readonly AppSettings _settings;
-    private ContextMenuStrip? _menu;
+    private TrayMenu? _menu;
     // This host probes candidate shortcuts only while preferences is open.
     // Only ResidentContext registers global commands.
     private HotkeyHost? _keyProbe;
@@ -119,7 +119,7 @@ internal sealed class TrayContext : ApplicationContext
                     int.TryParse(sx, out int x) && int.TryParse(sy, out int y) ? new Point(x, y) : Cursor.Position;
                 if (_menu is { } menu)
                 {
-                    menu.Show(position);
+                    menu.ShowAt(position);
                     if (menu.Visible) Win32.SetForegroundWindow(menu.Handle);
                 }
                 break;
@@ -229,7 +229,7 @@ internal sealed class TrayContext : ApplicationContext
         }
     }
 
-    private ContextMenuStrip BuildMenu() => TrayMenu.Create(_settings, _plugins, RunCommand);
+    private TrayMenu BuildMenu() => TrayMenu.Create(_settings, _plugins, RunCommand);
 
     private void RunCommand(string id)
     {

@@ -3,11 +3,54 @@ using SnipLite.Plugins;
 
 namespace SnipLite;
 
-internal static class TrayMenu
+internal sealed class TrayMenu(AppSettings settings, PluginManager plugins, Action<string> run) : ContextMenuStrip
 {
-    internal static ContextMenuStrip Create(AppSettings settings, PluginManager plugins, Action<string> run)
+    private (bool Through, int Dpi, Size Area)? _layout;
+
+    internal void ShowAt(Point anchor)
     {
-        var menu = SnipMenu.Create(settings.CreateInterfaceFont());
+        // Use the original click even if the pointer moved while the worker was waking.
+        var work = Screen.FromPoint(anchor).WorkingArea;
+        // Move the hidden popup to the target monitor before measuring at its DPI.
+        if (!Visible)
+        {
+            Location = anchor;
+            _ = Handle;
+        }
+        var state = (Through: PinForm.HasMouseThrough, Dpi: DeviceDpi, Area: work.Size);
+        if (_layout != state)
+        {
+            SuspendLayout();
+            try
+            {
+                while (Items.Count > 0) Items[0].Dispose();
+                Populate(this, settings, plugins, run, state.Through, state.Area);
+                _layout = state;
+            }
+            finally { ResumeLayout(true); }
+        }
+        if (Items["keys"] is ToolStripMenuItem toggle) toggle.Checked = settings.HotkeysEnabled;
+        Opacity = UiTransition.Enabled ? .86 : 1;
+        // WinForms reuses the Show coordinates after Opening, so measure first.
+        Show(PopupLocation(anchor, Size, work, DeviceDpi));
+    }
+
+    internal static Point PopupLocation(Point anchor, Size size, Rectangle work, int dpi)
+    {
+        int gap = Math.Max(1, (int)Math.Round(6 * dpi / 96f));
+        int x = anchor.X - size.Width / 2;
+        int above = anchor.Y - work.Top;
+        int below = work.Bottom - anchor.Y;
+        int y = above >= size.Height + gap || above >= below
+            ? anchor.Y - gap - size.Height
+            : anchor.Y + gap;
+        return new Point(Math.Clamp(x, work.Left, Math.Max(work.Left, work.Right - size.Width)),
+            Math.Clamp(y, work.Top, Math.Max(work.Top, work.Bottom - size.Height)));
+    }
+
+    internal static TrayMenu Create(AppSettings settings, PluginManager plugins, Action<string> run)
+    {
+        var menu = SnipMenu.Configure(new TrayMenu(settings, plugins, run), settings.CreateInterfaceFont());
         menu.ShowCheckMargin = false;
         menu.ShowItemToolTips = true;
         menu.LayoutStyle = ToolStripLayoutStyle.Flow;
@@ -21,25 +64,6 @@ internal static class TrayMenu
         menu.Disposed += (_, _) => fade.Dispose();
         menu.Opened += (_, _) => fade.Start(120, t => menu.Opacity = .86 + .14 * t);
         menu.Closed += (_, _) => fade.Stop();
-        (bool Through, int Dpi, Size Area)? previous = null;
-        menu.Opening += (_, args) =>
-        {
-            var state = (Through: PinForm.HasMouseThrough, Dpi: menu.DeviceDpi, Area: Screen.FromPoint(Cursor.Position).WorkingArea.Size);
-            if (previous != state)
-            {
-                menu.SuspendLayout();
-                try
-                {
-                    while (menu.Items.Count > 0) menu.Items[0].Dispose();
-                    Populate(menu, settings, plugins, run, state.Through, state.Area);
-                    previous = state;
-                }
-                finally { menu.ResumeLayout(true); }
-            }
-            if (menu.Items["keys"] is ToolStripMenuItem toggle) toggle.Checked = settings.HotkeysEnabled;
-            menu.Opacity = UiTransition.Enabled ? .86 : 1;
-            args.Cancel = false;
-        };
         return menu;
     }
 
