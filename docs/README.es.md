@@ -1,14 +1,24 @@
-# SnipLite
+<p align="center">
+  <img src="../logo/SnipLite.png" width="88" height="88" alt="SnipLite">
+</p>
+<h1 align="center">SnipLite</h1>
+<p align="center">
+  <a href="https://github.com/GxDongV/SnipLite/releases/latest"><img src="https://img.shields.io/github/v/release/GxDongV/SnipLite?color=1764DD" alt="GitHub release"></a>
+  <a href="https://github.com/GxDongV/SnipLite/stargazers"><img src="https://img.shields.io/github/stars/GxDongV/SnipLite?style=flat&amp;color=E59B18" alt="GitHub stars"></a>
+  <a href="https://github.com/GxDongV/SnipLite/forks"><img src="https://img.shields.io/github/forks/GxDongV/SnipLite?style=flat&amp;color=596CCB" alt="GitHub forks"></a>
+  <a href="https://github.com/GxDongV/SnipLite/releases"><img src="https://img.shields.io/github/downloads/GxDongV/SnipLite/total?color=009B76" alt="GitHub release asset downloads"></a>
+</p>
+<p align="center">
+  <a href="https://github.com/GxDongV/SnipLite/releases/latest"><strong>Descargar para Windows x64</strong></a> · <a href="https://github.com/GxDongV/SnipLite">GxDongV/SnipLite</a> · <a href="https://github.com/GxDongV/SnipLite/issues">Informar de un problema</a>
+</p>
 
 <!-- languages:start -->
-[English](../README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · **Español**
+[简体中文](../README.md) · [English](README.en.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · **Español**
 <!-- languages:end -->
 
-**Capturas, anotaciones, imágenes fijadas, OCR, traducción y lectura de códigos QR en una sola herramienta para Windows.**
+Selecciona una zona con **F1** y fija la captura sobre las demás ventanas con **F3**. En la selección puedes añadir anotaciones, extraer texto, traducirlo o leer códigos QR.
 
-SnipLite es una herramienta de capturas para Windows, con una interacción inspirada en Snipaste. Selecciona una zona, añade anotaciones y copia la imagen o fíjala por encima de otras ventanas.
-
-[Código fuente](https://github.com/GxDongV/SnipLite) · [Descargas](https://github.com/GxDongV/SnipLite/releases) · [Informar de un problema](https://github.com/GxDongV/SnipLite/issues)
+**Traducción con IA · avance de la versión 0.4.0** — Selecciona una zona con **Ctrl + Alt + T**. El modelo recibe todo el texto de la página en una sola solicitud. Cambia entre la traducción superpuesta y la vista bilingüe sin repetir la solicitud. Pasa el cursor sobre un párrafo para localizarlo en la captura. Puedes usar DeepSeek, OpenAI o un modelo local con Ollama o LM Studio.
 
 ## Vista previa
 
@@ -62,7 +72,7 @@ Los tres incluyen el entorno de ejecución .NET. La aplicación permanece en la 
 
 Selecciona una zona y pulsa **OCR**; después arrastra sobre el texto reconocido. `Ctrl+A` selecciona todo, `Ctrl+C` copia y `Esc` vuelve a las anotaciones. Los resultados QR aparecen en la fila inferior con un botón de copia a la derecha.
 
-El botón de traducción superpone el texto traducido al original. La fila inferior permite elegir el servicio y los idiomas, y alternar entre original y traducción. Al copiar, guardar o fijar la imagen se utiliza la vista actual.
+La vista superpuesta exporta la traducción con las anotaciones. La vista bilingüe exporta el original anotado.
 
 Pulsa `F3` para fijar la selección. Arrastra una imagen fijada para moverla, usa la rueda para el zoom, `Ctrl` + rueda para la opacidad y `Ctrl+0` para restaurar el tamaño original. El menú contextual ofrece grupos, miniaturas y paso de clics.
 
@@ -85,3 +95,12 @@ Envía problemas y sugerencias a [GitHub Issues](https://github.com/GxDongV/Snip
 [MIT](../LICENSE) · [Licencias de terceros](../THIRD_PARTY_NOTICES.md)
 
 El OCR utiliza SimdPaddleOCR / PP-OCRv6 Small; la lectura de códigos utiliza ZXing.Net. SnipLite no está afiliado a Snipaste.
+
+## Evolución de las estrellas
+
+<a href="https://www.star-history.com/#GxDongV/SnipLite&amp;Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date&amp;theme=dark">
+    <img src="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date" width="680" alt="GxDongV/SnipLite · Evolución de las estrellas">
+  </picture>
+</a>

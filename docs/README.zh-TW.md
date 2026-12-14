@@ -1,16 +1,24 @@
-# SnipLite
+<p align="center">
+  <img src="../logo/SnipLite.png" width="88" height="88" alt="SnipLite">
+</p>
+<h1 align="center">SnipLite</h1>
+<p align="center">
+  <a href="https://github.com/GxDongV/SnipLite/releases/latest"><img src="https://img.shields.io/github/v/release/GxDongV/SnipLite?color=1764DD" alt="GitHub release"></a>
+  <a href="https://github.com/GxDongV/SnipLite/stargazers"><img src="https://img.shields.io/github/stars/GxDongV/SnipLite?style=flat&amp;color=E59B18" alt="GitHub stars"></a>
+  <a href="https://github.com/GxDongV/SnipLite/forks"><img src="https://img.shields.io/github/forks/GxDongV/SnipLite?style=flat&amp;color=596CCB" alt="GitHub forks"></a>
+  <a href="https://github.com/GxDongV/SnipLite/releases"><img src="https://img.shields.io/github/downloads/GxDongV/SnipLite/total?color=009B76" alt="GitHub release asset downloads"></a>
+</p>
+<p align="center">
+  <a href="https://github.com/GxDongV/SnipLite/releases/latest"><strong>下載 Windows x64 版</strong></a> · <a href="https://github.com/GxDongV/SnipLite">GxDongV/SnipLite</a> · <a href="https://github.com/GxDongV/SnipLite/issues">問題回報</a>
+</p>
 
 <!-- languages:start -->
-[English](../README.md) · [简体中文](README.zh-CN.md) · **繁體中文** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Español](README.es.md)
+[简体中文](../README.md) · [English](README.en.md) · **繁體中文** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Español](README.es.md)
 <!-- languages:end -->
 
-**截圖、標注、貼圖、提取文字、翻譯與識別二維碼，在一個托盤小工具裡完成。**
+按 **F1** 框選畫面，再按 **F3** 將截圖釘在視窗上方。選取範圍內可直接標註、擷取文字、翻譯和辨識 QR 碼。
 
-SnipLite 是一款 Windows 截圖與貼圖工具，操作靈感來自 Snipaste。按下快捷鍵，框選屏幕、添加標注，將圖片複製或貼在桌面上；也可以直接從截圖中選取文字、讀取二維碼內容。
-
-Windows · 原生桌面界面 · 本地識別 · MIT
-
-[源代碼](https://github.com/GxDongV/SnipLite) · [問題反饋](https://github.com/GxDongV/SnipLite/issues) · [發布版本](https://github.com/GxDongV/SnipLite/releases)
+**AI 截圖翻譯 · v0.4.0 預覽**　按 **Ctrl + Alt + T** 框選，將辨識出的全文與段落編號一次送給模型。切換「原位」與「對照」會沿用同一份譯文。將滑鼠移到段落上，即可在原圖定位。可選 DeepSeek、OpenAI，或使用 Ollama、LM Studio 的本機模型。
 
 ## 界面預覽
 
@@ -48,7 +56,7 @@ Windows · 原生桌面界面 · 本地識別 · MIT
 | `setup.exe` 安裝版 | 通過向導安裝，提供開始菜單快捷方式和卸載入口 |
 | `portable.zip` 解壓版 | 完整解壓後運行 `SnipLite.exe` |
 
-這三種發布包均包含 .NET 運行時，無需另外安裝 .NET。單文件版首次啟動會釋放原生依賴。MIT 與第三方許可證可在「幫助 → 開源許可證」中離線查看。
+這三種發布包均包含 .NET 運行時，無需另外安裝 .NET。單文件版首次啟動會釋放原生依賴。專案授權、品牌說明與第三方授權可在「幫助 → 開源許可證」中離線查看。
 
 當前目標系統最低為 Windows 10 2004（Build 19041）。實際可用性還取決於所用 .NET 運行時與系統組件。增強 OCR 模型隨程序附帶，首次使用時加載，無需聯網下載。
 
@@ -85,9 +93,9 @@ Windows · 原生桌面界面 · 本地識別 · MIT
 
 識別在本機完成，使用本地增強引擎自動識別中英文，不提供引擎或識別語言選項；識別失敗時會提示，可再次嘗試。介面語言與識別語言相互獨立。OCR 劃詞允許在字符框邊緣附近按下滑鼠，拖動時吸附最近文字。
 
-點擊 **譯** 後按鈕保持選中，自動識別截圖並將譯文覆蓋在原文位置，完整標注工具欄繼續保留。下方只增加一行語言與翻譯狀態欄：首次預設英語 → 中文簡體，之後記住語言選擇；源語言可設為「自動檢測語言」，雙向箭頭交換語言方向，眼睛圖標切換原文/譯文。改變語言復用識別結果，調整選區後重新識別翻譯。
+點擊 **譯** 後可選擇服務和語言。按住「原位」查看原圖，放開即可恢復譯文。
 
-上方的複製截圖、保存與貼圖輸出當前顯示的畫面，新標注顯示在譯文上方；下方複製圖標複製當前原文或譯文的文字。再次點擊「譯」或按 Esc 關閉翻譯並恢復原圖。網路錯誤或請求受限在狀態欄提示，懸停可查看完整說明，點擊重試圖標重新翻譯。
+原位模式匯出譯文與標註，對照模式匯出原圖與標註。
 
 原位覆蓋按照文字區域周圍的背景顏色填充，再將譯文縮放排入原區域，適合常見淺色/深色界面和純色文字背景；復雜圖片背景、旋轉文字及特別密集的排版可能無法無痕還原背景。原圖始終保留，切換顯示不會修改源像素。
 
@@ -97,7 +105,7 @@ MyMemory 無需注冊或配置密鑰，使用時在翻譯欄手動選擇源語�
 
 首選項設置預設翻譯服務。截圖後也可以點擊翻譯欄上的服務名稱切換本次截圖的服務，程序用已識別的文字重新翻譯。
 
-翻譯需要聯網，截圖中識別出的文字發送給所選服務。普通 OCR 在本機運行。
+雲端翻譯會將辨識出的文字送到所選服務。使用本機模型時請確認推論在本機完成。
 
 ### 貼圖
 
@@ -135,6 +143,17 @@ MyMemory 無需注冊或配置密鑰，使用時在翻譯欄手動選擇源語�
 
 ## 許可證與致謝
 
-項目源碼采用 [MIT License](../LICENSE)。二維碼與條碼解碼使用 [ZXing.Net](https://github.com/micjahn/ZXing.Net)，相關依賴聲明見 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。增強 OCR 使用 [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR) 與 PP-OCRv6 Small。
+目前公開版本採用 [MIT 授權條款](../LICENSE)。
+
+二維碼與條碼解碼使用 [ZXing.Net](https://github.com/micjahn/ZXing.Net)，相關依賴聲明見 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。增強 OCR 使用 [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR) 與 PP-OCRv6 Small。
 
 SnipLite 與 Snipaste 沒有隸屬關系；Snipaste 名稱及其相關權利歸原權利人所有。
+
+## Star 成長紀錄
+
+<a href="https://www.star-history.com/#GxDongV/SnipLite&amp;Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date&amp;theme=dark">
+    <img src="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date" width="680" alt="GxDongV/SnipLite · Star 成長紀錄">
+  </picture>
+</a>

@@ -1,14 +1,24 @@
-# SnipLite
+<p align="center">
+  <img src="../logo/SnipLite.png" width="88" height="88" alt="SnipLite">
+</p>
+<h1 align="center">SnipLite</h1>
+<p align="center">
+  <a href="https://github.com/GxDongV/SnipLite/releases/latest"><img src="https://img.shields.io/github/v/release/GxDongV/SnipLite?color=1764DD" alt="GitHub release"></a>
+  <a href="https://github.com/GxDongV/SnipLite/stargazers"><img src="https://img.shields.io/github/stars/GxDongV/SnipLite?style=flat&amp;color=E59B18" alt="GitHub stars"></a>
+  <a href="https://github.com/GxDongV/SnipLite/forks"><img src="https://img.shields.io/github/forks/GxDongV/SnipLite?style=flat&amp;color=596CCB" alt="GitHub forks"></a>
+  <a href="https://github.com/GxDongV/SnipLite/releases"><img src="https://img.shields.io/github/downloads/GxDongV/SnipLite/total?color=009B76" alt="GitHub release asset downloads"></a>
+</p>
+<p align="center">
+  <a href="https://github.com/GxDongV/SnipLite/releases/latest"><strong>Windows x64 다운로드</strong></a> · <a href="https://github.com/GxDongV/SnipLite">GxDongV/SnipLite</a> · <a href="https://github.com/GxDongV/SnipLite/issues">문제 신고</a>
+</p>
 
 <!-- languages:start -->
-[English](../README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · **한국어** · [Français](README.fr.md) · [Deutsch](README.de.md) · [Español](README.es.md)
+[简体中文](../README.md) · [English](README.en.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · **한국어** · [Français](README.fr.md) · [Deutsch](README.de.md) · [Español](README.es.md)
 <!-- languages:end -->
 
-**화면 캡처, 주석, 이미지 고정, OCR, 번역, QR 코드 인식을 하나의 Windows 도구에서 사용하세요.**
+**F1**으로 영역을 선택하고 **F3**으로 캡처 이미지를 다른 창 위에 고정하세요. 선택 영역에서 바로 주석을 달거나 텍스트를 추출하고 번역하거나 QR 코드를 읽을 수 있습니다.
 
-SnipLite는 Windows용 화면 캡처 및 이미지 고정 도구입니다. Snipaste에서 영감을 받은 조작 방식으로 화면 영역을 선택하고, 주석을 추가하고, 복사하거나 다른 창 위에 고정할 수 있습니다.
-
-[소스 코드](https://github.com/GxDongV/SnipLite) · [다운로드](https://github.com/GxDongV/SnipLite/releases) · [문제 보고](https://github.com/GxDongV/SnipLite/issues)
+**AI 번역 · v0.4.0 미리 보기** — **Ctrl + Alt + T**로 영역을 선택하세요. 인식한 텍스트 전체를 한 번에 모델에 보냅니다. 이미지 위 번역과 대조 보기를 전환해도 다시 요청하지 않습니다. 문단에 마우스를 올리면 원본에서 해당 위치가 강조됩니다. DeepSeek, OpenAI 또는 Ollama와 LM Studio의 로컬 모델을 사용할 수 있습니다.
 
 ## 미리 보기
 
@@ -62,7 +72,7 @@ SnipLite는 Windows용 화면 캡처 및 이미지 고정 도구입니다. Snipa
 
 영역을 선택하고 **OCR**을 누른 다음 이미지 위에서 텍스트를 드래그하여 선택하세요. `Ctrl+A`는 전체 선택, `Ctrl+C`는 복사, `Esc`는 주석 편집으로 돌아갑니다. QR 인식 결과는 아래 행에 표시되며 오른쪽 버튼으로 복사할 수 있습니다.
 
-번역 버튼을 누르면 원문 위에 번역문이 표시됩니다. 아래 행에서 서비스와 언어를 선택하고 원문·번역문 보기를 전환할 수 있습니다. 이미지 복사, 저장, 고정에는 현재 표시된 화면이 반영됩니다.
+이미지 위 번역 모드에서는 번역문과 주석을, 대조 모드에서는 원본과 주석을 내보냅니다.
 
 `F3`으로 선택 영역을 고정하세요. 고정 이미지는 드래그로 이동하고, 휠로 확대·축소하고, `Ctrl` + 휠로 투명도를 조절합니다. `Ctrl+0`은 원래 크기로 복원합니다. 오른쪽 클릭 메뉴에서 그룹, 썸네일, 클릭 통과를 설정할 수 있습니다.
 
@@ -85,3 +95,12 @@ OCR, QR 인식, 이미지 처리는 기기에서 수행됩니다. 번역할 때 
 [MIT](../LICENSE) · [타사 라이선스](../THIRD_PARTY_NOTICES.md)
 
 OCR에는 SimdPaddleOCR / PP-OCRv6 Small을, 코드 인식에는 ZXing.Net을 사용합니다. SnipLite는 Snipaste와 제휴 관계가 없습니다.
+
+## 스타 수 변화
+
+<a href="https://www.star-history.com/#GxDongV/SnipLite&amp;Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date&amp;theme=dark">
+    <img src="https://api.star-history.com/svg?repos=GxDongV/SnipLite&amp;type=Date" width="680" alt="GxDongV/SnipLite · 스타 수 변화">
+  </picture>
+</a>

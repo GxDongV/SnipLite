@@ -23,6 +23,8 @@
 
 ## README 语言导航
 
+仓库首页使用简体中文 `README.md`，英文版为 `docs/README.en.md`。旧地址 `docs/README.zh-CN.md` 仅保留导航链接。README 语言选择与 Windows 界面语言相互独立。
+
 `docs/languages.json` 独立管理 README 文档路径与语言名称。各 README 中的 `languages:start` / `languages:end` 标记之间是统一生成的导航，不维护八份手写链接。
 
 ```powershell
