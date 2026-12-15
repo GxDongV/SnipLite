@@ -20,7 +20,7 @@ internal static partial class Program
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            Calls++;
+            Interlocked.Increment(ref Calls);
             var endpoint = Custom ? "https://test.invalid/api/v1/chat/completions" : "https://api.deepseek.com/chat/completions";
             Check(request.RequestUri?.AbsoluteUri == endpoint
                 && request.Method == HttpMethod.Post && request.Headers.Authorization?.ToString() == (Custom ? "Bearer alternate" : "Bearer dummy-secret"),
@@ -156,7 +156,9 @@ internal static partial class Program
                         var fields = Descendants(dialog).ToArray();
                         var key = fields.OfType<TextBox>().Single();
                         var test = fields.OfType<FluentButton>().Single(x => x.Text == "测试翻译");
-                        Check(key.UseSystemPasswordChar && key.Text == "" && test.Enabled == saved, "masked key never refilled");
+                        Check(key.UseSystemPasswordChar, "API key field uses password masking");
+                        Check(key.Text.Length == 0, "saved API key is not inserted into the input");
+                        Check(test.Enabled == saved, $"test enabled only for the saved configuration (saved={saved})");
                         Check(key.PlaceholderText == (saved ? "••••••••••••" : ""), "only saved keys have a fixed mask");
                         using var image = new Bitmap(dialog.ClientSize.Width, dialog.ClientSize.Height);
                         RenderDialog(dialog, image);

@@ -1,5 +1,6 @@
 using SnipLite;
 using SnipLite.Localization;
+using SnipLite.Plugins;
 
 namespace SnipLiteChecks;
 
@@ -11,6 +12,55 @@ internal static partial class Program
         var dc = graphics.GetHdc();
         try { Check(PrintWindow(form.Handle, dc, 3), "render " + form.Name); }
         finally { graphics.ReleaseHdc(dc); }
+    }
+
+    private static void SettingsIcons()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        using var plugins = new PluginManager(new FakeHost(), () => false, Path.Combine(root, "plugins.json"), root);
+        foreach (var (language, dark) in new[] { ("zh-CN", false), ("zh-CN", true), ("en-US", false), ("en-US", true) })
+        {
+            using var theme = AppTheme.Override(dark);
+            var settings = new AppSettings { DisplayLanguage = language, AutoSave = true, SaveDirectory = root };
+            using var form = new PreferencesForm(settings, plugins: plugins, history: new CaptureHistory(root))
+            {
+                HistoryStore = new AutoSavedCaptures(root)
+            };
+            // Exercise the catalog row without starting a network request.
+            typeof(PreferencesForm).GetField("_catalog", CaptureMembers)!.SetValue(form, Array.Empty<CatalogPlugin>());
+            LoadPreferences(form);
+            int[] pages = [3, 2, 3, 3, 2, 2, 1, 1, 2, 2];
+            for (var tab = 0; tab < pages.Length; tab++)
+            for (var page = 0; page < pages[tab]; page++)
+            {
+                form.SelectSubPage(tab, page);
+                CheckRows();
+            }
+            settings.AutoSave = false;
+            form.SelectSubPage(PreferencesForm.HistoryTab, 1);
+            CheckRows();
+
+            void CheckRows()
+            {
+                foreach (var row in Descendants(form).OfType<FluentSettingRow>())
+                {
+                    // Unlabelled button strips and history filters have no icon column.
+                    var title = row.Controls.Cast<Control>().FirstOrDefault(c => c is Label or FluentToggle);
+                    if (title == null || title.Text.Length == 0) continue;
+                    var icon = row.Controls[0];
+                    Check(icon is Panel && icon.Right <= title.Left, "missing icon: " + title.Text);
+                    Check(FluentIcons.HasIcon(icon.Name), "unknown icon: " + icon.Name);
+                    using var image = new Bitmap(icon.Width, icon.Height);
+                    icon.DrawToBitmap(image, icon.ClientRectangle);
+                    var background = image.GetPixel(0, 0);
+                    var ink = 0;
+                    for (var y = 0; y < image.Height; y++)
+                    for (var x = 0; x < image.Width; x++)
+                        if (Math.Abs(image.GetPixel(x, y).R - background.R) > 50) ink++;
+                    Check(ink > 10, "blank icon: " + title.Text);
+                }
+            }
+        }
     }
 
     private static void SettingsUi()
@@ -38,6 +88,28 @@ internal static partial class Program
             bool HasConfig() => Descendants(form).OfType<FluentButton>().Any(b => b.Text == "配置微软密钥");
             Check(!HasConfig(), "Bing has no unrelated configuration");
             SaveWindow(form, "bing-" + mode);
+            if (Descendants(form).OfType<FluentButton>().SingleOrDefault(b => b.Text == "下载增强模型…") is { } getModel)
+            {
+                using var cancelTimer = new System.Windows.Forms.Timer { Interval = 180 };
+                cancelTimer.Tick += (_, _) =>
+                {
+                    cancelTimer.Stop();
+                    var dialog = Application.OpenForms.OfType<FluentDialog>().Single();
+                    try
+                    {
+                        Check(dialog.AcceptButton is Button { Text: "下载安装", Enabled: true } &&
+                            Descendants(dialog).OfType<FluentButton>().Any(b => b.Text == "导入离线包…"),
+                            "Small requires an explicit choice of download or import");
+                        SaveWindow(dialog, "ocr-install-" + mode);
+                    }
+                    finally { dialog.CancelButton!.PerformClick(); }
+                };
+                cancelTimer.Start();
+                getModel.PerformClick();
+                Check(!cancelTimer.Enabled && settings.OcrModel == OcrModelKind.Tiny &&
+                    Descendants(form).Any(b => b.Name == nameof(settings.OcrModel) && b.Text.Contains("Tiny")),
+                    "cancel keeps the original OCR selection");
+            }
             var field = Descendants(form).OfType<FluentButton>().Single(b => b.DropDown && b.AccessibleName == "翻译服务");
             field.PerformClick();
             WaitForPaint();

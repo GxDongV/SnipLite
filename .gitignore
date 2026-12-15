@@ -1,4 +1,6 @@
 # Local references and development notes
+/dev-docs/
+/AGENTS.md
 /.local/
 /.remotion/
 /video/
@@ -7,6 +9,7 @@
 /scripts/test-ocr.ps1
 /docs/OCR_TRANSLATION_PLAN.md
 /logo/SnipLite_*.png
+/logo/concepts/
 
 # Build and publish output
 **/bin/

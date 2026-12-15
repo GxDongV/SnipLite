@@ -87,7 +87,8 @@ internal sealed class FluentInputFrame : UserControl
             var enabled = Enabled && (step < 0 ? _number.Value > _number.Minimum : _number.Value < _number.Maximum);
             if (_hoverStep == step && enabled)
                 FluentDrawing.Surface(e.Graphics, bounds, Px(3), p.Hover);
-            using var pen = new Pen(enabled ? p.Text : p.Disabled, Math.Max(1, DeviceDpi / 96f));
+            var ink = p.HighContrast && _hoverStep == step ? p.OnAccent : p.Text;
+            using var pen = new Pen(enabled ? ink : p.Disabled, Math.Max(1, DeviceDpi / 96f));
             var x = bounds.Left + bounds.Width / 2; var y = bounds.Top + bounds.Height / 2;
             e.Graphics.DrawLine(pen, x - Px(4), y, x + Px(4), y);
             if (step > 0) e.Graphics.DrawLine(pen, x, y - Px(4), x, y + Px(4));
@@ -141,16 +142,24 @@ internal sealed class FluentButton : Button
         var p = AppTheme.Current; var s = DeviceDpi / 96f; var g = e.Graphics;
         g.Clear(BackdropColor?.Invoke() ?? Parent?.BackColor ?? p.Window);
         g.PixelOffsetMode = PixelOffsetMode.Half;
-        var surface = !Enabled ? BackColor : AccentAction && _hover && !Selected
+        var swatch = Tag is "color-swatch";
+        var surface = !Enabled || swatch ? BackColor : AccentAction && _hover && !Selected
             ? (_pressed ? FlatAppearance.MouseDownBackColor : FlatAppearance.MouseOverBackColor)
             : FluentDrawing.ButtonSurface(BackColor, Selected, _hover, _hover && MouseButtons == MouseButtons.Left);
-        var border = Selected ? p.Accent : p.Border;
+        var border = Selected || swatch && _hover ? p.Accent : p.Border;
         var text = DropDown ? FluentChooser.DrawField(g, ClientRectangle, s, surface, border)
             : Rectangle.Inflate(ClientRectangle, -(int)(9 * s), 0);
         if (!DropDown) FluentDrawing.Surface(g, ClientRectangle, 5 * s, surface, border);
         var alignment = TextAlign == ContentAlignment.MiddleLeft ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter;
-        var foreground = p.HighContrast && surface == p.Hover ? p.OnAccent : Selected ? p.Accent : ForeColor;
-        TextRenderer.DrawText(g, Text, Font, text, Enabled ? foreground : p.Disabled,
+        var foreground = swatch ? ForeColor : p.HighContrast && surface == p.Hover ? p.OnAccent : Selected ? p.Accent : ForeColor;
+        // Plugins can request a shared vector icon by key and keep Text as a fallback for older hosts.
+        if (ImageList is null && ImageKey.Length > 0 && FluentIcons.HasIcon(ImageKey))
+        {
+            var side = Math.Min(18 * s, Math.Min(Width, Height));
+            FluentIcons.Draw(g, ImageKey, new RectangleF((Width - side) / 2, (Height - side) / 2, side, side),
+                Enabled ? foreground : p.Disabled);
+        }
+        else TextRenderer.DrawText(g, Text, Font, text, Enabled ? foreground : p.Disabled,
             alignment | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, -4, -4), p.Text, surface);
     }
@@ -312,7 +321,7 @@ internal sealed class FluentToolbarButton : Button
         FluentDrawing.ToolbarButton(g, ClientRectangle, scale, Enabled && Selected, Enabled && _hover,
             Enabled && _hover && _pressed, Focused && ShowFocusCues);
         var color = !Enabled ? p.Disabled : p.HighContrast && highlighted ? p.OnAccent
-            : Selected ? AppTheme.AdaptAccent(Accent) : p.Text;
+            : Selected ? AppTheme.SelectedIcon(Accent) : p.Text;
         var content = ClientRectangle;
         if (_feedback is not null && Enabled)
         {

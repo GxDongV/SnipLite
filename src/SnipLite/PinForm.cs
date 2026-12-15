@@ -187,7 +187,7 @@ internal sealed partial class PinForm : Form
 
     public static bool RestoreLast(AppSettings settings, PluginHostServices previewHost)
     {
-        TrimHistory(settings.HistoryImageLimit);
+        TrimHistory(settings.PinHistoryLimit);
         var entry = History.FirstOrDefault(item => !Open.Any(pin => pin._historyEntry == item));
         if (entry is null) return false;
 
@@ -204,10 +204,10 @@ internal sealed partial class PinForm : Form
 
     private void RecordHistory()
     {
-        if (_historyEntry is not null || _settings.HistoryImageLimit <= 0) return;
+        if (_historyEntry is not null || _settings.PinHistoryLimit <= 0) return;
         _historyEntry = new HistoryEntry(CaptureHistory.Encode(_image)) { Location = _location };
         History.Insert(0, _historyEntry);
-        TrimHistory(_settings.HistoryImageLimit);
+        TrimHistory(_settings.PinHistoryLimit);
     }
 
     internal void ShowBesideExisting()
@@ -432,14 +432,24 @@ internal sealed partial class PinForm : Form
             _textEnd = -1;
             Invalidate();
         }
-        _textAnchor = GetKeyState((int)Keys.Space) >= 0 && _settings.CanSelectPinText(ModifierKeys) ? HitText(e.Location) : -1;
+        BeginPinDrag(e.Location, ModifierKeys);
+    }
+
+    private int SelectableTextAt(Point point, Keys modifiers) =>
+        _settings.CanSelectPinText(modifiers) && GetKeyState((int)Keys.Space) >= 0 && ClientRectangle.Contains(point)
+            ? HitText(point) : -1;
+
+    private void BeginPinDrag(Point point, Keys modifiers)
+    {
+        _textAnchor = SelectableTextAt(point, modifiers);
         if (_textAnchor >= 0)
         {
-            _textDragStart = e.Location;
+            _textDragStart = point;
             _selectingText = true;
             Capture = true;
             return;
         }
+        Cursor = Cursors.Default;
         _dragging = true; _grab = Win32.CursorPosition(); _dragStart = _grab; Capture = true;
     }
     protected override void OnMouseMove(MouseEventArgs e)
@@ -571,6 +581,7 @@ internal sealed partial class PinForm : Form
     }
     protected override void OnKeyDown(KeyEventArgs e)
     {
+        RefreshDragCursor(e.KeyCode);
         if (e.KeyCode == Keys.Escape) { Close(); return; }
         if (e.Control && e.KeyCode == Keys.C)
         {
@@ -588,6 +599,17 @@ internal sealed partial class PinForm : Form
             return;
         }
         base.OnKeyDown(e);
+    }
+    protected override void OnKeyUp(KeyEventArgs e)
+    {
+        RefreshDragCursor(e.KeyCode);
+        base.OnKeyUp(e);
+    }
+
+    private void RefreshDragCursor(Keys key)
+    {
+        if (!Capture && _hotControl == PinControl.None && key is Keys.ControlKey or Keys.ShiftKey or Keys.Menu or Keys.Space)
+            UpdateTextCursor(PointToClient(Cursor.Position));
     }
     private void Reset()
     {
@@ -642,7 +664,7 @@ internal sealed partial class PinForm : Form
         (point.Y + _offset.Y) * (float)_image.Height / _scaledSize.Height), nearest) ?? -1;
 
     private void UpdateTextCursor(Point point) =>
-        Cursor = _settings.CanSelectPinText(ModifierKeys) && ClientRectangle.Contains(point) && HitText(point) >= 0 ? Cursors.IBeam : Cursors.Default;
+        Cursor = SelectableTextAt(point, ModifierKeys) >= 0 ? Cursors.IBeam : Cursors.Default;
 
     private void ExtendTextSelection(Point point)
     {
@@ -676,15 +698,17 @@ internal sealed partial class PinForm : Form
     }
 
     private bool _autoOcrEnabled;
+    private OcrModelKind _pinOcrModel;
     private void ApplyTextPreferences()
     {
-        if (_autoOcrEnabled != _settings.PinAutoOcr)
+        var modelChanged = _pinOcrModel != _settings.OcrModel;
+        if (modelChanged || _autoOcrEnabled != _settings.PinAutoOcr)
         {
+            _pinOcrModel = _settings.OcrModel;
             _autoOcrEnabled = _settings.PinAutoOcr;
-            if (_autoOcrEnabled) _ = RecognizeText(copyAll: false);
-            else
+            if (modelChanged || !_autoOcrEnabled)
             {
-                if (!_copyAllAfterOcr)
+                if (modelChanged || !_copyAllAfterOcr)
                 {
                     _ocrCancellation?.Cancel();
                     _ocrCancellation = null;
@@ -693,6 +717,7 @@ internal sealed partial class PinForm : Form
                 _textAnchor = _textEnd = -1;
                 if (_selectingText) { _selectingText = false; Capture = false; }
             }
+            if (_autoOcrEnabled || _copyAllAfterOcr) _ = RecognizeText(copyAll: false);
         }
         UpdateTextCursor(PointToClient(Cursor.Position));
     }
@@ -713,7 +738,7 @@ internal sealed partial class PinForm : Form
         {
             OcrDocument document;
             using (var snapshot = _image.Clone(new Rectangle(Point.Empty, _image.Size), System.Drawing.Imaging.PixelFormat.Format32bppArgb))
-                document = await Services.RecognizeTextAsync(snapshot, cancellation.Token);
+                document = await Services.RecognizeTextAsync(snapshot, _settings.OcrModel, cancellation.Token);
             if (_resourcesReleased || IsDisposed || cancellation.IsCancellationRequested) return;
             _ocrDocument = document;
             if (!_dragging) UpdateTextCursor(PointToClient(Cursor.Position));

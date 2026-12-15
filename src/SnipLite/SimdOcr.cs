@@ -1,12 +1,13 @@
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using Sdcb.SimdPaddleOCR;
-using Sdcb.SimdPaddleOCR.Models.ChineseV6Small;
+using Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny;
 
 namespace SnipLite;
 
 // Windows is kept only so older settings files that stored it still deserialize; it is never used to pick an engine.
 internal enum OcrEngineKind { SimdPaddle, Windows }
+internal enum OcrModelKind { Tiny = 0, Small = 1 }
 
 /// <summary>A single, lazily loaded offline model, shared by capture and pin OCR.</summary>
 internal static class SimdOcr
@@ -14,6 +15,7 @@ internal static class SimdOcr
     // Run one inference at a time; canceled waiters can leave without loading models.
     private static readonly SemaphoreSlim Gate = new(1, 1);
     private static PaddleOcrAll? _engine;
+    private static OcrModelKind _loadedModel;
     internal static event Action? EngineReleased;
     internal static bool IsBusy => Gate.CurrentCount == 0;
     // Keep the model through a short burst (including consecutive long-image tiles).
@@ -53,7 +55,10 @@ internal static class SimdOcr
         finally { Gate.Release(); }
     }
 
-    public static async Task<OcrDocument> RecognizeAsync(Bitmap source, CancellationToken cancellationToken = default)
+    public static Task<OcrDocument> RecognizeAsync(Bitmap source, OcrModelKind model, CancellationToken cancellationToken = default)
+        => RecognizeAsync(source, model, EnhancedOcrModel.Local, cancellationToken);
+
+    internal static async Task<OcrDocument> RecognizeAsync(Bitmap source, OcrModelKind model, EnhancedOcrModel enhanced, CancellationToken cancellationToken)
     {
         await Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -62,39 +67,47 @@ internal static class SimdOcr
             return await Task.Run(async () =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                _engine ??= await PaddleOcrAll.LoadAsync(ChineseV6SmallModels.Default, new PaddleOcrOptions
+                if (model == OcrModelKind.Small && !enhanced.Installed) model = OcrModelKind.Tiny;
+                // The same gate guards inference, switching and idle disposal.
+                if (_engine is not null && _loadedModel != model)
                 {
-                    LineWorkerCount = 2,
-                    DetIntraOpThreads = Math.Min(Environment.ProcessorCount, 4),
-                    Detector = new() { Backend = OcrBackend.Cpu, MaxPooledSessions = 1 },
-                    Classifier = new() { Backend = OcrBackend.Cpu, MaxPooledSessions = 2 },
-                    Recognizer = new() { Backend = OcrBackend.Cpu, MaxPooledSessions = 2 }
-                }).ConfigureAwait(false);
+                    var previous = _engine;
+                    _engine = null;
+                    previous.Dispose();
+                }
+                if (_engine is null)
+                    (_engine, _loadedModel) = await LoadEngineAsync(model, enhanced, cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
 
                 // Bound exceptionally large selections. Normal screenshots retain their pixels.
                 var scale = Math.Min(1d, Math.Min(4096d / Math.Max(source.Width, source.Height),
                     Math.Sqrt(16_000_000d / ((long)source.Width * source.Height))));
-                if (scale == 1 && source.PixelFormat is PixelFormat.Format32bppArgb or PixelFormat.Format32bppRgb &&
+                // Tiny's detector can fragment tightly cropped single lines. Add vertical context
+                // only for thin strips, then map the boxes back into the original selection.
+                var padding = _loadedModel == OcrModelKind.Tiny && scale == 1 && source.Height <= 48 &&
+                    source.Width >= source.Height * 6 ? 48 : 0;
+                if (padding == 0 && scale == 1 && source.PixelFormat is PixelFormat.Format32bppArgb or PixelFormat.Format32bppRgb &&
                     RunOnBitmap(_engine, source, cancellationToken, requireOpaque: true) is { } direct)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     return ToDocument(direct, source.Size, source.Size);
                 }
 
-                using var bitmap = new Bitmap(Math.Max(1, (int)Math.Round(source.Width * scale)),
-                    Math.Max(1, (int)Math.Round(source.Height * scale)), PixelFormat.Format32bppArgb);
+                var content = new Size(Math.Max(1, (int)Math.Round(source.Width * scale)),
+                    Math.Max(1, (int)Math.Round(source.Height * scale)));
+                using var bitmap = new Bitmap(content.Width, content.Height + 2 * padding, PixelFormat.Format32bppArgb);
                 using (var graphics = Graphics.FromImage(bitmap))
                 {
-                    graphics.Clear(Color.White);
-                    graphics.DrawImage(source, new Rectangle(Point.Empty, bitmap.Size));
+                    var background = padding > 0 ? source.GetPixel(0, 0) : Color.White;
+                    graphics.Clear(background.A == 255 ? background : Color.White);
+                    graphics.DrawImage(source, new Rectangle(new Point(0, padding), content));
                 }
 
                 var result = RunOnBitmap(_engine, bitmap, cancellationToken)!;
                 // Inference is synchronous. Let it finish safely, then
                 // discard canceled results without interrupting its resources.
                 cancellationToken.ThrowIfCancellationRequested();
-                return ToDocument(result, source.Size, bitmap.Size);
+                return ToDocument(result, source.Size, content, padding);
             }, cancellationToken).ConfigureAwait(false);
         }
         finally
@@ -106,6 +119,27 @@ internal static class SimdOcr
             }
             Gate.Release();
         }
+    }
+
+    private static async Task<(PaddleOcrAll, OcrModelKind)> LoadEngineAsync(OcrModelKind model, EnhancedOcrModel enhanced, CancellationToken token)
+    {
+        var options = new PaddleOcrOptions
+        {
+            LineWorkerCount = 2,
+            DetIntraOpThreads = Math.Min(Environment.ProcessorCount, 4),
+            Detector = new() { Backend = OcrBackend.Cpu, MaxPooledSessions = 1 },
+            Classifier = new() { Backend = OcrBackend.Cpu, MaxPooledSessions = 2 },
+            Recognizer = new() { Backend = OcrBackend.Cpu, MaxPooledSessions = 2 }
+        };
+        if (model == OcrModelKind.Small)
+        {
+            try { return (await enhanced.LoadAsync(options, token).ConfigureAwait(false), model); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                AppLog.Write("Enhanced OCR unavailable, using Tiny", ex);
+            }
+        }
+        return (await PaddleOcrAll.LoadAsync(ChineseV6TinyModels.Default, options, token).ConfigureAwait(false), OcrModelKind.Tiny);
     }
 
     private static unsafe PaddleOcrResult? RunOnBitmap(PaddleOcrAll engine, Bitmap bitmap,
@@ -150,7 +184,7 @@ internal static class SimdOcr
         finally { bitmap.UnlockBits(data); }
     }
 
-    internal static OcrDocument ToDocument(PaddleOcrResult result, Size original, Size input)
+    internal static OcrDocument ToDocument(PaddleOcrResult result, Size original, Size input, int padding = 0)
     {
         var characters = new List<RecognizedCharacter>();
         var lineBounds = new List<RectangleF>();
@@ -184,9 +218,9 @@ internal static class SimdOcr
         RectangleF Bounds(float x1, float y1, float x2, float y2, float x3, float y3, float x4, float y4)
         {
             var left = Math.Clamp(Math.Min(Math.Min(x1, x2), Math.Min(x3, x4)) * sx, 0, original.Width);
-            var top = Math.Clamp(Math.Min(Math.Min(y1, y2), Math.Min(y3, y4)) * sy, 0, original.Height);
+            var top = Math.Clamp((Math.Min(Math.Min(y1, y2), Math.Min(y3, y4)) - padding) * sy, 0, original.Height);
             var right = Math.Clamp(Math.Max(Math.Max(x1, x2), Math.Max(x3, x4)) * sx, left, original.Width);
-            var bottom = Math.Clamp(Math.Max(Math.Max(y1, y2), Math.Max(y3, y4)) * sy, top, original.Height);
+            var bottom = Math.Clamp((Math.Max(Math.Max(y1, y2), Math.Max(y3, y4)) - padding) * sy, top, original.Height);
             return RectangleF.FromLTRB(left, top, right, bottom);
         }
     }

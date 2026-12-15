@@ -3,8 +3,7 @@ using System.ComponentModel;
 
 namespace SnipLite.ScrollCapture;
 
-// The controls and artwork belong to this plugin. The host supplies window theme
-// colors through StyleWindow; no reference to the host implementation is needed.
+// The host supplies the theme and shared trim buttons through the plugin UI contracts.
 internal readonly record struct ScrollPalette(Color Window, Color Text, bool Dark, bool HighContrast)
 {
     public static ScrollPalette For(Control control)
@@ -102,7 +101,7 @@ internal sealed class ScrollButton : Button
         g.Clear(palette.Card); g.SmoothingMode = SmoothingMode.AntiAlias;
         var primary = Primary && Enabled;
         var background = primary ? palette.Accent : _hover && Enabled ? palette.Hover : palette.Card;
-        var foreground = !Enabled ? palette.Disabled : primary ? palette.OnAccent : palette.Text;
+        var foreground = !Enabled ? palette.Disabled : primary || palette.HighContrast && _hover ? palette.OnAccent : palette.Text;
         using var path = ScrollDrawing.Rounded(new RectangleF(.5f, .5f, Width - 1, Height - 1), 5 * scale);
         using var fill = new SolidBrush(background); g.FillPath(fill, path);
         using var edge = new Pen(primary ? palette.Accent : palette.Border); g.DrawPath(edge, path);

@@ -2,6 +2,8 @@
 
 本文描述当前开发版本的插件接入流程。插件为 .NET 10 Windows 类库，通过 [公共 SDK](../src/SnipLite.Plugin.Abstractions/PluginContracts.cs) 注册能力。插件代码在 SnipLite 进程内运行，拥有同一 Windows 用户权限。仅安装并启用来源可信的插件。
 
+从主程序 v0.4.0 起，[公共 SDK](../src/SnipLite.Plugin.Abstractions/) 和[水印插件示例](../examples/SnipLite.WatermarkPlugin/) 继续使用 [MIT](../LICENSE-MIT)。内置长截图插件源码适用 [MPL-2.0](../LICENSE)。独立开发的插件可自行选择许可，复用现有代码时请核对[许可范围](../NOTICE)。
+
 ## 1. 创建项目
 
 1. 项目目标为 `net10.0-windows`，使用 WinForms 时设置 `UseWindowsForms=true`，并设置 `EnableDynamicLoading=true` 以生成依赖信息并复制运行依赖。
@@ -50,6 +52,8 @@ example.watermark.snipplugin
 
 插件贡献的 ID 使用和插件 ID 相同的字符约定。同一个插件内所有扩展点共享命名空间，宿主用 `插件ID/贡献ID` 识别命令和保存快捷键。图标由插件提供，应用于插件列表和命令入口。可选图标缺失或解码失败时显示通用插件图标。
 
+插件和命令图标优先自行绘制。使用第三方素材时，核实来源和授权范围，在插件发行包中附上许可要求的声明和许可文件。请勿从其他商业截图软件中提取图标。
+
 ## 3. 注册能力
 
 | 接口 | 注册调用 | 宿主行为 |
@@ -59,16 +63,30 @@ example.watermark.snipplugin
 | `IImageProcessor` | `context.RegisterImageProcessor(processor)` | 从命令入口选图后执行，也可处理预览中的图像。 |
 | `IOutputProvider` | `context.RegisterOutputProvider(provider)` | 从命令入口选图后导出，也可导出预览中的图像。 |
 
-F1 选区中启动插件时，宿主把该物理选区交给插件的下一次 `Host.SelectRegionAsync`。插件可以用 `Host.StyleWindow` 让自己的 WinForms 窗口跟随宿主主题。命令名使用 `PluginText` 提供英文、简体和可选繁体，其他语言使用英文。插件数据写入 `context.DataDirectory`，按需创建目录。
+通过快捷键或菜单启动插件时，`Host.SelectRegionAsync` 和 `Host.SelectImageAsync` 复用 F1 选区界面，遵循用户的智能选取、放大镜和快捷提示设置。单击或拖动松开即确认，宿主跳过标注和自动复制。交互选区至少为 64 × 80 像素，最多 1600 万像素。右键或 Esc 取消后返回 `null`，取消令牌仍按异步接口约定抛出取消异常。
+
+从 F1 选区启动插件时，宿主将已有区域的屏幕物理坐标交给下一次 `Host.SelectRegionAsync`，只使用一次，无需重复框选。插件可以用 `Host.StyleWindow` 让自己的 WinForms 窗口跟随宿主主题。命令名使用 `PluginText` 提供英文、简体和可选繁体，其他语言使用英文。插件数据写入 `context.DataDirectory`，按需创建目录。
 
 需要让用户在命令运行期间继续截图时，可为非模态命令设置 `AllowScreenshotsWhileRunning`。调用 `Host.KeepVisibleDuringScreenshot(form)` 可让指定窗体在打开或重新激活截图编辑器时保持可见，截图编辑器保留焦点。同一插件有多个独立窗体时，请按从下到上的顺序登记。与已登记窗体及其子对话框交互时，截图编辑器保持打开。窗体释放后自动取消登记。插件负责自己的窗体定位和采集行为。
+
+### 设置界面与预览
+
+通过 `context.Host` 检查[公共 SDK](../src/SnipLite.Plugin.Abstractions/PluginContracts.cs) 中的可选接口。根据宿主支持的能力创建控件，保留旧版宿主可用的入口。
+
+| 接口 | 用途 |
+| --- | --- |
+| `IPluginSettingsUi` | 使用宿主的设置导航、设置行、输入框、按钮和开关。控件由父容器负责释放。 |
+| `IPluginVisualSettingsUi` | 用 `CreateSettingsWindow` 创建设置窗口，用 `CreatePreviewGrid` 展示可点选的单选预览卡片。 |
+| `IPluginIconUi` | 调用 `TryDrawIcon` 绘制宿主图标。返回 `false` 时使用插件自己的图标或文字。 |
+
+预览网格的绘制回调接收选项索引、绘图对象、物理像素范围和已过毫秒数。时间为 `-1` 时绘制静态缩略图。宿主负责动画调度和点选，插件在选项变化回调中更新配置。
 
 ## 4. 生命周期与图像所有权
 
 - 交互命令和提供器在 UI 线程开始。CPU 密集计算可交给后台线程。屏幕捕获 `Host.CaptureRegion` 在 UI 线程调用，返回调用方负责释放的位图。
 - 长时操作传播 `CancellationToken`。宿主一次执行一个交互插件任务，停用或退出时会取消任务。停用即时撤下入口，已经加载的程序集在宿主退出时释放。
 - `ICaptureProvider` 和 `IImageProcessor` 返回的 `PluginImage` 交给调用方释放。处理与输出的输入图像由宿主借出，须只读使用。处理结果需要自己的位图。
-- `Host.PreviewImageAsync` 在调用期间借用图像，调用方在任务结束后释放。`SourceBounds` 是物理屏幕中的原始位置，允许负坐标。长图的像素尺寸由 `Image.Size` 表示。
+- `Host.PreviewImageAsync` 在调用期间借用图像，调用方在任务结束后释放。宿主复制借用的图像，显示独立预览后即返回。通过采集或图像处理提供方返回的结果图直接由宿主接管，提供方不得再释放该结果。`SourceBounds` 是物理屏幕中的原始位置，允许负坐标。长图的像素尺寸由 `Image.Size` 表示。
 - 插件退出时释放注册令牌、窗体、位图、计时器和事件订阅。宿主会在初始化失败时撤销已注册的入口。
 
 ## 5. 构建、导入与更新

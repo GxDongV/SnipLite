@@ -23,6 +23,8 @@ internal sealed partial class AppSettings
     public bool KeepResponsive { get; set; } = true;
     // Retained for older profiles that opted out of the extended commands.
     public bool EnhancedTrayMenu { get; set; } = true;
+    public string TrayClickAction { get; set; } = "capture";
+    public string TrayDoubleClickAction { get; set; } = "none";
     public Dictionary<string, bool> TrayMenuVisibility { get; set; } = new(StringComparer.Ordinal);
     public HashSet<string> HiddenToolbarButtons { get; set; } = new(StringComparer.Ordinal);
     public string[] ToolbarButtonOrder { get; set; } = [];
@@ -55,6 +57,12 @@ internal sealed partial class AppSettings
     public bool DisableCursorCapture { get; set; }
     public bool ExitCaptureOnDeactivate { get; set; }
     public int HistoryImageLimit { get; set; } = 20;
+    private int? _pinHistoryLimit;
+    public int PinHistoryLimit
+    {
+        get => _pinHistoryLimit ?? HistoryImageLimit;
+        set => _pinHistoryLimit = value;
+    }
     public string CaptureSound { get; set; } = "";
     public bool SoundOnCopy { get; set; } = false;
     public bool SoundOnSave { get; set; } = false;
@@ -77,7 +85,7 @@ internal sealed partial class AppSettings
     public bool PinDirectTextSelection { get; set; } = true;
     public Keys PinTextModifier { get; set; } = Keys.Control;
     internal bool CanSelectPinText(Keys modifiers) =>
-        modifiers == PinTextModifier || (PinDirectTextSelection && modifiers == Keys.None);
+        modifiers == (PinDirectTextSelection ? Keys.None : PinTextModifier);
 
     // Keep both on-disk keys compatible with previous releases. The UI and capture code use one choice.
     public bool CopyAfterCapture { get; set; } = true;
@@ -157,11 +165,14 @@ internal sealed partial class AppSettings
     }
     private void NormalizePreferences()
     {
+        if (string.IsNullOrWhiteSpace(TrayClickAction)) TrayClickAction = "capture";
+        if (string.IsNullOrWhiteSpace(TrayDoubleClickAction)) TrayDoubleClickAction = "none";
         TrayMenuVisibility = new(TrayMenuVisibility ?? [], StringComparer.Ordinal);
         HiddenToolbarButtons = new(HiddenToolbarButtons ?? [], StringComparer.Ordinal);
         ToolbarButtonOrder = (ToolbarButtonOrder ?? []).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToArray();
         DisplayLanguage = Localization.LanguageService.NormalizePreference(DisplayLanguage);
         if (!Enum.IsDefined(OcrEngine)) OcrEngine = OcrEngineKind.SimdPaddle;
+        if (!Enum.IsDefined(OcrModel)) OcrModel = OcrModelKind.Tiny;
         TranslationSourceLanguage = TranslationLanguages.Normalize(TranslationSourceLanguage, allowAuto: true, "en");
         TranslationTargetLanguage = TranslationLanguages.Normalize(TranslationTargetLanguage, allowAuto: false, "zh-CN");
         // Older versions allowed both boxes to be checked. Exit had priority.
@@ -178,6 +189,7 @@ internal sealed partial class AppSettings
         ThumbnailWidth = Math.Clamp(ThumbnailWidth, 20, 1000);
         ThumbnailHeight = Math.Clamp(ThumbnailHeight, 20, 1000);
         HistoryImageLimit = Math.Clamp(HistoryImageLimit, 0, 100);
+        PinHistoryLimit = Math.Clamp(PinHistoryLimit, 0, 100);
         if (!Enum.IsDefined(AutoSaveRetention)) AutoSaveRetention = AutoSaveRetentionMode.KeepAll;
         AutoSaveKeepCount = Math.Clamp(AutoSaveKeepCount, 1, MaxAutoSaveCount);
         AutoSaveKeepDays = Math.Clamp(AutoSaveKeepDays, 1, MaxAutoSaveDays);

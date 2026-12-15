@@ -367,7 +367,8 @@ internal sealed partial class PreferencesForm : FluentWindow
         BeginInvoke(() =>
         {
             if (IsDisposed) return;
-            if (_selected == PluginsTab || IsLayoutPage || IsTrayMenuPage) ShowTab(_selected);
+            if (_selected == PluginsTab || IsLayoutPage || IsTrayMenuPage || (_selected == ControlTab && !IsHotkeysPage))
+                ShowTab(_selected);
             if (!IsHotkeysPage) return;
             var commands = _plugins?.Commands ?? [];
             if (_pluginHotkeyIds.SequenceEqual(commands.Select(command => command.Id)))
@@ -725,7 +726,12 @@ internal sealed partial class PreferencesForm : FluentWindow
     {
         iconId ??= FluentIcons.ForLabel(label);
         if (iconId is null && pluginIcon is null) return;
-        var icon = new Panel { Bounds = new Rectangle(Px(15), (row.Height - Px(20)) / 2, Px(20), Px(20)), BackColor = AppTheme.Current.Card };
+        var icon = new Panel
+        {
+            Name = iconId ?? "plugin",
+            Bounds = new Rectangle(Px(15), (row.Height - Px(20)) / 2, Px(20), Px(20)),
+            BackColor = AppTheme.Current.Card
+        };
         icon.Paint += (_, e) =>
         {
             if (pluginIcon is not null) Plugins.PluginIcon.Draw(e.Graphics, pluginIcon, icon.ClientRectangle, Ink);

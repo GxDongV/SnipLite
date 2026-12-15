@@ -9,7 +9,7 @@ namespace SnipLite;
 internal sealed class ResidentContext : ApplicationContext
 {
     private readonly HotkeyHost _hotkeys = new();
-    private readonly NotifyIcon _icon = new();
+    private readonly ResidentTrayIcon _icon = new();
     private readonly ThemeMonitor _theme = new();
     private readonly LanguageMonitor _language;
     private readonly CancellationTokenSource _lifetime = new();
@@ -30,18 +30,13 @@ internal sealed class ResidentContext : ApplicationContext
         _language = new LanguageMonitor(RefreshIcon);
         _language.Start();
         AppTheme.Changed += RefreshIcon;
+        _icon.LeftClicked += twice =>
+        {
+            var action = twice ? _settings.TrayDoubleClickAction : _settings.TrayClickAction;
+            if (action != "none") Dispatch("trayClick", action);
+        };
+        _icon.MenuRequested += point => Dispatch("menu", $"{point.X},{point.Y}");
         RefreshIcon();
-        _icon.MouseDoubleClick += (_, e) =>
-        {
-            if (e.Button == MouseButtons.Left) Dispatch(nameof(AppSettings.CaptureHotkey));
-        };
-        _icon.MouseUp += (_, e) =>
-        {
-            if (e.Button != MouseButtons.Right) return;
-            var point = Cursor.Position;
-            Dispatch("menu", $"{point.X},{point.Y}");
-        };
-        _icon.Visible = true;
         _cleanup.Tick += (_, _) =>
         {
             _cleanup.Stop();
@@ -70,10 +65,7 @@ internal sealed class ResidentContext : ApplicationContext
         LanguageService.Configure(_settings.DisplayLanguage);
         AppLog.Level = _settings.LogLevel;
         Toast.Notifications = _settings.ShowToast;
-        var previous = _icon.Icon;
-        _icon.Icon = TrayIcons.Create(_settings);
-        previous?.Dispose();
-        _icon.Text = TrayContext.TrayTip(_settings);
+        _icon.Update(TrayIcons.Create(_settings), TrayContext.TrayTip(_settings));
     }
 
     private void ApplyBindings(Dictionary<string, Keys> keys)
@@ -214,10 +206,7 @@ internal sealed class ResidentContext : ApplicationContext
         _theme.Dispose();
         _language.Dispose();
         _hotkeys.Dispose();
-        var image = _icon.Icon;
-        _icon.Visible = false;
         _icon.Dispose();
-        image?.Dispose();
         ExitThread();
     }
 }

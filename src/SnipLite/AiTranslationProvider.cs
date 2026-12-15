@@ -10,6 +10,9 @@ internal sealed class AiTranslationProvider(AiProvider provider, HttpClient? cli
     Action<string>? diagnostic = null)
     : IPageTranslationProvider
 {
+    private readonly Guid? _draftId = credentials is null ? null : Guid.NewGuid();
+    public Guid ConfigurationId => _draftId ?? provider.Store.ConfigurationId;
+
     public async Task<PageTranslation> TranslatePageAsync(string context, IReadOnlyList<string> texts,
         string source, string target, CancellationToken token)
     {

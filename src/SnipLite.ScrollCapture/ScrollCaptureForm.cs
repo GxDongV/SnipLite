@@ -22,6 +22,8 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
     private readonly ScrollStatus _status = new();
     private readonly ScrollButton _pause = new() { Glyph = "pause" };
     private readonly ScrollButton _undo = new() { Glyph = "undo" };
+    private readonly Button _trimAbove;
+    private readonly Button _trimBelow;
     private readonly ScrollButton _finish = new() { Glyph = "finish", Primary = true };
     private readonly ScrollButton _cancel = new() { Glyph = "close" };
     private readonly ScrollToggle _automatic = new();
@@ -46,6 +48,7 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
     private string? _statusBeforeReview;
     private string _statusMessage = "";
     private bool _paused;
+    private bool _autoStopped;
     private bool _busy;
     private bool _closeRequested;
     private int _generation;
@@ -73,10 +76,13 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
         _cancel.Text = T("Cancel", "取消");
         _automatic.Checked = autoScroll;
         _automatic.Text = T("Auto scroll", "自动滚动", "自動捲動");
-        _automatic.TabIndex = 0; _pause.TabIndex = 1; _undo.TabIndex = 2; _finish.TabIndex = 3; _cancel.TabIndex = 4;
+        _trimAbove = TrimButton(true, T("Remove above selection", "删除选框以上内容", "刪除選框以上內容"));
+        _trimBelow = TrimButton(false, T("Remove below selection", "删除选框以下内容", "刪除選框以下內容"));
+        _automatic.TabIndex = 0; _pause.TabIndex = 1; _undo.TabIndex = 2;
+        _trimAbove.TabIndex = 3; _trimBelow.TabIndex = 4; _finish.TabIndex = 5; _cancel.TabIndex = 6;
         _tips.SetToolTip(_undo, T("Undo last strip", "撤销上一段", "復原上一段"));
         _tips.SetToolTip(_cancel, T("Cancel capture (Esc)", "取消截图（Esc）", "取消截圖（Esc）"));
-        _card.Controls.AddRange(new Control[] { _automatic, _pause, _undo, _finish, _cancel, _status });
+        _card.Controls.AddRange(new Control[] { _automatic, _pause, _undo, _trimAbove, _trimBelow, _finish, _cancel, _status });
         Controls.Add(_card);
         SizeForDpi();
         SetStatus(T("Preparing capture…", "正在准备截图…", "正在準備截圖…"));
@@ -84,6 +90,7 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
         _pause.Click += (_, _) =>
         {
             EndReview();
+            _autoStopped = false;
             _paused = !_paused; _generation++; ResetStability(); _unchangedAttempts = 0;
             if (_paused && _progress is null) UpdateProgress();
             if (!_paused && _progress is not null && _progress.Bounds.IntersectsWith(_region)) CloseProgress();
@@ -106,9 +113,16 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
             _generation++; ResetStability(); _awaitingScroll = false; _unchangedAttempts = 0;
             _waitingForTarget = false; _targetWait.Reset();
             _scroller?.Dispose(); _scroller = null;
+            _scrollIssuedAt = 0;
+            if (!_automatic.Checked && _autoStopped)
+            {
+                _autoStopped = _paused = false;
+                if (_progress?.Bounds.IntersectsWith(_region) == true) CloseProgress();
+            }
+            UpdateButtons();
             if (_store is not null && !_paused && _automatic.Checked)
             {
-                _awaitingScroll = true; _scrollIssuedAt = 0;
+                _awaitingScroll = true;
                 PrepareAutoScroll();
             }
             else if (_store is not null && !_paused)
@@ -123,6 +137,7 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
                 {
                     EndReview();
                     _stepSize.ViewportHeight = _region.Height - _store.FixedEdges.Vertical;
+                    _autoStopped = false;
                     _paused = true; _generation++; ResetStability(); _awaitingScroll = false;
                     _scroller?.Dispose(); _scroller = null; UpdateButtons();
                     UpdateProgress();
@@ -177,13 +192,15 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
         base.OnLayout(e);
         if (_card?.Parent != this) return;
         int Px(int value) => (int)Math.Round(value * DeviceDpi / 96f);
-        var x = Px(12); var gap = Px(8); var y = Px(12); var height = Px(32);
-        var toggleWidth = Px(142);
-        _automatic.Bounds = new Rectangle(x, y, toggleWidth, height); x += toggleWidth + Px(18);
-        var buttonWidth = Math.Max(Px(66), (_card.Width - x - Px(12) - 3 * gap) / 4);
-        foreach (var button in new[] { _pause, _undo, _finish, _cancel })
+        var x = Px(12); var gap = Px(6); var y = Px(12); var height = Px(32);
+        var toggleWidth = Px(124);
+        _automatic.Bounds = new Rectangle(x, y, toggleWidth, height); x += toggleWidth + Px(12);
+        var buttonWidth = Math.Max(Px(66), (_card.Width - x - Px(12) - 5 * gap - 2 * height) / 4);
+        foreach (var button in new Button[] { _pause, _undo, _trimAbove, _trimBelow, _finish, _cancel })
         {
-            button.Bounds = new Rectangle(x, y, buttonWidth, height); x += buttonWidth + gap;
+            var width = button == _trimAbove || button == _trimBelow ? height :
+                button == _pause ? buttonWidth + Px(10) : button == _undo ? buttonWidth - Px(10) : buttonWidth;
+            button.Bounds = new Rectangle(x, y, width, height); x += width + gap;
         }
         _status.Bounds = new Rectangle(Px(12), Px(50), _card.Width - Px(24), _card.Height - Px(54));
     }
@@ -272,6 +289,7 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
             var lastManualSample = _lastManualSample;
             long? wheelElapsed = automatic && _scrollIssuedAt != 0 ? Environment.TickCount64 - _scrollIssuedAt : null;
             var estimatedOffset = automatic ? _stepSize.EstimatedOffset : 0;
+            var referenceTop = store.LiveTop;
             var token = _lifetime.Token;
             var computation = await Task.Run(() =>
             {
@@ -320,6 +338,14 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
                 }
                 if ((alignment.Match.Kind is MatchKind.Forward or MatchKind.Reverse) && alignment.Match.Offset >= sample.Height - edges.Vertical)
                     alignment = new FrameAlignment(new FrameMatch(MatchKind.Uncertain), alignment.Search with { Status = AlignmentStatus.NoCandidates });
+                // After a fast reversal the page can overlap a saved viewport but not the last live frame.
+                if (!automatic && store.Count > 1 && alignment.Match.Kind == MatchKind.Uncertain &&
+                    alignment.Search.Status is not (AlignmentStatus.LowTexture or AlignmentStatus.SizeChanged) &&
+                    store.FindReference(sample, token) is { } recovered)
+                {
+                    referenceTop = recovered.Top;
+                    alignment = recovered.Alignment;
+                }
                 if (alignment.Match.Kind == MatchKind.Uncertain &&
                     alignment.Search.Status is AlignmentStatus.Ambiguous or AlignmentStatus.NearbyUnverified or AlignmentStatus.HighError &&
                     estimatedOffset > 0 && estimatedOffset <= sample.Height - FrameMatcher.MinimumOverlap(sample.Height) &&
@@ -353,7 +379,7 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
                     var writeStarted = Stopwatch.GetTimestamp();
                     var displacement = alignment.Match.Kind == MatchKind.Reverse ? -alignment.Match.Offset : alignment.Match.Offset;
                     var oldHeight = store.Height;
-                    if (!store.Track(frame, computation.Sample, displacement, computation.Edges))
+                    if (!store.Track(frame, computation.Sample, displacement, computation.Edges, referenceTop))
                     {
                         _paused = true;
                         SetStatus(T("Image/cache limit reached. Finish this image to continue.", "已达到图像或缓存上限，请完成当前长图。"));
@@ -384,6 +410,11 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
                     break;
                 case MatchKind.Unchanged:
                     _uncertainFrames = 0;
+                    if (referenceTop != store.LiveTop)
+                    {
+                        store.Track(frame, computation.Sample, 0, computation.Edges, referenceTop);
+                        _progress?.Invalidate();
+                    }
                     if (store.ViewTop != store.LiveTop)
                     {
                         store.MoveView(store.LiveTop);
@@ -394,14 +425,14 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
                         _stepSize.ConfirmPosition();
                         if (++_unchangedAttempts >= 3)
                         {
-                            _paused = true;
+                            _paused = _autoStopped = true;
                             _awaitingScroll = false;
                             _scroller?.Dispose();
                             _scroller = null;
                             if (_progress is null) UpdateProgress();
                             if (_store.Count > 1)
                                 SetStatus(T("Scrolling stopped. Review, resume or finish.", "页面已停止滚动，可回看、继续或完成。", "頁面已停止捲動，可回看、繼續或完成。"));
-                            else SetStatus(T("No scrolling detected. Disable auto scroll and resume to try manual mode.", "未检测到滚动，可取消勾选自动滚动并点击继续，尝试手动模式。"));
+                            else SetStatus(T("No scrolling detected. Turn off auto scroll to scroll manually.", "未检测到滚动，可关闭自动滚动后手动滚动。"));
                         }
                         else _awaitingScroll = false;
                     }
@@ -425,7 +456,7 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
                         IssueScroll(1);
                         break;
                     }
-                    _paused = true;
+                    _paused = _autoStopped = true;
                     _host.Log($"Scroll capture alignment rejected: region={_region}; kind={alignment.Match.Kind}; {alignment.Search}");
                     SetStatus(_automatic.Checked && alignment.Search.Status == AlignmentStatus.LowTexture && _stepSize.EstimatedOffset > 0
                         ? T("Paused · Further scrolling may lose overlap. Scroll back to content with detail.",
@@ -576,7 +607,7 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
             SetStatus(T("Waiting for the target to become available…", "正在等待目标窗口恢复…"));
             return;
         }
-        _waitingForTarget = false; _paused = true;
+        _waitingForTarget = false; _paused = _autoStopped = true;
         _host.Log("Automatic scroll paused: " + _scroller?.Failure);
         UpdateButtons();
         SetStatus(T("Automatic scrolling paused. Restore the target, then resume; you can also use manual mode.", "自动滚动已暂停。请恢复目标窗口后继续，也可关闭自动滚动并手动滚动。"));
@@ -590,8 +621,36 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
         _uncertainFrames = 0;
     }
 
+    private Button TrimButton(bool above, string label)
+    {
+        var fallback = above ? "↑" : "↓";
+        var button = (_host as IPluginSettingsUi)?.CreateSettingsButton(fallback) ?? new Button { Text = fallback };
+        button.AutoSize = false;
+        button.Padding = Padding.Empty;
+        button.Cursor = Cursors.Hand;
+        button.ImageKey = button.Name = above ? "trim-above" : "trim-below";
+        button.AccessibleName = label;
+        _tips.SetToolTip(button, label);
+        button.Click += (_, _) =>
+        {
+            if (_finishing || _store is not { } store || !store.CanTrimView(above)) return;
+            store.Trim(above, above ? store.ViewTop : store.ViewTop + store.FrameHeight);
+            _progress?.Invalidate();
+            UpdateTrimButtons();
+            SetStatus(string.Format(T("Keeping {0:N0} px", "保留 {0:N0} 像素", "保留 {0:N0} 像素"), store.KeepBottom - store.KeepTop));
+        };
+        return button;
+    }
+
+    private void UpdateTrimButtons()
+    {
+        _trimAbove.Enabled = !_finishing && _store?.CanTrimView(true) == true;
+        _trimBelow.Enabled = !_finishing && _store?.CanTrimView(false) == true;
+    }
+
     private void UpdateButtons()
     {
+        UpdateTrimButtons();
         UpdatePauseButton();
         _undo.Enabled = !_busy && !_finishing && _store is { Count: > 1 };
         _finish.Enabled = !_busy && !_finishing && _store is not null;
@@ -623,8 +682,9 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
     private void RequestReview()
     {
         if (_finishing || _store is null || _outline is null || _progress is null) return;
-        // The thumbnail is non-activating. Only explicit, paused edits need keyboard focus.
-        if (_paused && Visible && !ContainsFocus && _progress.TrimRow is not null) Activate();
+        UpdateTrimButtons();
+        // With inactive-window scrolling disabled Windows sends the wheel to the focused owner.
+        if (Visible && !ContainsFocus && _progress.TrimRow is not null && (_paused || _progress.Capture)) Activate();
         if (_statusBeforeReview is null)
         {
             _statusBeforeReview = _statusMessage;
@@ -647,6 +707,7 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
         _reviewPending = false;
         _outline?.ClearRows();
         if (_store is not null) _store.MoveView(_store.LiveTop);
+        UpdateTrimButtons();
         _progress?.Invalidate();
         SetStatus(status);
     }
@@ -741,6 +802,17 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
         if (_busy) { e.Cancel = true; _closeRequested = true; _lifetime.Cancel(); }
         base.OnFormClosing(e);
     }
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        if (!_finishing && _progress is { Enabled: true } preview &&
+            preview.HandleWheel(preview.PointToClient(PointToScreen(e.Location)), e.Delta))
+        {
+            if (e is HandledMouseEventArgs wheel) wheel.Handled = true;
+            return;
+        }
+        base.OnMouseWheel(e);
+    }
+
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         if (_paused && !_finishing && _statusBeforeReview is not null && keyData is Keys.Up or Keys.Down

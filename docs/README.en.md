@@ -94,7 +94,7 @@ Report bugs or suggest features on [GitHub Issues](https://github.com/GxDongV/Sn
 
 From v0.4.0, the app and bundled Scroll Capture source use [MPL-2.0](../LICENSE). The plugin SDK, examples and project code released through v0.3.40 retain the [MIT License](../LICENSE-MIT). See [license scope](../NOTICE) and [brand guidelines](../TRADEMARK.md).
 
-[ZXing.Net](https://github.com/micjahn/ZXing.Net) decodes QR codes and barcodes. Enhanced OCR uses [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR) and PP-OCRv6 Small. See [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) for dependency notices.
+[ZXing.Net](https://github.com/micjahn/ZXing.Net) decodes QR codes and barcodes. Local OCR uses [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR) and PP-OCRv6 Tiny. Enhanced installers also include Small. Other builds can download Small or import it offline. See [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) for dependency notices.
 
 ## Star history
 

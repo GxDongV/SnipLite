@@ -43,7 +43,7 @@ internal sealed partial class CaptureForm
         {
             if (ocr)
             {
-                var document = await Services.RecognizeTextAsync(image, cancellation.Token);
+                var document = await Services.RecognizeTextAsync(image, _settings.OcrModel, cancellation.Token);
                 if (IsDisposed || version != _recognitionVersion) return;
                 _recognitionBusy = false;
                 _ocrDocument = document;

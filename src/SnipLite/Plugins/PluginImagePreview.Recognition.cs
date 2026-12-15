@@ -112,11 +112,13 @@ internal sealed partial class PluginImagePreview
 
     // Adjacent tiles overlap so a line crossing a boundary can be read in full.
     // Each glyph belongs to the tile containing its center in the non-overlapping core.
-    private static async Task<OcrDocument> ReadTextAsync(Bitmap image, CancellationToken token)
+    private async Task<OcrDocument> ReadTextAsync(Bitmap image, CancellationToken token)
     {
         const int stride = 3072;
         const int overlap = 128;
-        if (image.Height <= 4096) return await Services.RecognizeTextAsync(image, token);
+        // Keep one model for the entire image even if preferences change between tiles.
+        var model = _settings.OcrModel;
+        if (image.Height <= 4096) return await Services.RecognizeTextAsync(image, model, token);
         var characters = new List<RecognizedCharacter>();
         for (var y = 0; y < image.Height; y += stride)
         {
@@ -124,7 +126,7 @@ internal sealed partial class PluginImagePreview
             var top = Math.Max(0, y - overlap);
             var bottom = Math.Min(image.Height, y + stride + overlap);
             using var tile = image.Clone(new Rectangle(0, top, image.Width, bottom - top), PixelFormat.Format32bppArgb);
-            var part = await Services.RecognizeTextAsync(tile, token);
+            var part = await Services.RecognizeTextAsync(tile, model, token);
             var first = true;
             foreach (var character in part.Characters)
             {

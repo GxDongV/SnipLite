@@ -20,7 +20,8 @@ internal sealed class BingWebTranslationProvider : ITranslationProvider
     private Session? _session;
     private sealed record Session(string Key, string Token, string Impression, string Instance, DateTimeOffset Expires);
 
-    public async Task<TranslationResult> TranslateAsync(string text, string source, string target, CancellationToken cancellationToken)
+    public async Task<TranslationResult> TranslateAsync(string text, string source, string target, CancellationToken cancellationToken,
+        Action? beforeChunk = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(text)) throw new InvalidOperationException(UiText.T("没有识别到可翻译的文字。"));
@@ -37,6 +38,7 @@ internal sealed class BingWebTranslationProvider : ITranslationProvider
             {
                 if (chunk.Length > 0)
                 {
+                    beforeChunk?.Invoke();
                     var result = await TranslateChunkAsync(session, chunk, source, target, cancellationToken).ConfigureAwait(false);
                     translated.Append(result.Text);
                     detected ??= result.DetectedLanguage;

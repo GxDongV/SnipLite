@@ -433,7 +433,7 @@ internal sealed partial class PluginImagePreview : FluentWindow
             var theme = AppTheme.Current;
             FluentDrawing.ToolbarButton(e.Graphics, bounds, scale, Checked, Selected && Enabled, Pressed);
             var color = !Enabled ? theme.Disabled : theme.HighContrast && (Selected || Checked)
-                ? theme.OnAccent : Checked ? AppTheme.AdaptAccent(bar.Accent) : theme.Text;
+                ? theme.OnAccent : Checked ? AppTheme.SelectedIcon(bar.Accent) : theme.Text;
             FluentIcons.DrawToolbarIcon(e.Graphics, icon, bounds, scale, color);
         }
     }

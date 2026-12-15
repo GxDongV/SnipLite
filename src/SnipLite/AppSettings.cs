@@ -10,6 +10,7 @@ internal sealed partial class AppSettings
     // Legacy OCR settings stay so older config files round-trip; nothing reads them now.
     public string OcrLanguage { get; set; } = "zh-Hans";
     public OcrEngineKind OcrEngine { get; set; } = OcrEngineKind.SimdPaddle;
+    public OcrModelKind OcrModel { get; set; } = EnhancedOcrModel.DefaultModel;
     public string TranslationSourceLanguage { get; set; } = "en";
     public string TranslationTargetLanguage { get; set; } = "zh-CN";
     public TranslationProviderKind TranslationProvider { get; set; } = TranslationProviderKind.Bing;
@@ -89,7 +90,7 @@ internal sealed partial class AppSettings
             backup.RecoveryNotice = "无法读取主配置，已从备份恢复设置。";
             return backup;
         }
-        var defaults = new AppSettings();
+        var defaults = new AppSettings().Normalized();
         if (File.Exists(path) || File.Exists(path + ".bak"))
             defaults.RecoveryNotice = "无法读取配置和备份，正在使用默认设置。";
         return defaults;

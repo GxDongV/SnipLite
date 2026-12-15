@@ -145,7 +145,7 @@ internal static class FluentChooser
 
     internal static void Show(Control owner, Anchor anchor, IReadOnlyList<string> options, int selected,
         Action<int> onChange, int minimumWidth = 0, Action<ContextMenuStrip>? opening = null,
-        Control? header = null, Action<Graphics, Rectangle, int>? drawPreview = null, Func<int>? current = null,
+        Control? header = null, Action<Graphics, Rectangle, int, Color>? drawOption = null, Func<int>? current = null,
         IReadOnlyDictionary<int, string>? groupTitles = null)
     {
         if (!owner.Enabled || options.Count == 0)
@@ -180,12 +180,16 @@ internal static class FluentChooser
 
         var textInset = Px(LeadingInset);
         var trailingInset = Px(TrailingInset);
-        var previewWidth = drawPreview is null ? 0 : Px(66);
-        int textWidth;
-        using (var graphics = owner.CreateGraphics())
-            textWidth = options.Concat(groupTitles?.Values ?? []).Max(option => TextRenderer.MeasureText(graphics, option, list.Font,
-                new Size(int.MaxValue, int.MaxValue), OptionText).Width);
-        var contentWidth = textWidth + textInset + trailingInset + previewWidth;
+        // Graphic options keep their accessible names without reserving space for labels.
+        var contentWidth = 0;
+        if (drawOption is null || groupTitles != null)
+        {
+            using var graphics = owner.CreateGraphics();
+            IEnumerable<string> labels = drawOption is null ? options : [];
+            contentWidth = labels.Concat(groupTitles?.Values ?? []).Select(label => TextRenderer.MeasureText(
+                graphics, label, list.Font, new Size(int.MaxValue, int.MaxValue), OptionText).Width)
+                .DefaultIfEmpty().Max() + textInset + trailingInset;
+        }
         list.DrawItem += (_, e) =>
         {
             if (e.Index < 0 || e.Bounds.IsEmpty) return;
@@ -211,20 +215,24 @@ internal static class FluentChooser
             var highlighted = e.Index == list.HighlightedIndex;
             if (highlighted) SnipMenuRenderer.DrawHighlight(graphics, row, scale);
             var textColor = palette.HighContrast && highlighted ? palette.OnAccent : palette.Text;
-            if (e.Index == (current?.Invoke() ?? selected))
+            var isCurrent = e.Index == (current?.Invoke() ?? selected);
+            var marker = palette.HighContrast ? textColor : palette.Accent;
+            if (isCurrent)
                 SnipMenuRenderer.DrawTick(graphics, row.Left + Px(12), row.Top + row.Height / 2,
-                    Px(4), palette.HighContrast ? textColor : null);
+                    Px(4), marker);
 
-            var textBounds = Rectangle.FromLTRB(row.Left + textInset, row.Top,
-                Math.Max(row.Left + textInset, row.Right - previewWidth - trailingInset), row.Bottom);
-            TextRenderer.DrawText(graphics, options[e.Index], list.Font, textBounds, textColor,
-                OptionText | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis
-                | TextFormatFlags.PreserveGraphicsTranslateTransform);
-            if (drawPreview is not null)
+            if (drawOption is not null)
             {
-                var previewBounds = new Rectangle(row.Right - previewWidth, row.Top,
-                    previewWidth - Px(12), row.Height);
-                if (previewBounds.Left >= row.Left + textInset) drawPreview(graphics, previewBounds, e.Index);
+                var preview = Rectangle.Inflate(row, -textInset, 0);
+                if (preview.Width > 0) drawOption(graphics, preview, e.Index, isCurrent ? marker : textColor);
+            }
+            else
+            {
+                var textBounds = Rectangle.FromLTRB(row.Left + textInset, row.Top,
+                    Math.Max(row.Left + textInset, row.Right - trailingInset), row.Bottom);
+                TextRenderer.DrawText(graphics, options[e.Index], list.Font, textBounds, textColor,
+                    OptionText | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis
+                    | TextFormatFlags.PreserveGraphicsTranslateTransform);
             }
             buffer.Render();
         };

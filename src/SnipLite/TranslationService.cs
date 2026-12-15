@@ -104,7 +104,10 @@ internal static class TranslationProviders
 
 internal interface ITranslationProvider
 {
-    Task<TranslationResult> TranslateAsync(string text, string source, string target, CancellationToken cancellationToken);
+    // A new identity on configuration changes isolates results without retaining credentials.
+    Guid ConfigurationId => Guid.Empty;
+    Task<TranslationResult> TranslateAsync(string text, string source, string target, CancellationToken cancellationToken,
+        Action? beforeChunk = null);
 }
 
 /// <summary>Google's public web endpoint, not the credentialed Cloud Translation API.</summary>
@@ -117,7 +120,8 @@ internal sealed class GooglePublicTranslationProvider : ITranslationProvider
     private readonly HttpClient _client;
     public GooglePublicTranslationProvider(HttpClient? client = null) => _client = client ?? SharedClient;
 
-    public async Task<TranslationResult> TranslateAsync(string text, string source, string target, CancellationToken cancellationToken)
+    public async Task<TranslationResult> TranslateAsync(string text, string source, string target, CancellationToken cancellationToken,
+        Action? beforeChunk = null)
     {
         if (string.IsNullOrWhiteSpace(text)) throw new InvalidOperationException(UiText.T("没有识别到可翻译的文字，请调整选区后重试。"));
         source = TranslationLanguages.Normalize(source, true, "en");
@@ -131,6 +135,7 @@ internal sealed class GooglePublicTranslationProvider : ITranslationProvider
             foreach (var (chunk, separator) in TranslationChunks.SplitText(text))
             {
                 if (string.IsNullOrWhiteSpace(chunk)) { translated.Append(separator); continue; }
+                beforeChunk?.Invoke();
                 var url = "https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&ie=UTF-8&oe=UTF-8"
                     + $"&sl={Uri.EscapeDataString(source)}&tl={Uri.EscapeDataString(target)}&q={Uri.EscapeDataString(chunk)}";
                 using var response = await _client.GetAsync(url, cancellationToken).ConfigureAwait(false);

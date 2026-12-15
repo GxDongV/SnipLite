@@ -8,9 +8,9 @@ namespace SnipLite;
 internal static partial class Services
 {
     /// <summary>Local OCR; failures are logged and rethrown, while user cancellation propagates without error logging.</summary>
-    public static async Task<OcrDocument> RecognizeTextAsync(Bitmap bitmap, CancellationToken cancellationToken = default)
+    public static async Task<OcrDocument> RecognizeTextAsync(Bitmap bitmap, OcrModelKind model, CancellationToken cancellationToken = default)
     {
-        try { return await SimdOcr.RecognizeAsync(bitmap, cancellationToken).ConfigureAwait(false); }
+        try { return await SimdOcr.RecognizeAsync(bitmap, model, cancellationToken).ConfigureAwait(false); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {

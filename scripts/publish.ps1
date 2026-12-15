@@ -1,13 +1,15 @@
-param([switch]$SelfContained, [switch]$SingleFile, [string]$OutputRoot)
+param([switch]$SelfContained, [switch]$SingleFile, [string]$OutputRoot, [switch]$SharedSingle)
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $project = Join-Path $projectRoot 'src\SnipLite\SnipLite.csproj'
-$flavor = if ($SingleFile) { 'single-file' } elseif ($SelfContained) { 'self-contained' } else { 'framework-dependent' }
+if ($SharedSingle -and ($SelfContained -or $SingleFile)) { throw 'Choose one publish mode.' }
+$flavor = if ($SharedSingle) { 'shared-single' } elseif ($SingleFile) { 'single-file' } elseif ($SelfContained) { 'self-contained' } else { 'framework-dependent' }
 $buildRoot = if ($OutputRoot) { [IO.Path]::GetFullPath($OutputRoot) } else { Join-Path $projectRoot 'artifacts' }
 $output = Join-Path $buildRoot "publish\win-x64\$flavor"
 $contained = if ($SelfContained -or $SingleFile) { 'true' } else { 'false' }
-$single = if ($SingleFile) { 'true' } else { 'false' }
+$single = if ($SingleFile -or $SharedSingle) { 'true' } else { 'false' }
+$compress = if ($SingleFile) { 'true' } else { 'false' }
 
 # dotnet publish does not remove obsolete dependencies from an existing directory.
 # Only clear this script's fixed publish leaf, never the supplied output root.
@@ -19,7 +21,7 @@ if (Test-Path -LiteralPath $output) {
     Remove-Item -LiteralPath $existing.FullName -Recurse -Force
 }
 
-dotnet publish $project -c Release -r win-x64 --self-contained $contained -p:PublishSingleFile=$single -p:IncludeNativeLibrariesForSelfExtract=$single -p:EnableCompressionInSingleFile=$single -p:PublishTrimmed=false -p:DebugType=None -o $output --nologo
+dotnet publish $project -c Release -r win-x64 --self-contained $contained -p:PublishSingleFile=$single -p:IncludeNativeLibrariesForSelfExtract=$single -p:EnableCompressionInSingleFile=$compress -p:PublishTrimmed=false -p:DebugType=None -o $output --nologo
 if ($LASTEXITCODE -ne 0) { throw "Publish failed with exit code $LASTEXITCODE." }
 foreach ($name in @('LICENSE', 'LICENSE-MIT', 'NOTICE', 'TRADEMARK.md', 'THIRD_PARTY_NOTICES.md')) {
     Copy-Item -LiteralPath (Join-Path $projectRoot $name) -Destination $output

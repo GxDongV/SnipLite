@@ -313,8 +313,8 @@ internal sealed partial class PluginImagePreview
         _textBox = new TextBox
         {
             Multiline = true, AcceptsReturn = true, WordWrap = false, Text = existing?.Text ?? "",
-            BorderStyle = BorderStyle.FixedSingle, ForeColor = Bar.Color,
-            BackColor = Bar.Color.GetBrightness() > .7 ? Color.FromArgb(45, 45, 45) : Color.White
+            BorderStyle = BorderStyle.FixedSingle, Tag = "annotation-text", ForeColor = Bar.Color,
+            BackColor = AppTheme.ContrastingTone(Bar.Color)
         };
         Controls.Add(_textBox);
         _textBox.BringToFront();

@@ -80,7 +80,7 @@ Signalez un problème ou suggérez une fonctionnalité sur [GitHub Issues](https
 
 À partir de la v0.4.0, le code source de l’application et du module de capture avec défilement est sous [MPL-2.0](../LICENSE). Le SDK, les exemples et le code publié jusqu’à la v0.3.40 incluse restent sous [MIT](../LICENSE-MIT). Voir le [périmètre des licences](../NOTICE) et les [règles de marque](../TRADEMARK.md).
 
-SnipLite utilise [ZXing.Net](https://github.com/micjahn/ZXing.Net) pour les codes QR et les codes-barres, ainsi que [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR) et PP-OCRv6 Small pour l’OCR amélioré. Voir [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) pour les dépendances.
+SnipLite utilise [ZXing.Net](https://github.com/micjahn/ZXing.Net) pour les codes QR et les codes-barres, ainsi que [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR) et PP-OCRv6 Tiny pour l’OCR local. Le modèle Small est disponible en téléchargement facultatif. Voir [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) pour les dépendances.
 
 ## Évolution des étoiles
 

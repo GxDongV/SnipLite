@@ -36,6 +36,18 @@ internal static class AppTheme
         return Color.FromArgb(color.R + (255 - color.R) / 2, color.G + (255 - color.G) / 2, color.B + (255 - color.B) / 2);
     }
 
+    // When one color is user content, only change its counterpart.
+    internal static Color ContrastingTone(Color color) =>
+        ContrastRatio(color, Color.Black) >= ContrastRatio(color, Color.White) ? Color.Black : Color.White;
+
+    internal static Color SelectedIcon(Color accent)
+    {
+        var palette = Current;
+        if (palette.HighContrast) return palette.OnAccent;
+        var ink = AdaptAccent(accent);
+        return ContrastRatio(ink, palette.AccentSoft) >= 3 ? ink : palette.Accent;
+    }
+
     internal static (Color Background, Color Foreground) AccentButtonColors(Color accent)
     {
         var palette = Current;
@@ -103,9 +115,9 @@ internal static class AppTheme
     public static void Apply(Control control)
     {
         var p = Current;
-        var swatch = control.Tag as string == "color-swatch";
-        if (!swatch) control.ForeColor = control.AccessibleRole == AccessibleRole.Alert ? p.ErrorText : p.Text;
-        if (!swatch) control.BackColor = control switch
+        var customColors = control.Tag is "color-swatch" or "annotation-text";
+        if (!customColors) control.ForeColor = control.AccessibleRole == AccessibleRole.Alert ? p.ErrorText : p.Text;
+        if (!customColors) control.BackColor = control switch
         {
             FluentCard => p.Card,
             FluentInputFrame => p.Field,
@@ -116,7 +128,7 @@ internal static class AppTheme
             _ when control.Parent is FluentCard or TableLayoutPanel { Parent: FluentCard } => p.Card,
             _ => p.Window
         };
-        if (control is LinkLabel link) link.LinkColor = link.ActiveLinkColor = link.VisitedLinkColor = p.Accent;
+        if (control is LinkLabel link) link.LinkColor = link.ActiveLinkColor = link.VisitedLinkColor = p.HighContrast ? p.Text : p.Accent;
         if (control is Button button)
         {
             button.FlatAppearance.BorderColor = p.Border;

@@ -220,7 +220,8 @@ internal sealed class TrayMenu(AppSettings settings, PluginManager plugins, Acti
             if (Pressed || progress > 0)
                 FluentDrawing.Surface(g, Rectangle.Inflate(rect, -1, -1), 6 * scale,
                     Pressed ? p.AccentSoft : Color.FromArgb((int)(255 * progress), p.Hover));
-            var ink = Name == "exit" && Selected ? p.ErrorText : p.Text;
+            var ink = p.HighContrast ? (Pressed || progress > .5 ? p.OnAccent : p.Text)
+                : Name == "exit" && Selected ? p.ErrorText : p.Text;
             var center = new Point(Width / 2, Height / 2);
             if (Compact)
             {
@@ -242,7 +243,7 @@ internal sealed class TrayMenu(AppSettings settings, PluginManager plugins, Acti
             }
             var icon = new Rectangle(Px(11), (Height - Px(18)) / 2, Px(18), Px(18));
             if (_command.Artwork is { } image) PluginIcon.Draw(g, image, icon, ink);
-            else FluentIcons.Draw(g, _command.Icon, icon, Selected || Name is "capture" or "pin" ? p.Accent : ink);
+            else FluentIcons.Draw(g, _command.Icon, icon, !p.HighContrast && (Selected || Name is "capture" or "pin") ? p.Accent : ink);
             const TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
                 TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
             var text = Rectangle.FromLTRB(Px(40), 0, Width - Px(11), Height);
@@ -259,7 +260,7 @@ internal sealed class TrayMenu(AppSettings settings, PluginManager plugins, Acti
             else if (ShortcutKeyDisplayString is { Length: > 0 } shortcut)
             {
                 var w = Math.Min(text.Width / 2, TextRenderer.MeasureText(shortcut, Font).Width);
-                TextRenderer.DrawText(g, shortcut, Font, new Rectangle(text.Right - w, 0, w, Height), p.Muted, flags | TextFormatFlags.Right);
+                TextRenderer.DrawText(g, shortcut, Font, new Rectangle(text.Right - w, 0, w, Height), p.HighContrast ? ink : p.Muted, flags | TextFormatFlags.Right);
                 text.Width -= w + Px(8);
             }
             TextRenderer.DrawText(g, Text, Font, text, ink, flags);
