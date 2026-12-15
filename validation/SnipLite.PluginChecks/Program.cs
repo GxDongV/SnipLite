@@ -1650,6 +1650,7 @@ internal static partial class Program
         var rowInsets = (int)Math.Round(26 * panel.DeviceDpi / 96f) + (int)Math.Round(5 * panel.DeviceDpi / 96f);
         Check(list.GetItemRectangle(list.TopIndex).Width >= widestOption + rowInsets,
             "the shared dropdown fits the longest localized option beside the scrollbar");
+        CheckLanguageHover(list, panel);
         var top = list!.TopIndex;
         SendLanguageListMessage(list.Handle, 0x020A, new IntPtr(-120 << 16), IntPtr.Zero);
         Check(list.TopIndex > top && panel.SourceLanguage == "en", "wheel scroll leaves the current language selected");
@@ -1663,6 +1664,30 @@ internal static partial class Program
         var target = (ListBox)((ToolStripControlHost)popup!.Items[0]).Control;
         CloseChooser(target, Keys.Escape);
         Check(!popup.Visible && panel.TargetLanguage == "zh-CN", "Escape keeps the selected target language");
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool GetUpdateRect(IntPtr window, out Win32.RECT rectangle, bool erase);
+
+    private static void CheckLanguageHover(ListBox list, TranslationPanel panel)
+    {
+        var selected = list.SelectedIndex;
+        var language = panel.SourceLanguage;
+        var first = list.GetItemRectangle(list.TopIndex + 1);
+        var second = list.GetItemRectangle(list.TopIndex + 2);
+        void Hover(Rectangle row, int x) => SendLanguageListMessage(list.Handle, 0x0200, IntPtr.Zero,
+            new IntPtr(((row.Top + row.Height / 2) << 16) | x));
+
+        Hover(first, 10);
+        list.Update();
+        Hover(first, 12);
+        Check(!GetUpdateRect(list.Handle, out _, false), "moving inside one language row does not repaint the list");
+        Hover(second, 12);
+        Check(GetUpdateRect(list.Handle, out var dirty, false) && dirty.Top == first.Top && dirty.Bottom == second.Bottom,
+            "hovering another language repaints only the previous and current rows");
+        Check(list.SelectedIndex == selected && panel.SourceLanguage == language,
+            "hovering a language preserves keyboard selection and does not commit a translation change");
+        SendLanguageListMessage(list.Handle, 0x02A3, IntPtr.Zero, IntPtr.Zero); // WM_MOUSELEAVE
     }
 
     private static void CheckDropdownSpacing(Button owner, ContextMenuStrip popup, ListBox list)
