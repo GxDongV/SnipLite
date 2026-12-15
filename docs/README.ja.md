@@ -25,7 +25,7 @@
 
 ## クイックスタート
 
-1. [**Windows x64 版をダウンロード**](https://github.com/GxDongV/SnipLite/releases/latest) · 直接実行するには <code>single.exe</code>、インストールするには <code>setup.exe</code> を選びます。<code>portable.zip</code> はすべて展開して <code>SnipLite.exe</code> を実行します。
+1. [**Windows x64 版をダウンロード**](https://github.com/GxDongV/SnipLite/releases/latest) · 通常は <code>setup.exe</code> を選んでください。ファイル名に <code>enhanced</code> が付く版には強化版 OCR が含まれ、<code>offline</code> が付く版では .NET をオフラインでインストールできます。
 2. <kbd>F1</kbd> を押してウィンドウにカーソルを合わせ、ホイールで範囲を調整してクリックします。ドラッグでも選択できます。
 3. <kbd>F3</kbd> でピン留めし、左上のペンをクリックして編集します。
 

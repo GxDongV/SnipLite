@@ -25,7 +25,7 @@
 
 ## Quick start
 
-1. [**Download for Windows x64**](https://github.com/GxDongV/SnipLite/releases/latest) · Choose <code>single.exe</code> to run directly or <code>setup.exe</code> for the installer. For <code>portable.zip</code>, extract the entire archive and run <code>SnipLite.exe</code>.
+1. [**Download for Windows x64**](https://github.com/GxDongV/SnipLite/releases/latest) · Choose <code>setup.exe</code> for everyday use. Installers with <code>enhanced</code> include enhanced OCR. Those with <code>offline</code> can install .NET without internet access.
 2. Press <kbd>F1</kbd>, point at a window or control, scroll to adjust the selection and click to confirm. You can also drag to select a region.
 3. Press <kbd>F3</kbd> to pin the selection. Click the pen in the upper-left corner to edit the pin.
 

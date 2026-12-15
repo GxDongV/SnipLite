@@ -25,7 +25,7 @@
 
 ## 빠른 시작
 
-1. [**Windows x64 다운로드**](https://github.com/GxDongV/SnipLite/releases/latest) · 바로 실행하려면 <code>single.exe</code>, 설치하려면 <code>setup.exe</code>를 선택하세요. <code>portable.zip</code>은 모두 압축 해제한 후 <code>SnipLite.exe</code>를 실행하세요.
+1. [**Windows x64 다운로드**](https://github.com/GxDongV/SnipLite/releases/latest) · 일반적으로 <code>setup.exe</code>를 권장합니다. 파일 이름에 <code>enhanced</code>가 있으면 향상된 OCR이 포함되며 <code>offline</code>이 있으면 인터넷 연결 없이 .NET을 설치할 수 있습니다.
 2. <kbd>F1</kbd>을 누르고 창 위에서 휠로 범위를 조절한 후 클릭하세요. 드래그로 직접 선택할 수도 있습니다.
 3. <kbd>F3</kbd>으로 고정하고 왼쪽 위의 펜을 클릭해 편집하세요.
 

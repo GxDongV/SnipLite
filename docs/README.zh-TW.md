@@ -25,7 +25,7 @@
 
 ## 快速開始
 
-1. [**下載 Windows x64 版**](https://github.com/GxDongV/SnipLite/releases/latest) · 直接執行請選 <code>single.exe</code>，安裝精靈請選 <code>setup.exe</code>。下載 <code>portable.zip</code> 後，請完整解壓縮並執行 <code>SnipLite.exe</code>。
+1. [**下載 Windows x64 版**](https://github.com/GxDongV/SnipLite/releases/latest) · 建議選用 <code>setup.exe</code>。檔名含 <code>enhanced</code> 的安裝程式已內建增強型 OCR，含 <code>offline</code> 的版本可離線安裝 .NET。
 2. 按 <kbd>F1</kbd> 指向視窗或控制項，滾動滑鼠滾輪調整範圍，按一下確認。也可以直接拖曳選取。
 3. 按 <kbd>F3</kbd> 貼到桌面。按一下貼圖左上角的畫筆即可編輯。
 
