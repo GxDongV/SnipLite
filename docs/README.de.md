@@ -80,7 +80,7 @@ Bitte melden Sie Fehler und Wünsche über [GitHub Issues](https://github.com/Gx
 
 Ab v0.4.0 gilt die [MPL-2.0](../LICENSE) für den Quellcode der Anwendung und des mitgelieferten Scrollaufnahme-Plugins. Das Plugin-SDK, die Beispiele und der Projektcode bis einschließlich v0.3.40 bleiben unter [MIT](../LICENSE-MIT). Siehe [Geltungsbereich](../NOTICE) und [Markenrichtlinien](../TRADEMARK.md).
 
-SnipLite nutzt [ZXing.Net](https://github.com/micjahn/ZXing.Net) für QR- und Barcodes sowie [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR) und PP-OCRv6 Small für die erweiterte OCR. Hinweise zu Abhängigkeiten finden Sie in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+SnipLite nutzt [ZXing.Net](https://github.com/micjahn/ZXing.Net) für QR- und Barcodes sowie [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR) und PP-OCRv6 Tiny für die lokale OCR. Small ist als optionaler Download verfügbar. Hinweise zu Abhängigkeiten finden Sie in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
 ## GitHub-Sterne im Zeitverlauf
 

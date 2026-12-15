@@ -80,7 +80,7 @@ Comunica errores o sugiere funciones en [GitHub Issues](https://github.com/GxDon
 
 Desde la v0.4.0, el código de la aplicación y del complemento incluido de captura con desplazamiento se publica bajo [MPL-2.0](../LICENSE). El SDK, los ejemplos y el código publicado hasta la v0.3.40 inclusive conservan la licencia [MIT](../LICENSE-MIT). Consulta el [alcance de las licencias](../NOTICE) y las [directrices de marca](../TRADEMARK.md).
 
-SnipLite usa [ZXing.Net](https://github.com/micjahn/ZXing.Net) para leer códigos QR y de barras, y [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR) con PP-OCRv6 Small para el OCR mejorado. Consulta [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) para ver los avisos de las dependencias.
+SnipLite usa [ZXing.Net](https://github.com/micjahn/ZXing.Net) para leer códigos QR y de barras, y [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR) con PP-OCRv6 Tiny para el OCR local. Small se puede descargar por separado. Consulta [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) para ver los avisos de las dependencias.
 
 ## Historial de estrellas
 

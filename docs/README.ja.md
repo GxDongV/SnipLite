@@ -80,7 +80,7 @@
 
 v0.4.0 から、本体と同梱のスクロール撮影プラグインのソースコードには [MPL-2.0](../LICENSE) が適用されます。プラグイン SDK、サンプル、v0.3.40 以前のコードは引き続き [MIT](../LICENSE-MIT) です。[適用範囲](../NOTICE)と[ブランドガイドライン](../TRADEMARK.md)をご覧ください。
 
-QR コードとバーコードの読み取りには [ZXing.Net](https://github.com/micjahn/ZXing.Net)、拡張 OCR には [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR) と PP-OCRv6 Small を使用しています。依存関係の表記は [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) をご覧ください。
+QR コードとバーコードの読み取りには [ZXing.Net](https://github.com/micjahn/ZXing.Net)、ローカル OCR には [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR) と PP-OCRv6 Tiny を使用しています。Small は必要に応じてダウンロードできます。依存関係の表記は [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) をご覧ください。
 
 ## スター数の推移
 

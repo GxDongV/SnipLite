@@ -25,7 +25,7 @@
 
 ## 快速开始
 
-1. [**下载 Windows x64 版**](https://github.com/GxDongV/SnipLite/releases/latest) · 选文件名以 <code>single.exe</code> 结尾的单文件版即可直接运行。也可选择安装版（<code>setup.exe</code>）或解压版（<code>portable.zip</code>）。
+1. [**下载 Windows x64 版**](https://github.com/GxDongV/SnipLite/releases/latest) · 推荐基础精简版 <code>setup.exe</code>。带 <code>enhanced</code> 的安装包预装增强 OCR，带 <code>offline</code> 的完整版可离线安装 .NET。免安装可选 <code>single.exe</code> 或 <code>portable.zip</code>。
 2. 按 <kbd>F1</kbd>，指向窗口或控件，滚动滚轮调整范围，单击确认。也可以直接拖出选区。
 3. 按 <kbd>F3</kbd> 将选区贴到桌面。点击贴图左上角的画笔可继续编辑。
 
@@ -83,7 +83,9 @@
 
 在「首选项 → 常规 → 翻译服务」中选择 DeepSeek、OpenAI 等服务，或连接本机的 Ollama、LM Studio。按 `Ctrl+Alt+T` 框选文字。原位翻译时按住「原位」查看原文，松开恢复译文。
 
-OCR 在本机运行。使用云端 AI 翻译时，SnipLite 会向所选服务发送识别出的文字、语言和段落编号，不上传截图原图。
+OCR 在本机运行。基础版内置 Tiny，增强版另含 Small。小字、混排或日文识别不准时，可在**首选项 → 常规 → 识别引擎**切换到 Small。未安装时可直接下载（约 25 MiB），也可导入 [Small 1.0.0 离线 ZIP](https://github.com/GxDongV/SnipLite/releases/download/ocr-models-v1/SnipLite-OCR-Small-1.0.0.zip)。
+
+使用云端 AI 翻译时，SnipLite 会向所选服务发送识别出的文字、语言和段落编号，不上传截图原图。
 
 ## 讨论与反馈
 
@@ -95,7 +97,7 @@ OCR 在本机运行。使用云端 AI 翻译时，SnipLite 会向所选服务发
 
 从 v0.4.0 起，主程序和内置长截图插件的源码采用 [MPL-2.0](LICENSE)。插件 SDK、示例及 v0.3.40 和更早版本的项目代码继续采用 [MIT](LICENSE-MIT)。详见[许可范围](NOTICE)和[品牌使用说明](TRADEMARK.md)。
 
-二维码与条码解码使用 [ZXing.Net](https://github.com/micjahn/ZXing.Net)，相关依赖声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。增强 OCR 使用 [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR) 与 PP-OCRv6 Small。
+二维码与条码解码使用 [ZXing.Net](https://github.com/micjahn/ZXing.Net)，相关依赖声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。OCR 使用 [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR) 与 PP-OCRv6 Tiny / Small。
 
 ## Star 增长曲线
 

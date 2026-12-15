@@ -80,7 +80,7 @@
 
 v0.4.0부터 본체와 내장 스크롤 캡처 플러그인의 소스 코드에 [MPL-2.0](../LICENSE)이 적용됩니다. 플러그인 SDK, 예제 및 v0.3.40까지의 프로젝트 코드에는 기존 [MIT](../LICENSE-MIT)가 적용됩니다. [적용 범위](../NOTICE)와 [브랜드 사용 지침](../TRADEMARK.md)을 참고하세요.
 
-QR 코드 및 바코드 인식에는 [ZXing.Net](https://github.com/micjahn/ZXing.Net)을, 향상된 OCR에는 [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR)와 PP-OCRv6 Small을 사용합니다. 관련 고지는 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)에서 확인하세요.
+QR 코드 및 바코드 인식에는 [ZXing.Net](https://github.com/micjahn/ZXing.Net)을, 로컬 OCR에는 [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR)와 PP-OCRv6 Tiny를 사용합니다. Small은 필요한 경우 별도로 다운로드할 수 있습니다. 관련 고지는 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)에서 확인하세요.
 
 ## GitHub 스타 추이
 

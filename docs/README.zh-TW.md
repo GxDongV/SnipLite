@@ -80,7 +80,7 @@
 
 自 v0.4.0 起，主程式和內建長截圖外掛的原始碼採用 [MPL-2.0](../LICENSE)。外掛 SDK、範例及 v0.3.40 與更早版本的專案程式碼仍採用 [MIT](../LICENSE-MIT)。詳見[授權範圍](../NOTICE)與[品牌使用說明](../TRADEMARK.md)。
 
-QR 碼與條碼解碼使用 [ZXing.Net](https://github.com/micjahn/ZXing.Net)，相關聲明見 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。增強 OCR 使用 [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR) 與 PP-OCRv6 Small。
+QR 碼與條碼解碼使用 [ZXing.Net](https://github.com/micjahn/ZXing.Net)，相關聲明見 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。本機 OCR 使用 [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR) 與 PP-OCRv6 Tiny，可選擇下載增強型 Small 或匯入離線套件。
 
 ## Star 成長曲線
 
