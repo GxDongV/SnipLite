@@ -57,14 +57,46 @@ internal sealed class ScrollImageStore : IDisposable
         return offset > 0 && Track(current, sample, offset, confirmedEdges);
     }
 
+    // Try the two ends and the original viewport only. Never scan a long capture on every wheel event.
+    internal (int Top, FrameAlignment Alignment)? FindReference(FrameSample sample, CancellationToken token)
+    {
+        var body = FixedEdges == Padding.Empty ? sample : sample.ScrollingBody(FixedEdges);
+        var initial = _strips.FindIndex(strip => strip.Side == Side.Initial);
+        var start = _strips.Take(initial).Sum(strip => strip.Height);
+        (int Top, FrameAlignment Alignment)? found = null;
+        int? position = null;
+        foreach (var top in new[] { 0, Tail, start }.Distinct())
+        {
+            if (top == LiveTop) continue;
+            token.ThrowIfCancellationRequested();
+            var strip = top == 0 ? _strips[0] : top == Tail ? _strips[^1] : _strips[initial];
+            var saved = new FrameSample(Width, FrameHeight, File.ReadAllBytes(strip.Path + ".sample"));
+            if (FixedEdges != Padding.Empty) saved = saved.ScrollingBody(FixedEdges);
+            var match = FrameMatcher.Analyze(saved, body, token);
+            if (match.Match.Kind == MatchKind.Uncertain) continue;
+            var offset = match.Match.Kind == MatchKind.Reverse ? -match.Match.Offset : match.Match.Offset;
+            // Require exact sampled overlap for nonlocal jumps. Reject conflicting repeated patterns.
+            int bytes = (body.Height - Math.Abs(offset)) * FrameSample.Columns;
+            if (!saved.Gray.AsSpan(Math.Max(0, offset) * FrameSample.Columns, bytes)
+                    .SequenceEqual(body.Gray.AsSpan(Math.Max(0, -offset) * FrameSample.Columns, bytes))) continue;
+            if (position.HasValue && position != top + offset) return null;
+            position = top + offset;
+            found = (top, match);
+        }
+        return found;
+    }
+
     // A positive displacement moves down the page. Save only rows outside the known interval.
-    internal bool Track(Bitmap current, FrameSample sample, int displacement, Padding? confirmedEdges = null)
+    internal bool Track(Bitmap current, FrameSample sample, int displacement, Padding? confirmedEdges = null,
+        int? referenceTop = null)
     {
         var edges = Count == 1 ? confirmedEdges ?? FixedEdges : FixedEdges;
         if (current.Width != Width || sample.Width != Width || current.Height != FrameHeight ||
             sample.Height != FrameHeight || Math.Abs((long)displacement) >= FrameHeight - edges.Vertical) return false;
 
-        var next = LiveTop + displacement;
+        var reference = referenceTop ?? LiveTop;
+        if (reference < 0 || reference > Tail) return false;
+        var next = reference + displacement;
         if (next >= 0 && next <= Tail)
         {
             _lastSample = sample;
@@ -144,6 +176,10 @@ internal sealed class ScrollImageStore : IDisposable
     }
 
     internal void MoveView(int top) => ViewTop = Math.Clamp(top, 0, Tail);
+
+    internal bool CanTrimView(bool above) => above
+        ? ViewTop > KeepTop && ViewTop < KeepBottom
+        : ViewTop + FrameHeight < KeepBottom && ViewTop + FrameHeight > KeepTop;
 
     internal void Trim(bool fromTop, int row)
     {

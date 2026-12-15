@@ -15,7 +15,7 @@
     <ApplicationIcon>../../logo/SnipLite.ico</ApplicationIcon>
     <AssemblyName>SnipLite</AssemblyName>
     <RootNamespace>SnipLite</RootNamespace>
-    <Version>0.4.2</Version>
+    <Version>0.4.3</Version>
     <Description>A Windows screenshot and pinning tool with local OCR and barcode recognition.</Description>
     <PackageLicenseExpression>MPL-2.0</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/GxDongV/SnipLite</RepositoryUrl>
@@ -40,7 +40,7 @@
     <EmbeddedResource Include="Assets/ControlIcons.png" LogicalName="SnipLite.ControlIcons.png" />
     <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="10.11.1" />
     <PackageReference Include="Sdcb.SimdPaddleOCR" Version="2.0.0" />
-    <PackageReference Include="Sdcb.SimdPaddleOCR.Models.ChineseV6Small" Version="1.0.0" />
+    <PackageReference Include="Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny" Version="1.0.1" />
     <PackageReference Include="ZXing.Net.Bindings.Windows.Compatibility" Version="0.16.17" />
     <PackageReference Include="Interop.UIAutomationClient" Version="10.19041.0" />
     <EmbeddedResource Include="../../LICENSE" LogicalName="SnipLite.Notices.LICENSE" />

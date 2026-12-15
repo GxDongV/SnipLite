@@ -4,6 +4,46 @@ namespace SnipLiteChecks;
 
 internal static partial class Program
 {
+    private static void CheckTextPinDrag()
+    {
+        var settings = new AppSettings { PinAutoOcr = false, HistoryImageLimit = 0, PinShadow = false, FlashNewPin = false };
+        var area = Screen.PrimaryScreen!.WorkingArea;
+        var center = new Point(area.Left + area.Width / 2, area.Top + area.Height / 2);
+        using var pin = new PinForm(new Bitmap(240, 120), center, settings: settings);
+        pin.Show();
+        Application.DoEvents();
+        var type = typeof(PinForm);
+        T Field<T>(string name) => (T)type.GetField(name, CaptureMembers)!.GetValue(pin)!;
+        type.GetField("_ocrDocument", CaptureMembers)!.SetValue(pin,
+            new OcrDocument([new RecognizedWord("文字覆盖整张贴图", new RectangleF(0, 0, 240, 120), 0)]));
+        void Drag(Keys modifiers, bool select) => WithModifiers(modifiers, () =>
+        {
+            void Mouse(string name, int x) => type.GetMethod(name, CaptureMembers)!.Invoke(pin,
+                [new MouseEventArgs(MouseButtons.Left, 1, x, 60, 0)]);
+            var before = pin.Location;
+            Mouse("OnMouseMove", 80);
+            Check(pin.Cursor == (select ? Cursors.IBeam : Cursors.Default), $"text cursor with {modifiers}");
+            Mouse("OnMouseDown", 80);
+            Check(pin.Capture && Field<bool>("_selectingText") == select && Field<bool>("_dragging") != select,
+                $"drag intent with {modifiers}, direct={settings.PinDirectTextSelection}");
+            if (select) Mouse("OnMouseMove", 120);
+            else type.GetMethod("MovePin", CaptureMembers)!.Invoke(pin, [Field<Point>("_grab") + new Size(40, 0)]);
+            Mouse("OnMouseUp", 120);
+            Check(!pin.Capture && (Field<int>("_textEnd") >= 0) == select &&
+                pin.Location == (select ? before : before + new Size(40, 0)), "drag moves the pin or selects text exclusively");
+        });
+        Drag(Keys.None, true);
+        Drag(Keys.Control, false);
+        settings.PinDirectTextSelection = false;
+        Drag(Keys.Control, true);
+        Drag(Keys.None, false);
+        settings.PinTextModifier = Keys.Shift;
+        Drag(Keys.Shift, true);
+        settings.PinDirectTextSelection = true;
+        Drag(Keys.Shift, false);
+        pin.Close();
+    }
+
     private static void PinFlashChecks()
     {
         var settings = new AppSettings { PinAutoOcr = false, HistoryImageLimit = 0, PinShadow = false,

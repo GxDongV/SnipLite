@@ -10,24 +10,25 @@ namespace SnipLite;
 /// <summary>Tracks auto-save outputs independently of the screenshot filenames and user settings.</summary>
 internal sealed class AutoSavedCaptures(string indexDirectory)
 {
-    internal record Entry(string Name, DateTime SavedAt, DateTime CreatedAt, DateTime LastWrite, long Length, string Hash);
+    internal record Entry(string Name, DateTime SavedAt, DateTime CreatedAt, DateTime LastWrite, long Length, string Hash,
+        Rectangle? Bounds = null, bool Hidden = false);
     internal static readonly AutoSavedCaptures UserStore = new(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SnipLite", "auto-save-retention"));
     private readonly object _indexLock = new();
 
-    public static void Record(string path) => UserStore.Add(path);
+    public static bool Record(string path, Rectangle? bounds = null) => UserStore.Add(path, bounds);
 
     public static void Clean(string folder, AutoSaveRetentionMode mode, int limit, DateTime now) =>
         UserStore.Apply(folder, mode, limit, now);
 
-    internal void Add(string path)
+    internal bool Add(string path, Rectangle? bounds = null)
     {
         try
         {
             var file = new FileInfo(path);
             using var stream = file.OpenRead();
             var hash = Convert.ToHexString(SHA256.HashData(stream));
-            var entry = new Entry(file.Name, DateTime.UtcNow, file.CreationTimeUtc, file.LastWriteTimeUtc, file.Length, hash);
+            var entry = new Entry(file.Name, DateTime.UtcNow, file.CreationTimeUtc, file.LastWriteTimeUtc, file.Length, hash, bounds);
             lock (_indexLock)
             {
                 var index = IndexPath(file.DirectoryName!);
@@ -36,8 +37,9 @@ internal sealed class AutoSavedCaptures(string indexDirectory)
                 entries.Add(entry);
                 WriteIndex(index, entries);
             }
+            return true;
         }
-        catch (Exception ex) when (IsFileError(ex)) { AppLog.Write("无法记录自动保存截图", ex); }
+        catch (Exception ex) when (IsFileError(ex)) { AppLog.Write("无法记录自动保存截图", ex); return false; }
     }
 
     private static bool Matches(FileInfo file, Entry entry) =>
@@ -49,7 +51,7 @@ internal sealed class AutoSavedCaptures(string indexDirectory)
         folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
         List<Entry> entries;
         lock (_indexLock) entries = ReadIndex(IndexPath(folder));
-        return entries.Where(e => IsPngName(e.Name) && Matches(new FileInfo(Path.Combine(folder, e.Name)), e))
+        return entries.Where(e => !e.Hidden && IsPngName(e.Name) && Matches(new FileInfo(Path.Combine(folder, e.Name)), e))
             .OrderByDescending(e => e.SavedAt).ToArray();
     }
 
@@ -62,6 +64,26 @@ internal sealed class AutoSavedCaptures(string indexDirectory)
         stream.Position = 0;
         using var image = new Bitmap(stream);
         return new Bitmap(image);
+    }
+
+    // Hide the history row without losing the file's original retention policy.
+    internal int HideSaved(string folder, IEnumerable<Entry> selection)
+    {
+        var index = IndexPath(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)));
+        var requested = selection.ToHashSet();
+        lock (_indexLock)
+        {
+            var entries = ReadIndex(index);
+            var hidden = 0;
+            for (var i = 0; i < entries.Count; i++)
+            {
+                if (!requested.Contains(entries[i])) continue;
+                entries[i] = entries[i] with { Hidden = true };
+                hidden++;
+            }
+            if (hidden > 0) WriteIndex(index, entries);
+            return hidden;
+        }
     }
 
     internal int DeleteSaved(string folder, IEnumerable<Entry> selection)

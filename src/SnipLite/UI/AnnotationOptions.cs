@@ -126,7 +126,7 @@ internal static class AnnotationOptions
                 bar.ArrowStyle = style;
                 changed(style);
                 owner.Invalidate();
-            }, (int)(220 * bar.Scale), opening, drawPreview: (graphics, bounds, index) =>
+            }, (int)(168 * bar.Scale), opening, drawOption: (graphics, bounds, index, ink) =>
             {
                 graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
                 var y = bounds.Top + bounds.Height / 2;
@@ -134,8 +134,9 @@ internal static class AnnotationOptions
                 {
                     Start = new Point(bounds.Left, y),
                     End = new Point(bounds.Right, y),
-                    Width = 2.2f * bar.Scale,
-                    Color = AppTheme.Current.Text,
+                    // Tapered outlines use 40% of the shaft width when rendered.
+                    Width = (choices[index].Style == ArrowStyle.TaperedOutline ? 3.5f : 2.2f) * bar.Scale,
+                    Color = ink,
                     Style = choices[index].Style
                 };
                 arrow.Render(graphics, source);

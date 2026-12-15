@@ -9,6 +9,7 @@ internal sealed class TranslatorSecretStore<T>(string fileName, string readError
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SnipLite", fileName);
 
     internal bool IsConfigured => File.Exists(FilePath);
+    internal Guid ConfigurationId { get; private set; } = Guid.NewGuid();
 
     public bool HasKey()
     {
@@ -36,6 +37,7 @@ internal sealed class TranslatorSecretStore<T>(string fileName, string readError
         if (credentials is null)
         {
             if (File.Exists(FilePath)) File.Delete(FilePath);
+            ConfigurationId = Guid.NewGuid();
             return;
         }
 
@@ -47,6 +49,7 @@ internal sealed class TranslatorSecretStore<T>(string fileName, string readError
             var temporary = FilePath + ".tmp";
             File.WriteAllBytes(temporary, encrypted);
             File.Move(temporary, FilePath, overwrite: true);
+            ConfigurationId = Guid.NewGuid();
         }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }

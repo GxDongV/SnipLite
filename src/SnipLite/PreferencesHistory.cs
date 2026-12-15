@@ -12,22 +12,71 @@ internal sealed partial class PreferencesForm
 
     internal void RefreshCaptureHistory() => _reloadHistory?.Invoke();
 
-    private void BuildHistory() => SubPages(["最近截图", "自动保存", "保留设置"],
-        () => HistoryPage(false), () => HistoryPage(true), () =>
+    private void BuildHistory() => SubPages(["最近截图", "保留设置"], HistoryPage, () =>
+    {
+        AutoSaveSettings();
+        if (!_s.AutoSave)
         {
-            Number("截图及贴图各自的历史上限", nameof(_s.HistoryImageLimit), 0, 100);
-            HintText("最近截图保存在本机，升级或重装后可继续查看。设为 0 将清空并关闭记录。");
-            HintText(CaptureHistory.DefaultFolder);
-            AutoSaveSettings();
-        });
+            HintText(HistoryHint());
+            Check("记录最近截图", _s.HistoryImageLimit > 0, enabled =>
+            {
+                if (enabled || _history.Entries.Count == 0 || ConfirmHistoryRemoval(LanguageService.Format(
+                    "移除 {0} 条最近截图记录？已保存的文件和贴图会保留。", _history.Entries.Count), 0, out _))
+                    Set(nameof(_s.HistoryImageLimit), enabled ? new AppSettings().HistoryImageLimit : 0);
+                ShowTab(_selected);
+            });
+        }
+    });
+
+    private string HistoryHint() => _s.AutoSave
+        ? UiText.T("已开启自动保存，最近截图包含当前保存目录中的自动保存记录。")
+        : _s.HistoryImageLimit == 0 ? UiText.T("自动保存和最近截图记录均已关闭。")
+        : LanguageService.Format("未开启自动保存，仅在本机保留最近 {0} 张截图。", _s.HistoryImageLimit);
 
     private sealed record HistoryItem(DateTime Time, long Bytes, CaptureHistory.Entry? Recent, AutoSavedCaptures.Entry? Saved)
     {
+        public Rectangle? Bounds => Recent?.Bounds ?? Saved?.Bounds;
         public Bitmap Load(string folder) => Recent?.Image() ?? AutoSavedCaptures.Load(folder, Saved!);
     }
 
-    private void HistoryPage(bool saved)
+    private HistoryItem[] ReadHistory(string folder, CaptureHistory.Entry[] recent)
     {
+        AutoSavedCaptures.Entry[] files;
+        try { files = HistoryStore.ListSaved(folder); }
+        catch (Exception ex)
+        {
+            AppLog.Write("读取自动保存记录失败", ex);
+            files = [];
+        }
+        // Old versions wrote the same PNG twice. Pair only identical, near-simultaneous
+        // outputs one-to-one, so taking the same screenshot again remains a separate action.
+        var legacy = files.Where(f => f.Bounds == null).ToLookup(f => f.Length);
+        var paired = new HashSet<AutoSavedCaptures.Entry>();
+        var all = new List<HistoryItem>(recent.Length + files.Length);
+        foreach (var entry in recent)
+        {
+            var time = entry.Time.ToUniversalTime();
+            try
+            {
+                string? hash = null;
+                var duplicate = legacy[entry.Length].FirstOrDefault(f => !paired.Contains(f) &&
+                    f.SavedAt >= time && f.SavedAt - time <= TimeSpan.FromSeconds(5) &&
+                    f.Hash == (hash ??= Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(entry.Png))));
+                if (duplicate != null) paired.Add(duplicate);
+                all.Add(new(entry.Time, entry.Length, entry, duplicate));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Write("无法读取截屏历史", ex);
+            }
+        }
+        all.AddRange(files.Where(f => !paired.Contains(f)).Select(f => new HistoryItem(f.SavedAt.ToLocalTime(), f.Length, null, f)));
+        return all.OrderByDescending(item => item.Time).ToArray();
+    }
+
+    private void HistoryPage()
+    {
+        HintText(HistoryHint());
         const int perPage = 8;
         var folder = _s.SaveDirectory;
         var page = 0;
@@ -58,7 +107,6 @@ internal sealed partial class PreferencesForm
             clearDates.Bounds = new Rectangle(dates.Right + gap, Px(10), h, h);
         };
         _y += filters.Height + Px(4);
-        if (saved) HintText(folder);
         var bar = new BufferedPage { Location = new Point(_labelX, _y), Height = Px(ControlH + 10) };
         _page.Controls.Add(bar);
         var count = new Label { AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, Name = "historyCount" };
@@ -144,14 +192,9 @@ internal sealed partial class PreferencesForm
             count.Text = "…";
             try
             {
-                IEnumerable<HistoryItem> all;
-                if (saved)
-                {
-                    var files = await Task.Run(() => HistoryStore.ListSaved(folder));
-                    if (list.IsDisposed || request != generation) return;
-                    all = files.Select(e => new HistoryItem(e.SavedAt.ToLocalTime(), e.Length, null, e));
-                }
-                else all = _history.Entries.Select(e => new HistoryItem(e.Time, e.Length, e, null));
+                var recent = _history.Entries.ToArray();
+                var all = await Task.Run(() => ReadHistory(folder, recent));
+                if (list.IsDisposed || request != generation) return;
                 matches = all.Where(e => (!from.HasValue || e.Time.Date >= from) && (!to.HasValue || e.Time.Date <= to)).ToArray();
                 Display();
             }
@@ -239,13 +282,13 @@ internal sealed partial class PreferencesForm
                             break;
                         case "save": Services.SaveImageAs(this, image, _s); break;
                         case "pin" when HistoryPin != null:
-                            HistoryPin(image, item.Recent?.Bounds);
+                            HistoryPin(image, item.Bounds);
                             image = null;
                             break;
                         case "edit" when HistoryPreview != null:
                             var owned = image;
                             image = null;
-                            HistoryPreview(owned, item.Recent?.Bounds);
+                            HistoryPreview(owned, item.Bounds);
                             break;
                     }
                 }
@@ -278,6 +321,7 @@ internal sealed partial class PreferencesForm
                     box.Image = thumb;
                     var bytes = item.Bytes < 1048576 ? $"{item.Bytes / 1024d:N1} KB" : $"{item.Bytes / 1048576d:N1} MB";
                     label.Text = $"{original.Width} × {original.Height}  ·  {bytes}";
+                    if (item.Saved != null) label.Text += "  ·  " + UiText.T("自动保存");
                 }
                 catch (Exception ex)
                 {
@@ -289,17 +333,18 @@ internal sealed partial class PreferencesForm
         async void Delete(HistoryItem[] items)
         {
             if (items.Length == 0 || list.IsDisposed) return;
-            var message = LanguageService.Format(saved
-                ? "永久删除 {0} 个自动保存的图片文件？此操作无法撤销。"
-                : "移除 {0} 条最近截图记录？已保存的文件和贴图会保留。", items.Length);
-            if (!ConfirmHistoryRemoval(message) || list.IsDisposed) return;
+            var saved = items.Select(i => i.Saved).OfType<AutoSavedCaptures.Entry>().ToArray();
+            var message = LanguageService.Format("移除 {0} 条最近截图记录？", items.Length);
+            if (!ConfirmHistoryRemoval(message, saved.Length, out var deleteFiles) || list.IsDisposed) return;
             filters.Enabled = bar.Enabled = list.Enabled = false;
             try
             {
-                var removed = saved
-                    ? await Task.Run(() => HistoryStore.DeleteSaved(folder, items.Select(i => i.Saved!)))
-                    : _history.Remove(items.Select(i => i.Recent!));
-                if (removed != items.Length) Toast.Error(LanguageService.Format("已删除 {0} 项，跳过 {1} 项", removed, items.Length - removed));
+                var recent = items.Select(i => i.Recent).OfType<CaptureHistory.Entry>().ToArray();
+                var removed = saved.Length == 0 ? 0 : await Task.Run(() => deleteFiles
+                    ? HistoryStore.DeleteSaved(folder, saved) : HistoryStore.HideSaved(folder, saved));
+                removed += _history.Remove(recent);
+                var total = saved.Length + recent.Length;
+                if (removed != total) Toast.Error(LanguageService.Format("已删除 {0} 项，跳过 {1} 项", removed, total - removed));
             }
             catch (Exception ex) { Toast.Error(ex.Message); }
             finally
@@ -313,7 +358,7 @@ internal sealed partial class PreferencesForm
         }
     }
 
-    private bool ConfirmHistoryRemoval(string message)
+    private bool ConfirmHistoryRemoval(string message, int fileCount, out bool deleteFiles)
     {
         using var dialog = new FluentDialog { Text = UiText.T("截屏历史"), Font = Font };
         var content = dialog.CreateContent(Px(20));
@@ -327,10 +372,19 @@ internal sealed partial class PreferencesForm
         StyleButton(cancel, "取消");
         StyleButton(confirm, "删除");
         actions.Controls.AddRange([cancel, confirm]);
-        content.Controls.AddRange([title, body, actions]);
+        content.Controls.AddRange([title, body]);
+        using var files = new FluentToggle { Width = Px(400), Height = Px(44), Name = "deleteSavedFiles" };
+        if (fileCount > 0)
+        {
+            files.Text = LanguageService.Format("同时永久删除 {0} 个自动保存文件", fileCount);
+            content.Controls.Add(files);
+        }
+        content.Controls.Add(actions);
         dialog.EnableTitleDrag(title);
         dialog.ConfigureActions(cancel, cancel);
         dialog.Shown += (_, _) => cancel.Focus();
-        return dialog.ShowDialog(this) == DialogResult.OK;
+        var accepted = dialog.ShowDialog(this) == DialogResult.OK;
+        deleteFiles = accepted && files.Checked;
+        return accepted;
     }
 }

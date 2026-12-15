@@ -40,7 +40,7 @@ internal sealed partial class CaptureForm
         _showMagnifier = false;
         UpdateCrosshair();
         var work = _translation.StartAsync(() => _screenshot.Clone(crop, System.Drawing.Imaging.PixelFormat.Format32bppArgb),
-            Services.RecognizeTextAsync, delayMs);
+            (image, token) => Services.RecognizeTextAsync(image, _settings.OcrModel, token), delayMs);
         Invalidate();
         await work;
         if (!IsDisposed && !_finished) { UpdateCursor(); Invalidate(); }

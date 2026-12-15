@@ -48,14 +48,17 @@ internal sealed partial class PreferencesForm
     private void ColorRow(string label, string name)
     {
         var button = new FluentButton { Tag = "color-swatch" }; StyleButton(button, "选择颜色");
-        button.BackColor = Color.FromArgb((int)Value(name));
-        button.ForeColor = button.BackColor.GetBrightness() < .45 ? Color.White : Ink;
+        void SetSwatch(Color color)
+        {
+            button.BackColor = color;
+            button.ForeColor = AppTheme.ContrastingTone(color);
+        }
+        SetSwatch(Color.FromArgb((int)Value(name)));
         button.Click += (_, _) =>
         {
             using var dialog = new ColorDialog { Color = button.BackColor, FullOpen = true };
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            button.BackColor = dialog.Color;
-            button.ForeColor = dialog.Color.GetBrightness() < .45 ? Color.White : Ink;
+            SetSwatch(dialog.Color);
             Set(name, dialog.Color.ToArgb());
         };
         Row(label, button);
@@ -108,7 +111,7 @@ internal sealed partial class PreferencesForm
         Choice("显示语言", nameof(_s.DisplayLanguage),
             new[] { UiText.T("跟随系统") }.Concat(Localization.LanguageService.Languages.Select(l => l.NativeName)).ToArray(),
             new object[] { Localization.LanguageService.SystemDefault }.Concat(Localization.LanguageService.Languages.Select(l => (object)l.Code)).ToArray());
-        Row("识别引擎", MakeStatic("本地增强（中英自动识别）"));
+        OcrModelRow();
         Value(nameof(_s.TranslationProvider));
         void SelectProvider(TranslationProviderKind requested)
         {
@@ -324,7 +327,6 @@ internal sealed partial class PreferencesForm
         HintText("按住 Shift 可临时等比缩放。尺寸框中选定的比例始终锁定。");
         Flag("捕捉鼠标指针", nameof(_s.CaptureCursor)); Flag("完全禁用鼠标指针捕捉", nameof(_s.DisableCursorCapture));
         Flag("其他程序窗口激活时退出截屏", nameof(_s.ExitCaptureOnDeactivate));
-        Number("截图及贴图各自的历史上限", nameof(_s.HistoryImageLimit), 0, 100);
         Choice("文字识别完成后", nameof(_s.CaptureOcrCompletion),
             ["显示结果", "自动复制全文", "自动复制全文并退出"], [OcrCompletion.Show, OcrCompletion.Copy, OcrCompletion.CopyAndExit]);
         var sound = MakeText((string)Value(nameof(_s.CaptureSound)), 0);
@@ -382,6 +384,7 @@ internal sealed partial class PreferencesForm
     private void PinBehaviorPage()
     {
         Flag("使用截屏时的位置", nameof(_s.PinAtCapturePosition));
+        Number("可恢复的贴图数量", nameof(_s.PinHistoryLimit), 0, 100, "张");
         Flag("自动识别贴图中的文字", nameof(_s.PinAutoOcr));
         Value(nameof(_s.PinDirectTextSelection));
         Value(nameof(_s.PinTextModifier));
@@ -395,7 +398,7 @@ internal sealed partial class PreferencesForm
             }));
         gesture.Width = Px(240);
         Row("贴图选字方式", gesture);
-        HintText("关闭自动识别后，可右键选择“识别文字”。设置辅助键后，直接拖动可移动贴图。");
+        HintText("直接拖动选字时，按住 Ctrl 拖动可移动贴图。设置辅助键选字后，直接拖动即可移动。关闭自动识别后，可右键选择“识别文字”。");
         Flag("使用鼠标滚轮缩放", nameof(_s.PinWheelZoom)); Flag("以鼠标指针为中心缩放", nameof(_s.PinZoomAtCursor));
         Flag("平滑缩放", nameof(_s.PinSmoothScaling)); Flag("缩略图接受重置操作", nameof(_s.ThumbnailAcceptReset));
         Flag("边框闪烁时使窗口半透明", nameof(_s.PinTranslucentFlash));
@@ -434,7 +437,13 @@ internal sealed partial class PreferencesForm
 
     private void AutoSaveSettings()
     {
-        Flag("自动保存", nameof(_s.AutoSave)); FolderRow("自动保存路径", nameof(_s.SaveDirectory));
+        Check("自动保存", (bool)Value(nameof(_s.AutoSave)), enabled =>
+        {
+            Set(nameof(_s.AutoSave), enabled);
+            ShowTab(_selected);
+        });
+        if (!_s.AutoSave) return;
+        FolderRow("自动保存路径", nameof(_s.SaveDirectory));
         AutoSaveRetentionRow();
     }
 
@@ -655,6 +664,24 @@ internal sealed partial class PreferencesForm
 
     private void MousePage()
     {
+        var actions = TrayCommand.ClickActions(_s, _plugins).ToList();
+        var labels = actions.Select(item => item.Title).ToArray();
+        void TrayAction(string label, string property)
+        {
+            int CurrentAction()
+            {
+                var current = (string)Value(property);
+                return actions.FindIndex(item => item.Id == current);
+            }
+            var choice = MakeChooser(labels, CurrentAction, index => Set(property, actions[index].Id));
+            if (CurrentAction() < 0) choice.Text = UiText.T("操作不可用");
+            choice.Width = Px(260);
+            choice.Name = property;
+            Row(label, choice);
+        }
+        TrayAction("左键单击托盘图标", nameof(_s.TrayClickAction));
+        TrayAction("左键双击托盘图标", nameof(_s.TrayDoubleClickAction));
+
         var opacityWarning = ConflictLabel();
         var gestures = Enum.GetValues<PointerGesture>();
         var rows = new List<(string Label, string Property, Label Warning)>();

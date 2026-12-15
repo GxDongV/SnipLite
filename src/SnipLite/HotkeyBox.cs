@@ -3,13 +3,14 @@ namespace SnipLite;
 internal static class HotkeyDefinitions
 {
     internal const string QuickCopyLabel = "快速截屏";
+    internal const string QuickOcrLabel = "快速识别并复制文字";
     public static readonly (string Label, string Name)[] Items =
     {
         ("截屏", nameof(AppSettings.CaptureHotkey)), (QuickCopyLabel, nameof(AppSettings.CopyCaptureHotkey)),
         ("自定义截屏", nameof(AppSettings.CustomCaptureHotkey)), ("贴图", nameof(AppSettings.PinHotkey)),
         ("隐藏 / 显示所有贴图", nameof(AppSettings.TogglePinsHotkey)), ("切换到另一贴图分组", nameof(AppSettings.SwitchGroupHotkey)),
         ("鼠标穿透开关", nameof(AppSettings.MouseThroughHotkey)), ("文字识别", nameof(AppSettings.OcrHotkey)),
-        ("快速识别并复制文字", nameof(AppSettings.QuickOcrHotkey)), ("截图翻译", nameof(AppSettings.TranslationHotkey)), ("二维码识别", nameof(AppSettings.QrHotkey)), ("复制坐标（截图中）", nameof(AppSettings.CopyCoordinatesHotkey))
+        (QuickOcrLabel, nameof(AppSettings.QuickOcrHotkey)), ("截图翻译", nameof(AppSettings.TranslationHotkey)), ("二维码识别", nameof(AppSettings.QrHotkey)), ("复制坐标（截图中）", nameof(AppSettings.CopyCoordinatesHotkey))
     };
     internal static Dictionary<string, Keys> GlobalBindings(AppSettings settings)
     {

@@ -40,18 +40,20 @@ internal sealed class StepPicker : Control
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var theme = AppTheme.Current;
-        var color = _bar.StepPreviewColor(BackColor);
+        g.Clear(theme.Card);
         for (var i = 0; i < Count; ++i)
         {
             var cell = Cell(i);
             var selected = i == Selected;
-            if (selected || i == _hover || Focused && ShowFocusCues && i == _focus)
-                FluentDrawing.Surface(g, cell, Px(6), selected ? theme.AccentSoft : theme.Hover,
-                    selected || Focused && ShowFocusCues && i == _focus ? theme.Accent : null);
+            var focused = Focused && ShowFocusCues && i == _focus;
+            var highlighted = selected || i == _hover || focused;
+            var surface = selected ? theme.AccentSoft : highlighted ? theme.Hover : theme.Card;
+            if (highlighted)
+                FluentDrawing.Surface(g, cell, Px(6), surface, selected || focused ? theme.Accent : null);
             var sample = new StepShape
             {
                 Center = new Point(cell.Left + cell.Width / 2, cell.Top + cell.Height / 2),
-                Number = 1, Sequence = _bar.StepSequence, Color = color,
+                Number = 1, Sequence = _bar.StepSequence, Color = _bar.StepPreviewColor(surface),
                 Width = Px(28),
                 Style = (StepStyle)(i % 3),
                 Fill = i < 3

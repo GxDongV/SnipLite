@@ -333,8 +333,8 @@ internal sealed class RangeCalendar : Control
                 if (current || selected || hovered)
                     FluentDrawing.Surface(g, tile, Px(5), selected ? p.Accent : hovered ? p.AccentSoft : null,
                         current && !selected ? p.Accent : null);
-                var color = selected ? p.OnAccent : current || hovered ? p.Accent :
-                    !inMonth ? p.Disabled : between && p.HighContrast ? p.OnAccent : p.Text;
+                var color = selected || p.HighContrast && (between || hovered) ? p.OnAccent :
+                    current || hovered ? p.Accent : !inMonth ? p.Disabled : p.Text;
                 TextRenderer.DrawText(g, day.Day.ToString(_culture), Font, r, color, flags);
             }
         }

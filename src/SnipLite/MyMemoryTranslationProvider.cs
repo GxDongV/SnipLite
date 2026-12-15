@@ -14,7 +14,8 @@ internal sealed class MyMemoryTranslationProvider(HttpClient? client = null) : I
         MaxResponseContentBufferSize = 1_048_576
     };
 
-    public async Task<TranslationResult> TranslateAsync(string text, string source, string target, CancellationToken cancellationToken)
+    public async Task<TranslationResult> TranslateAsync(string text, string source, string target, CancellationToken cancellationToken,
+        Action? beforeChunk = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(text)) throw new InvalidOperationException(UiText.T("没有识别到可翻译的文字。"));
@@ -31,6 +32,7 @@ internal sealed class MyMemoryTranslationProvider(HttpClient? client = null) : I
             {
                 if (chunk.Length > 0)
                 {
+                    beforeChunk?.Invoke();
                     var url = "https://api.mymemory.translated.net/get?langpair=" + languagePair
                         + "&q=" + Uri.EscapeDataString(chunk);
                     using var response = await (client ?? SharedClient).GetAsync(url, cancellationToken).ConfigureAwait(false);

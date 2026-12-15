@@ -151,6 +151,59 @@ internal static partial class Program
         }
     }
 
+    private static void OcrModelChecks(string package)
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var folder = Path.Combine(root.FullName, "models");
+            var store = new EnhancedOcrModel(folder);
+            var path = Path.Combine(root.FullName, "settings.json");
+            File.WriteAllText(path, """{"OcrEngine":0}""");
+            var settings = AppSettings.LoadFrom(path);
+            Check(settings.OcrModel == OcrModelKind.Tiny && !store.Installed, "default and old preferences are offline");
+            settings.OcrModel = OcrModelKind.Small;
+            settings.SaveTo(path);
+            Check(AppSettings.LoadFrom(path).OcrModel == OcrModelKind.Small, "persist Small");
+            using var strip = new Bitmap(480, 38);
+            using (var g = Graphics.FromImage(strip))
+            using (var font = new Font("Microsoft YaHei UI", 20, GraphicsUnit.Pixel))
+            {
+                g.Clear(Color.White);
+                g.DrawString("SnipLite 12345 Windows 11", font, Brushes.Black, 10, 4);
+            }
+            void Read(OcrModelKind requested, OcrModelKind expected)
+            {
+                var doc = SimdOcr.RecognizeAsync(strip, requested, store, CancellationToken.None).GetAwaiter().GetResult();
+                var model = typeof(SimdOcr).GetField("_loadedModel", BindingFlags.NonPublic | BindingFlags.Static)!;
+                Check((OcrModelKind)model.GetValue(null)! == expected, "selected " + expected);
+                Check(doc.Text.Contains("12345"), "recognize padded strip " + doc.Text);
+                Check(doc.Characters.All(c => c.Bounds.Y >= 0 && c.Bounds.Bottom <= strip.Height && c.Bounds.Height > 0)
+                    && doc.Characters.Any(c => c.Bounds.Top <= 19 && c.Bounds.Bottom >= 19), "strip coordinates");
+            }
+            Read(OcrModelKind.Small, OcrModelKind.Tiny);
+            using var incomplete = new MemoryStream([1,2,3]);
+            try { store.InstallAsync(incomplete, null, default).GetAwaiter().GetResult(); Check(false, "bad package accepted"); }
+            catch (InvalidDataException) { Check(!store.Installed, "incomplete package rejected"); }
+            try { store.InstallAsync(incomplete, null, new CancellationToken(true)).GetAwaiter().GetResult(); Check(false, "canceled import"); }
+            catch (OperationCanceledException) { Check(!Directory.EnumerateFileSystemEntries(folder).Any(), "cancel cleans stage"); }
+            if (package == "download")
+                store.DownloadAsync(new Progress<int>(), default).GetAwaiter().GetResult();
+            else
+            {
+                using var input = File.OpenRead(package);
+                store.InstallAsync(input, null, default).GetAwaiter().GetResult();
+            }
+            Check(store.Installed && Directory.GetFiles(folder).Length == 3, "only model data installed");
+            Read(OcrModelKind.Small, OcrModelKind.Small);
+            Read(OcrModelKind.Tiny, OcrModelKind.Tiny);
+            using (var file = File.OpenWrite(Path.Combine(folder, "dict.txt"))) file.WriteByte(0xff);
+            Read(OcrModelKind.Small, OcrModelKind.Tiny);
+            Check(!store.Installed, "damaged model can be installed again");
+        }
+        finally { SimdOcr.TryReleaseIdle(0); root.Delete(true); }
+    }
+
     private static void MemoryLifetime()
     {
         CheckCompactAnnotations();
@@ -165,7 +218,7 @@ internal static partial class Program
             graphics.DrawString("SnipLite 12345", font, Brushes.Black, 10, 10);
         }
 
-        var document = SimdOcr.RecognizeAsync(source).GetAwaiter().GetResult();
+        var document = SimdOcr.RecognizeAsync(source, OcrModelKind.Tiny).GetAwaiter().GetResult();
         Check(document.Text.Contains("12345"), "real OCR recognizes synthetic input");
         bool Release(int delay) => SimdOcr.TryReleaseIdle(delay);
         Check(!Release(60_000), "a stale timer cannot unload a recently used model");
@@ -176,25 +229,25 @@ internal static partial class Program
         Check(Release(0) && !Release(0), "idle engine released exactly once");
         try
         {
-            SimdOcr.RecognizeAsync(source, new CancellationToken(true)).GetAwaiter().GetResult();
+            SimdOcr.RecognizeAsync(source, OcrModelKind.Tiny, new CancellationToken(true)).GetAwaiter().GetResult();
             Check(false, "canceled OCR must not start");
         }
         catch (OperationCanceledException) { Check(!Release(0), "canceled request leaves the model unloaded"); }
-        var reloaded = SimdOcr.RecognizeAsync(source).GetAwaiter().GetResult();
+        var reloaded = SimdOcr.RecognizeAsync(source, OcrModelKind.Tiny).GetAwaiter().GetResult();
         Check(document.Text == reloaded.Text && document.Characters.SequenceEqual(reloaded.Characters),
             "reloading preserves text and geometry");
         using var alpha = new Bitmap(source.Width, source.Height);
         using (var g = Graphics.FromImage(alpha))
         using (var font = new Font("Arial", 28))
             g.DrawString("SnipLite 12345", font, Brushes.Black, 10, 10);
-        Check(SimdOcr.RecognizeAsync(alpha).GetAwaiter().GetResult().Text == document.Text,
+        Check(SimdOcr.RecognizeAsync(alpha, OcrModelKind.Tiny).GetAwaiter().GetResult().Text == document.Text,
             "transparent OCR input still renders against white");
         Check(alpha.GetPixel(0, 0).A == 0, "recognition leaves input unchanged");
         Release(0);
 
         using var rgb = new Bitmap(source.Width, source.Height, PixelFormat.Format32bppRgb);
         using (var g = Graphics.FromImage(rgb)) g.DrawImageUnscaled(source, Point.Empty);
-        Check(SimdOcr.RecognizeAsync(rgb).GetAwaiter().GetResult().Text == document.Text,
+        Check(SimdOcr.RecognizeAsync(rgb, OcrModelKind.Tiny).GetAwaiter().GetResult().Text == document.Text,
             "RGB snapshots use the same channels as ARGB");
         Release(0);
 
@@ -203,8 +256,8 @@ internal static partial class Program
         SimdOcr.EngineReleased += Released;
         try
         {
-            var first = SimdOcr.RecognizeAsync(source).GetAwaiter().GetResult();
-            var second = SimdOcr.RecognizeAsync(source).GetAwaiter().GetResult();
+            var first = SimdOcr.RecognizeAsync(source, OcrModelKind.Tiny).GetAwaiter().GetResult();
+            var second = SimdOcr.RecognizeAsync(source, OcrModelKind.Tiny).GetAwaiter().GetResult();
             Check(!expired.Task.IsCompleted, "back-to-back recognition reuses the model");
             Check(expired.Task.Wait(2000), "short idle period automatically unloads the model");
             Check(!Release(0) && first.Text == second.Text, "selection remains available after expiry");

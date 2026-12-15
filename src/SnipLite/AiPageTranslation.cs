@@ -12,7 +12,8 @@ internal interface IPageTranslationProvider : ITranslationProvider
     Task<PageTranslation> TranslatePageAsync(string context, IReadOnlyList<string> texts,
         string source, string target, CancellationToken token);
 
-    async Task<TranslationResult> ITranslationProvider.TranslateAsync(string text, string source, string target, CancellationToken cancellationToken)
+    async Task<TranslationResult> ITranslationProvider.TranslateAsync(string text, string source, string target, CancellationToken cancellationToken,
+        Action? beforeChunk)
         => (await TranslatePageAsync(text, [text], source, target, cancellationToken).ConfigureAwait(false)).Results[0];
 }
 

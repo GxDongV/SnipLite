@@ -14,8 +14,11 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
     private enum Gesture { None, Navigate, Top, Bottom, Follow }
     private Gesture _gesture;
     private int _dragY;
+    private int _pointerY;
     private int _dragRow;
     private int _wheelRemainder;
+    private readonly TrimWheel _trimWheel = new();
+    private Point? _wheelAnchor;
     private Gesture _activeGrip;
     internal int? TrimRow => _activeGrip switch
     {
@@ -58,9 +61,9 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
         _heightLabel = new PluginText("Captured {0:N0} px", "已截 {0:N0} 像素", "已截 {0:N0} 像素").Get(host.Language);
         _keptLabel = new PluginText("Keep {0:N0} px", "保留 {0:N0} 像素", "保留 {0:N0} 像素").Get(host.Language);
         _followLabel = new PluginText("Locked · Follow latest", "底部已锁定 · 跟随最新", "底部已鎖定 · 跟隨最新").Get(host.Language);
-        _tips.SetToolTip(this, new PluginText("Scroll to review. Drag a grip to trim. Use the wheel over a grip or ↑ / ↓ while paused to adjust by 1 px.",
-            "滚动缩略图回看。拖动手柄裁剪，在手柄上滚动可微调 1 像素。暂停后可用 ↑ / ↓ 微调。",
-            "捲動縮圖回看。拖動把手裁剪，在把手上捲動可微調 1 像素。暫停後可用 ↑ / ↓ 微調。").Get(host.Language));
+        _tips.SetToolTip(this, new PluginText("Scroll to review. Hover over a grip and scroll to trim. Keep the pointer still and scroll faster to accelerate. Use ↑ / ↓ when paused.",
+            "滚动缩略图回看，拖动手柄裁剪。指向手柄即可滚轮裁剪，保持鼠标位置快滚可加速。暂停后可用 ↑ / ↓ 微调。",
+            "捲動縮圖回看，拖曳把手裁剪。指向把手即可用滾輪裁剪，保持滑鼠位置快捲可加速。暫停後可用 ↑ / ↓ 微調。").Get(host.Language));
         host.StyleWindow(this);
     }
 
@@ -254,6 +257,7 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
         base.OnMouseDown(e);
         if (e.Button != MouseButtons.Left || _store is null) return;
         _gesture = Hit(e.Location);
+        ResetWheel();
         SelectGrip(_gesture);
         if (_gesture == Gesture.None) return;
         if (_gesture == Gesture.Follow)
@@ -273,7 +277,7 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
     {
         base.OnMouseMove(e);
         if (_gesture != Gesture.None) UpdateGesture(e.Y);
-        else Cursor = Hit(e.Location) switch
+        else Cursor = WheelTarget(e.Location) switch
         {
             Gesture.Top or Gesture.Bottom => Cursors.SizeNS,
             Gesture.Navigate or Gesture.Follow => Cursors.Hand,
@@ -283,16 +287,68 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
 
     protected override void OnMouseWheel(MouseEventArgs e)
     {
-        var grip = Hit(e.Location);
-        if (_store is null || _gesture != Gesture.None || grip is Gesture.None or Gesture.Follow) return;
-        SelectGrip(grip);
-        var step = grip == Gesture.Navigate ? Math.Max(1, _store.FrameHeight / 6) : 1;
-        _wheelRemainder += e.Delta * step;
-        var rows = _wheelRemainder / SystemInformation.MouseWheelScrollDelta;
-        _wheelRemainder %= SystemInformation.MouseWheelScrollDelta;
-        if (rows == 0) return;
-        if (grip == Gesture.Navigate) ReviewAt(_store.ViewTop - rows);
-        else NudgeGrip(-rows);
+        if (HandleWheel(e.Location, e.Delta) && e is HandledMouseEventArgs wheel) wheel.Handled = true;
+    }
+
+    private void ResetWheel()
+    {
+        _wheelAnchor = null;
+        _trimWheel.Reset();
+        _wheelRemainder = 0;
+    }
+
+    private Gesture WheelTarget(Point pointer)
+    {
+        // The grip moves under a stationary pointer. Only deliberate pointer movement
+        // should retarget the wheel, even after the acceleration window expires.
+        if (_wheelAnchor is Point anchor)
+        {
+            int tolerance = Px(8);
+            if (Math.Abs(pointer.X - anchor.X) <= tolerance && Math.Abs(pointer.Y - anchor.Y) <= tolerance)
+                return _activeGrip;
+            ResetWheel();
+        }
+        return Hit(pointer);
+    }
+
+    internal bool HandleWheel(Point pointer, int delta)
+    {
+        if (_store is null || _gesture == Gesture.Navigate || delta == 0) return false;
+        if (_gesture == Gesture.None)
+        {
+            if (!ClientRectangle.Contains(pointer)) return false;
+            var target = WheelTarget(pointer);
+            if (target is Gesture.None or Gesture.Follow) return false;
+            SelectGrip(target);
+            if (target == Gesture.Navigate)
+            {
+                _wheelRemainder += delta * Math.Max(1, _store.FrameHeight / 6);
+                int offset = _wheelRemainder / SystemInformation.MouseWheelScrollDelta;
+                _wheelRemainder %= SystemInformation.MouseWheelScrollDelta;
+                if (offset != 0) ReviewAt(_store.ViewTop - offset);
+                return true;
+            }
+            _wheelAnchor ??= pointer;
+        }
+
+        if (TrimRow is not int row) return false;
+        bool top = _activeGrip == Gesture.Top;
+        bool trimming = top ? delta < 0 : delta > 0;
+        // Slow down as the grips approach each other. When restoring, use the full
+        // travel of this grip and let the store clamp the result at the image edge.
+        int speedRange = trimming ? _store.KeepBottom - _store.KeepTop :
+            top ? _store.KeepBottom : _store.Height - _store.KeepTop;
+        var rows = _trimWheel.Advance(delta, Environment.TickCount64, speedRange);
+        if (rows == 0) return true;
+        TrimAndReview(row - rows);
+        if (_gesture != Gesture.None)
+        {
+            // Preserve the wheel adjustment across the next drag event and button release.
+            _dragY = _pointerY;
+            _dragRow = TrimRow!.Value;
+            _wheelAnchor = pointer;
+        }
+        return true;
     }
 
     private void SelectGrip(Gesture gesture)
@@ -317,6 +373,7 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
         _gesture = Gesture.None;
         Capture = false;
         if (!ClientRectangle.Contains(e.Location)) EndPreview();
+        else if (_wheelAnchor.HasValue) _wheelAnchor = e.Location;
     }
 
     protected override void OnMouseLeave(EventArgs e)
@@ -337,6 +394,7 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
 
     private void EndPreview()
     {
+        ResetWheel();
         SelectGrip(Gesture.None);
         ReviewEnded?.Invoke();
         Invalidate();
@@ -345,6 +403,7 @@ internal sealed class ScrollProgressPreview : ScrollCaptureOverlay
     private void UpdateGesture(int y)
     {
         if (_store is null) return;
+        _pointerY = y;
         var image = ImageBounds;
         var rowsPerPixel = _imageHeight / (double)image.Height;
         if (_gesture == Gesture.Navigate)

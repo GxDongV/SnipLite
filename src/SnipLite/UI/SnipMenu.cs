@@ -9,6 +9,9 @@ internal sealed class SnipMenuRenderer : ToolStripProfessionalRenderer
 {
     internal static Color Back => AppTheme.Current.Card;
     internal static Color Hover => AppTheme.Current.Hover;
+    private static Color ItemInk(ToolStripItem? item, Color normal) =>
+        item is { Enabled: false } ? AppTheme.Current.Disabled :
+        AppTheme.Current.HighContrast && item is { Selected: true } ? AppTheme.Current.OnAccent : normal;
 
     public SnipMenuRenderer() : base(new SnipMenuColors())
     {
@@ -31,18 +34,18 @@ internal sealed class SnipMenuRenderer : ToolStripProfessionalRenderer
         if (e.Item is ToolStripMenuItem { Checked: false, Tag: Image image })
         {
             var size = 16 * (e.ToolStrip?.DeviceDpi ?? 96) / 96f;
-            Plugins.PluginIcon.Draw(g, image, new RectangleF(8, (e.Item.Height - size) / 2, size, size), AppTheme.Current.Text);
+            Plugins.PluginIcon.Draw(g, image, new RectangleF(8, (e.Item.Height - size) / 2, size, size), ItemInk(e.Item, AppTheme.Current.Text));
         }
         else if (e.Item is ToolStripMenuItem { Checked: false, Tag: string icon } && icon.StartsWith("fluent:", StringComparison.Ordinal))
         {
             var size = 16 * (e.ToolStrip?.DeviceDpi ?? 96) / 96f;
-            FluentIcons.Draw(g, icon[7..], new RectangleF(8, (e.Item.Height - size) / 2, size, size), AppTheme.Current.Text);
+            FluentIcons.Draw(g, icon[7..], new RectangleF(8, (e.Item.Height - size) / 2, size, size), ItemInk(e.Item, AppTheme.Current.Text));
         }
     }
 
     protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
     {
-        e.TextColor = e.Item.Enabled ? AppTheme.Current.Text : AppTheme.Current.Disabled;
+        e.TextColor = ItemInk(e.Item, AppTheme.Current.Text);
         e.TextRectangle = new Rectangle(e.TextRectangle.X, 0, e.TextRectangle.Width, e.Item.Height);
         e.TextFormat = (e.TextFormat & ~TextFormatFlags.Bottom) | TextFormatFlags.VerticalCenter;
         base.OnRenderItemText(e);
@@ -50,13 +53,11 @@ internal sealed class SnipMenuRenderer : ToolStripProfessionalRenderer
 
     protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
     {
-        // A plain dark tick instead of the system's blue checkbox: these menus
-        // are light grey strips, and the accent belongs to the annotation bar.
         var box = e.ImageRectangle;
         DrawTick(e.Graphics,
             box.Left + box.Width / 2,
             box.Top + box.Height / 2,
-            Math.Max(4, box.Width / 3));
+            Math.Max(4, box.Width / 3), ItemInk(e.Item, AppTheme.Current.HighContrast ? AppTheme.Current.Text : AppTheme.Current.Accent));
     }
 
     internal static void DrawHighlight(Graphics graphics, Rectangle row, float scale)
@@ -99,7 +100,7 @@ internal sealed class SnipMenuRenderer : ToolStripProfessionalRenderer
 
     protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
     {
-        e.ArrowColor = AppTheme.Current.Text;
+        e.ArrowColor = ItemInk(e.Item, AppTheme.Current.Text);
         base.OnRenderArrow(e);
     }
 

@@ -75,6 +75,7 @@ internal static partial class Program
             }
             if (args.Contains("--scroll-progress"))
             {
+                ScrollTargetRecovery();
                 BidirectionalScroll();
                 ProgressPreviewPaint();
                 ScrollReviewSession();
@@ -97,6 +98,12 @@ internal static partial class Program
             {
                 ViewerColors();
                 Console.WriteLine($"PASS: {_checks} viewer color checks.");
+                return 0;
+            }
+            if (args is ["--ocr-models", var package])
+            {
+                OcrModelChecks(package);
+                Console.WriteLine($"PASS: {_checks} OCR model checks.");
                 return 0;
             }
             if (args.Contains("--memory-lifetime"))
@@ -134,6 +141,15 @@ internal static partial class Program
                 LocalAiChecks(address, model).GetAwaiter().GetResult();
                 return 0;
             }
+            if (args.Contains("--translation-cache"))
+            {
+                TranslationCacheChecks(args.Contains("--warm-lifetime"));
+                LargeTranslationChecks();
+                Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(ScrollPluginRoot())!, "preview-ui-checks"));
+                PreviewTranslation();
+                Console.WriteLine($"PASS: {_checks} offline translation cache and large-page checks.");
+                return 0;
+            }
             if (args.Contains("--ai-providers"))
             {
                 AiProviderChecks();
@@ -150,6 +166,12 @@ internal static partial class Program
             {
                 SnipActions();
                 Console.WriteLine($"PASS: {_checks} snip action checks.");
+                return 0;
+            }
+            if (args.Contains("--settings-icons"))
+            {
+                SettingsIcons();
+                Console.WriteLine($"PASS: {_checks} settings icon checks.");
                 return 0;
             }
             if (args.Contains("--settings-ui"))
@@ -176,8 +198,15 @@ internal static partial class Program
                 Console.WriteLine($"PASS: {_checks} step UI checks.");
                 return 0;
             }
+            if (args.Contains("--tray-shell"))
+            {
+                CheckLiveTrayIcon();
+                Console.WriteLine($"PASS: {_checks} live shell checks.");
+                return 0;
+            }
             if (args.Contains("--tray-menu"))
             {
+                CheckTrayRegistration();
                 CheckTrayStartup();
                 CheckTrayMenu();
                 CheckResidentCore();
@@ -589,6 +618,7 @@ internal static partial class Program
 
     private static void RecognitionContrast()
     {
+        ThemeContrastChecks();
         OcrSelectionHighlight();
 
         static double Luminance(Color color)
@@ -1772,6 +1802,7 @@ internal static partial class Program
         Application.DoEvents();
         var arrows = (ListBox)Control.FromHandle(GetFocus())!;
         Check(arrows.SelectedIndex == 2, "the arrow picker preselects the active shape");
+        CheckArrowPreviewContrast(arrows);
         SendLanguageListMessage(arrows.Handle, 0x0100, (IntPtr)Keys.End, IntPtr.Zero);
         CloseChooser(arrows, Keys.Enter);
         Check(bar.ArrowStyle == ArrowStyle.TaperedOutline, "the capture toolbar applies the confirmed arrow style");
@@ -1826,6 +1857,38 @@ internal static partial class Program
                 $"bottom edge opens above docked toolbar with matching gap at {scale}");
             widthMenu!.Close();
             Application.DoEvents();
+        }
+    }
+
+    private static void CheckArrowPreviewContrast(ListBox list)
+    {
+        var draw = typeof(ListBox).GetMethod("OnDrawItem", CaptureMembers)!;
+        int width = list.ClientSize.Width, height = list.ItemHeight;
+        int Px(int value) => (int)Math.Round(value * list.DeviceDpi / 96d);
+        var folder = Directory.CreateDirectory(Path.Combine(ScrollPluginRoot(), "arrow-previews"));
+        Check(list.Items.Count == Enum.GetValues<ArrowStyle>().Length, "all arrow styles have previews");
+        foreach (var mode in new[] { "dark", "light", "contrast" })
+        {
+            using var theme = AppTheme.Override(mode == "dark", highContrast: mode == "contrast");
+            using var sample = new Bitmap(width, height * list.Items.Count, PixelFormat.Format24bppRgb);
+            using var graphics = Graphics.FromImage(sample);
+            for (int i = 0; i < list.Items.Count; i++)
+            {
+                var bounds = new Rectangle(0, i * height, width, height);
+                var args = new DrawItemEventArgs(graphics, list.Font, bounds, i, DrawItemState.None);
+                draw.Invoke(list, [args]);
+                var surface = sample.GetPixel(width - Px(7), bounds.Top + height / 2);
+                int visible = 0;
+                for (int x = Px(24); x < width - Px(24); x++)
+                    for (int y = bounds.Top; y < bounds.Bottom; y++)
+                        if (AppTheme.ContrastRatio(surface, sample.GetPixel(x, y)) >= 3) { visible++; break; }
+                Check(visible >= width - Px(80), $"{mode} arrow preview {i} spans the row ({visible} columns)");
+                Check(!string.IsNullOrWhiteSpace(list.GetItemText(list.Items[i])), "graphic options keep accessible labels");
+                Check(Enumerable.Range(bounds.Top, height).All(y => Math.Abs(y - bounds.Top - height / 2) <= Px(3)
+                    || AppTheme.ContrastRatio(sample.GetPixel(width / 2, y), sample.GetPixel(width / 3, y)) < 1.5),
+                    "the stroke has no text above or below it");
+            }
+            sample.Save(Path.Combine(folder.FullName, $"{mode}.png"), ImageFormat.Png);
         }
     }
 
@@ -2067,6 +2130,7 @@ internal static partial class Program
 
     private static void PinDesktopChecks()
     {
+        CheckTextPinDrag();
         PinFlashChecks();
         LongPinChecks();
         const System.Reflection.BindingFlags instancePrivate =
@@ -2170,6 +2234,29 @@ internal static partial class Program
     [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetKeyboardState(byte[] keys);
 
+    // MouseEventArgs omits modifiers. Scope them to this thread's synthetic event.
+    private static void WithModifiers(Keys modifiers, Action action)
+    {
+        var previous = new byte[256];
+        if (!GetKeyboardState(previous)) throw new System.ComponentModel.Win32Exception();
+        var keys = (byte[])previous.Clone();
+        void Set(Keys flag, Keys key, Keys left, Keys right)
+        {
+            keys[(int)key] = keys[(int)left] = modifiers.HasFlag(flag) ? (byte)0x80 : (byte)0;
+            keys[(int)right] = 0;
+        }
+        Set(Keys.Shift, Keys.ShiftKey, Keys.LShiftKey, Keys.RShiftKey);
+        Set(Keys.Control, Keys.ControlKey, Keys.LControlKey, Keys.RControlKey);
+        Set(Keys.Alt, Keys.Menu, Keys.LMenu, Keys.RMenu);
+        keys[(int)Keys.Space] = 0;
+        if (!SetKeyboardState(keys)) throw new System.ComponentModel.Win32Exception();
+        try { action(); }
+        finally
+        {
+            if (!SetKeyboardState(previous)) throw new System.ComponentModel.Win32Exception();
+        }
+    }
+
     private static void TextAnnotationHandles()
     {
         const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
@@ -2181,20 +2268,8 @@ internal static partial class Program
         T Field<T>(string name) => (T)typeof(CaptureForm).GetField(name, flags)!.GetValue(capture)!;
         void Mouse(string name, Point position, bool shift = false)
         {
-            // MouseEventArgs omits modifiers. Scope them to this thread's synthetic event.
-            var previous = new byte[256];
-            if (!GetKeyboardState(previous)) throw new System.ComponentModel.Win32Exception();
-            var keys = (byte[])previous.Clone();
-            keys[(int)Keys.ShiftKey] = keys[(int)Keys.LShiftKey] = shift ? (byte)0x80 : (byte)0;
-            keys[(int)Keys.RShiftKey] = 0;
-            keys[(int)Keys.ControlKey] = keys[(int)Keys.LControlKey] = keys[(int)Keys.RControlKey] = 0;
-            keys[(int)Keys.Menu] = keys[(int)Keys.LMenu] = keys[(int)Keys.RMenu] = 0;
-            if (!SetKeyboardState(keys)) throw new System.ComponentModel.Win32Exception();
-            try { Call(name, new MouseEventArgs(MouseButtons.Left, 1, position.X, position.Y, 0)); }
-            finally
-            {
-                if (!SetKeyboardState(previous)) throw new System.ComponentModel.Win32Exception();
-            }
+            WithModifiers(shift ? Keys.Shift : Keys.None,
+                () => Call(name, new MouseEventArgs(MouseButtons.Left, 1, position.X, position.Y, 0)));
         }
         capture.Show();
         Application.DoEvents();
@@ -2929,6 +3004,60 @@ internal static partial class Program
             Check(Value<bool>(session, "_paused") && !Value<bool>(session, "_finishing") && finish.Enabled &&
                 Value<AutoScrollController?>(session, "_scroller") is null && Value<PluginImage?>(session, "_result") is null,
                 "a stitched page reaching the bottom pauses for explicit finish and releases scrolling");
+            Descendants(session).OfType<ScrollToggle>().Single().Checked = false;
+            host.Offset = 0;
+            Tick(session);
+            Check(!Value<bool>(session, "_paused") && Value<ScrollImageStore>(session, "_store").LiveTop == 0,
+                "turning auto off after reaching the bottom immediately accepts a manual reverse");
+        }
+        foreach (var stop in new[] { "running", "alignment", "in-flight" })
+        {
+            var handoffRegion = new Rectangle(0, 0, 160, 120);
+            using var host = new RecoveryHost(source) { Offset = 80 };
+            using var session = new ScrollUiPreview(host, handoffRegion, host.Target) { Location = new Point(-20000, -20000) };
+            session.Show();
+            using var first = host.CaptureRegion(handoffRegion);
+            var store = new ScrollImageStore(first);
+            Field(session, "_store", store);
+            using var auto = new AutoScrollController(host.Target);
+            auto.Start();
+            Field(session, "_scroller", auto);
+            host.Target.OnStep = () => { host.Offset += 55; return true; };
+            for (int i = 0; i < 8; i++) Tick(session);
+            Check(store.LiveTop == 110 && store.Height == 230, "two automatic steps stitched");
+            if (stop == "alignment")
+            {
+                host.Target.OnStep = () => { host.Offset = 360; return true; };
+                for (int i = 0; i < 7; i++) Tick(session);
+                Check(Value<bool>(session, "_paused"), "failed alignment pauses the automatic controller");
+            }
+            if (stop == "in-flight") { Tick(session); Tick(session); }
+            int steps = host.Target.Steps;
+            Descendants(session).OfType<ScrollToggle>().Single().Checked = false;
+            if (stop == "in-flight")
+            {
+                Tick(session);
+                Check(store.Tail == 165, "manual sampling accepts the pending wheel movement once");
+            }
+            foreach (int offset in new[] { 45, 75, 130, 185, 245, 280 })
+            {
+                host.Offset = offset;
+                Tick(session);
+                Check(store.LiveTop == offset - 45, $"manual recovery after {stop}: {offset}, top={store.LiveTop}");
+            }
+            Check(host.Target.Steps == steps && store.Height == 355, "manual growth at both ends sends no further wheel inputs");
+            host.Offset = 130;
+            Tick(session);
+            var above = Descendants(session).OfType<Button>().Single(b => b.Name == "trim-above");
+            var below = Descendants(session).OfType<Button>().Single(b => b.Name == "trim-below");
+            Check(above.Enabled && below.Enabled && store.LiveTop == 85, "both cuts available inside a stitched page");
+            above.PerformClick();
+            Check(store.KeepTop == 85 && store.FollowsLatest && !above.Enabled, "trim above only changes the start");
+            below.PerformClick();
+            Check(store.KeepBottom == 205 && !below.Enabled, "trim below preserves the last selected row");
+            using var result = store.Build();
+            using var expected = host.CaptureRegion(handoffRegion);
+            AssertPixels(result, expected, handoffRegion.Height);
         }
         foreach (var detailReturns in new[] { true, false })
         {
@@ -3201,6 +3330,9 @@ internal static partial class Program
                     Check(button.Width >= label + (int)(34 * form.DeviceDpi / 96f), "plugin action text and icon fit: " + button.Text);
                 }
                 Check(buttons.Single(b => b.Glyph == "finish").Primary, "finish action uses primary treatment");
+                var trimButtons = Descendants(form).OfType<FluentButton>().Where(b => b.Name.StartsWith("trim-")).ToArray();
+                Check(trimButtons.Length == 2 && trimButtons.All(b => b.Width == b.Height && !b.Enabled &&
+                    FluentIcons.HasIcon(b.ImageKey) && !string.IsNullOrEmpty(b.AccessibleName)), "host trim icons and accessible labels");
                 Check(form.BackColor == AppTheme.Current.Window && ScrollPalette.For(card).Dark == dark, "plugin inherits host theme through public StyleWindow API");
                 using var first = new Bitmap(500, 400);
                 var store = new ScrollImageStore(first);
@@ -3298,6 +3430,17 @@ internal static partial class Program
             $"{mode} capture confirms and uses all four edges: {store.Count} frames, {store.FixedEdges}");
         Check(progress.Visible && progress.CapturedHeight == store.Height && progress.LatestHeight == offset &&
             !progress.Bounds.IntersectsWith(region), $"{mode} capture updates its preview outside the capture region");
+        if (automatic)
+        {
+            Descendants(session).OfType<ScrollToggle>().Single().Checked = false;
+            host.Offset = 0;
+            tick(session);
+            Check(store.LiveTop == 0 && store.FixedEdges == edges, "handoff keeps fixed margins while reversing");
+            host.Offset = 2 * offset;
+            tick(session);
+            Check(store.LiveTop == store.Tail && store.Count == 3 && host.Target.Steps == 2,
+                "manual traversal after auto does not duplicate fixed content or issue wheel input");
+        }
         using var result = store.Build();
         Check(result.Size == new Size(width, height + offset * 2), "fixed regions are kept once within the original width");
         for (var y = 0; y < result.Height; y++)
@@ -3801,6 +3944,19 @@ internal static partial class Program
             .Invoke(session, [new Message(), keys])!;
         var gripY = preview.ImageBounds.Top - 4;
         Mouse("OnMouseDown", gripY);
+        Wheel(-60);
+        Wheel(-60);
+        Check(store.KeepTop == 1, "two partial wheel deltas move the held top grip even away from its hit area");
+        Mouse("OnMouseUp", gripY);
+        Check(store.KeepTop == 1, "release keeps the wheel adjustment");
+        Key(Keys.Up);
+        Mouse("OnMouseDown", gripY);
+        Mouse("OnMouseMove", gripY - 30);
+        Wheel(-120);
+        Mouse("OnMouseUp", gripY - 30);
+        Check(store.KeepTop == 1, "wheel rebases after dragging beyond the top boundary");
+        Key(Keys.Up);
+        Mouse("OnMouseDown", gripY);
         Mouse("OnMouseUp", gripY);
         Check(Key(Keys.Down) && store.KeepTop == 1, "Down advances the selected top grip by one source row");
         Check(Key(Keys.Up) && store.KeepTop == 0, "Up restores the first row");
@@ -3822,6 +3978,14 @@ internal static partial class Program
         Key(Keys.Down);
         Check(store.KeepTop == 0 && outline.Region is not null, "leaving the thumbnail ends precision editing");
         gripY = preview.ImageBounds.Bottom + 4;
+        Mouse("OnMouseDown", gripY);
+        type.GetMethod("OnMouseWheel", CaptureMembers)!.Invoke(session,
+            [new MouseEventArgs(MouseButtons.None, 0, 0, 0, 240)]);
+        Check(store.KeepBottom == store.Height - 2, "wheel routed through the toolbar trims the held bottom grip");
+        Wheel(-120);
+        Mouse("OnMouseUp", gripY);
+        Check(store.KeepBottom == store.Height - 1, "bottom grip retains signed wheel movement");
+        Key(Keys.Down);
         Mouse("OnMouseDown", gripY);
         Mouse("OnMouseUp", gripY);
         Check(Key(Keys.Up) && store.KeepBottom == store.Height - 1, "Up trims one row from the bottom");
@@ -4271,7 +4435,8 @@ internal static partial class Program
     private sealed class PreviewTranslator : ITranslationProvider
     {
         public int Calls;
-        public Task<TranslationResult> TranslateAsync(string text, string source, string target, CancellationToken cancellationToken)
+        public Task<TranslationResult> TranslateAsync(string text, string source, string target, CancellationToken cancellationToken,
+            Action? beforeChunk = null)
         {
             Calls++;
             return Task.FromResult(new TranslationResult("示例译文", "en"));
@@ -4368,6 +4533,14 @@ internal static partial class Program
         button.PerformClick();
         Check(panel.Visible && button.Checked && ((ToolStripButton)tools.Items["step"]!).Checked,
             "starting translation keeps the current annotation tool");
+        deadline = Environment.TickCount64 + 30000;
+        while (panel.ResultText.Length == 0 && Environment.TickCount64 < deadline)
+        {
+            Application.DoEvents();
+            Thread.Sleep(5);
+        }
+        Check(panel.ResultText.Contains("示例译文") && translator.Calls == 2,
+            "reopening the actual image preview reuses both OCR segments without a new translation");
         tools.Items["pen"]!.PerformClick();
         Check(panel.Visible && button.Checked, "switching tools keeps pending translation");
         button.PerformClick();
@@ -5100,6 +5273,12 @@ internal static partial class Program
         using var form = new PreferencesForm(settings);
         LoadPreferences(form);
         form.SelectSubPage(PreferencesForm.ControlTab, 1);
+        FluentButton ClickAction() => Descendants(form).OfType<FluentButton>()
+            .Single(b => b.Name == nameof(settings.TrayClickAction));
+        Check(ClickAction().DropDown && ClickAction().Text == UiText.T("截屏"), "tray click defaults to capture: " + language);
+        FluentButton DoubleAction() => Descendants(form).OfType<FluentButton>()
+            .Single(b => b.Name == nameof(settings.TrayDoubleClickAction));
+        Check(DoubleAction().DropDown && DoubleAction().Text == UiText.T("无"), "tray double click is opt-in: " + language);
         Label[] Warnings() => Descendants(form).OfType<Label>()
             .Where(label => label.AccessibleRole == AccessibleRole.Alert && label.Text.Length > 0).ToArray();
         var warnings = Warnings();
@@ -5115,8 +5294,15 @@ internal static partial class Program
         using (AppTheme.Override(true))
             Check(warnings.All(label => label.ForeColor == AppTheme.Current.ErrorText), "conflict text follows the theme");
         settings.PinZoomModifiers = Keys.Shift;
+        settings.TrayClickAction = "translate";
+        settings.TrayDoubleClickAction = "history";
         settings.PinResetMouse = settings.PinThumbnailMouse = new MouseBinding(Keys.None, PointerGesture.None);
         form.SelectSubPage(PreferencesForm.ControlTab, 1);
+        Check(ClickAction().Text == UiText.T("截图翻译"), "tray click restores a localized command: " + language);
+        Check(DoubleAction().Text == UiText.T("截屏历史"), "independent double-click action: " + language);
+        settings.TrayClickAction = "missing/plugin";
+        form.SelectSubPage(PreferencesForm.ControlTab, 1);
+        Check(ClickAction().Text == UiText.T("操作不可用"), "tray click reports unavailable plugin: " + language);
         Check(Warnings().Length == 0, "distinct modifiers and disabled gestures do not conflict");
     }
 

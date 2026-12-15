@@ -6,6 +6,83 @@ namespace SnipLiteChecks;
 
 internal static partial class Program
 {
+    private static void CheckLiveTrayIcon()
+    {
+        using var tray = new ResidentTrayIcon();
+        var type = typeof(ResidentTrayIcon);
+        var timer = (System.Windows.Forms.Timer)type.GetField("_retry", CaptureMembers)!.GetValue(tray)!;
+        bool Notify(ResidentTrayIcon.Operation op) =>
+            (bool)type.GetMethod("NotifyShell", CaptureMembers)!.Invoke(tray, [op])!;
+        tray.Update(TrayIcons.Create(new AppSettings()), "SnipLite tray test");
+        Check(Notify(ResidentTrayIcon.Operation.Modify), "Explorer accepted the test icon");
+        Check(Notify(ResidentTrayIcon.Operation.Delete), "only the temporary icon was removed");
+        Check(!Notify(ResidentTrayIcon.Operation.Modify), "Explorer reports the icon missing");
+        var end = Environment.TickCount64 + 13000;
+        while (timer.Enabled && Environment.TickCount64 < end)
+        {
+            Application.DoEvents();
+            Thread.Sleep(20);
+        }
+        Check(!timer.Enabled && Notify(ResidentTrayIcon.Operation.Modify), "real retry recovered the icon and stopped");
+    }
+
+    private static void CheckTrayRegistration()
+    {
+        bool ready = false, present = false;
+        int additions = 0, deletions = 0, menus = 0, captures = 0;
+        using var tray = new ResidentTrayIcon(op =>
+        {
+            if (!ready) return false;
+            if (op == ResidentTrayIcon.Operation.Modify) return present;
+            if (op == ResidentTrayIcon.Operation.Delete) { deletions++; present = false; return true; }
+            additions++;
+            return present = true;
+        });
+        var type = typeof(ResidentTrayIcon);
+        var timer = (System.Windows.Forms.Timer)type.GetField("_retry", CaptureMembers)!.GetValue(tray)!;
+        void Tick() => timer.GetType().GetMethod("OnTick", CaptureMembers)!.Invoke(timer, [EventArgs.Empty]);
+        tray.Update(TrayIcons.Create(new AppSettings()), "SnipLite");
+        Check(!present && timer.Enabled, "missing taskbar schedules registration retry");
+        int first = timer.Interval;
+        Tick();
+        Check(timer.Interval > first && !present, "unavailable shell backs off");
+        ready = true;
+        Tick();
+        Check(present && additions == 1 && timer.Enabled, "icon added after logon");
+        Tick();
+        Check(!timer.Enabled && additions == 1, "settled registration stops polling");
+        tray.Update(TrayIcons.Create(new AppSettings()), "SnipLite updated");
+        Check(additions == 1 && !timer.Enabled, "theme change updates the existing icon");
+        present = false;
+        var message = (int)type.GetField("TaskbarCreated", System.Reflection.BindingFlags.NonPublic |
+            System.Reflection.BindingFlags.Static)!.GetValue(null)!;
+        SendLanguageListMessage(tray.Handle, (uint)message, 0, 0);
+        Check(timer.Enabled, "taskbar recreation schedules a refresh");
+        Tick();
+        Check(present && additions == 2, "taskbar recreation recovers the missing icon");
+        tray.MenuRequested += _ => menus++;
+        int doubles = 0;
+        tray.LeftClicked += twice => { if (twice) doubles++; else captures++; };
+        var clickTimer = (System.Windows.Forms.Timer)type.GetField("_singleClick", CaptureMembers)!.GetValue(tray)!;
+        void CompleteClick() => clickTimer.GetType().GetMethod("OnTick", CaptureMembers)!.Invoke(clickTimer, [EventArgs.Empty]);
+        SendLanguageListMessage(tray.Handle, 0x8001, 1, 0x0205);
+        Check(menus == 1 && captures == 0, "right click only shows the menu");
+        SendLanguageListMessage(tray.Handle, 0x8001, 1, 0x0201);
+        SendLanguageListMessage(tray.Handle, 0x8001, 1, 0x0202);
+        Check(captures == 0 && clickTimer.Enabled && clickTimer.Interval == SystemInformation.DoubleClickTime,
+            "wait for the configured Windows double-click interval");
+        SendLanguageListMessage(tray.Handle, 0x8001, 1, 0x0203);
+        SendLanguageListMessage(tray.Handle, 0x8001, 1, 0x0202);
+        CompleteClick();
+        Check(menus == 1 && captures == 0 && doubles == 1 && !clickTimer.Enabled, "double click cancels the pending single click");
+        SendLanguageListMessage(tray.Handle, 0x8001, 1, 0x0201);
+        SendLanguageListMessage(tray.Handle, 0x8001, 1, 0x0202);
+        CompleteClick();
+        Check(captures == 1 && doubles == 1 && !clickTimer.Enabled, "next single click works");
+        tray.Dispose();
+        Check(!timer.Enabled && !present && deletions == 1, "shutdown stops pending registration and removes the icon");
+    }
+
     private static void CheckTrayMenu()
     {
         LanguageService.Configure("zh-CN");
@@ -27,6 +104,10 @@ internal static partial class Program
         Plugin("sniplite.screen-recorder/record", "录制…");
         Plugin("example/test", "测试插件");
         var s = new AppSettings { DisplayLanguage = "zh-CN" };
+        var actions = TrayCommand.ClickActions(s, plugins).Select(c => c.Id).ToArray();
+        Check(s.TrayClickAction == "capture" && s.TrayDoubleClickAction == "none" && actions.Contains("capture") && actions.Contains("none") &&
+            actions.Contains(BundledScrollPlugin.CaptureCommand) && actions.Contains("example/test") &&
+            !actions.Contains("exit") && !actions.Contains("closePins"), "single click supports enabled plugins and safe choices");
         var work = Screen.FromPoint(Cursor.Position).WorkingArea;
         var secondary = new Rectangle(-1920, -100, 1920, 1040);
         var size = new Size(450, 480);
@@ -93,8 +174,12 @@ internal static partial class Program
         var path = Path.Combine(Path.GetTempPath(), $"tray-{Guid.NewGuid():N}.json");
         try
         {
+            s.TrayClickAction = BundledScrollPlugin.CaptureCommand;
+            s.TrayDoubleClickAction = "history";
             s.SaveTo(path);
             var saved = AppSettings.LoadFrom(path);
+            Check(saved.TrayDoubleClickAction == "history" && saved.TrayClickAction == s.TrayClickAction && !TrayCommand.ClickActions(saved, null)
+                .Any(c => c.Id == saved.TrayClickAction), "missing plugin does not redirect a saved click to another command");
             Check(saved.TrayMenuVisibility.OrderBy(k => k.Key).SequenceEqual(s.TrayMenuVisibility.OrderBy(k => k.Key))
                 && HotkeyDefinitions.GlobalBindings(saved)[nameof(s.CaptureHotkey)] == Keys.F1,
                 "visibility survives restart without changing global bindings");

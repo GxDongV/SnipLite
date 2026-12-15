@@ -2,22 +2,23 @@
 
 See [NOTICE](NOTICE) for the scope of [MPL-2.0](LICENSE) and the [MIT exceptions](LICENSE-MIT). Dependencies retain their own licenses.
 
-## SimdPaddleOCR and embedded PP-OCRv6 Small models
+## SimdPaddleOCR and PP-OCRv6 models
 
 | Package | Version | License |
 | --- | --- | --- |
 | Sdcb.SimdPaddleOCR | 2.0.0 | Apache-2.0 |
 | Sdcb.SimdPaddleOCR.ModelProvider | 1.0.0 | Apache-2.0 |
-| Sdcb.SimdPaddleOCR.Models.ChineseV6Small | 1.0.0 | Apache-2.0 |
+| Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny (bundled) | 1.0.1 | Apache-2.0 |
+| Sdcb.SimdPaddleOCR.Models.ChineseV6Small (enhanced installers or optional download) | 1.0.0 | Apache-2.0 |
 | Sdcb.SimdPaddleOCR.Models.TextLineOrientation | 1.0.0 | Apache-2.0 |
 
-Copyright (c) 2026 Sdcb.PaddleOCR contributors. The bundled PP-OCRv6 DET/REC, text-line orientation CLS and dictionary originate from the PaddleOCR ecosystem: Copyright (c) 2016 PaddlePaddle Authors. All Rights Reserved.
+Copyright (c) 2026 Sdcb.PaddleOCR contributors. The PP-OCRv6 Tiny and Small detection and recognition models, dictionaries and shared text-line orientation model originate from the PaddleOCR ecosystem. Copyright (c) 2016 PaddlePaddle Authors. All Rights Reserved.
 
 - Upstream: https://github.com/sdcb/SimdPaddleOCR and https://github.com/PaddlePaddle/PaddleOCR
 - License: [Apache License 2.0](licenses/SimdPaddleOCR-Apache-2.0.txt)
 - Original model attribution and sources: [upstream third-party notices](licenses/SimdPaddleOCR-THIRD-PARTY-NOTICES.txt)
 
-SnipLite uses the CPU inference path. The models are embedded in their package assemblies; no external model service or API key is required. PaddleOCR and PP-OCR names belong to their respective owners; SnipLite is not endorsed by them.
+SnipLite runs OCR locally on the CPU. Tiny and the orientation model ship with the app. SnipLite distributes the unmodified detection model, recognition model and dictionary from the Small package in the enhanced installers and in a [separate ZIP](https://github.com/GxDongV/SnipLite/releases/tag/ocr-models-v1) for online or offline installation. OCR requires no external inference service or API key. PaddleOCR and PP-OCR names belong to their respective owners. SnipLite is not endorsed by them.
 
 ## ZXing.Net and Windows Compatibility bindings
 

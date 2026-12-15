@@ -19,10 +19,15 @@ internal static class TrayIcons
         using var logo = AppIcon.Load(iconSize);
         using var bitmap = logo.ToBitmap();
         var palette = AppTheme.Current;
-        var tint = settings.TrayIconStyle == "Color" ? settings.Accent
-            : palette.HighContrast ? SystemColors.WindowText
-            : palette.TaskbarDark ? Color.FromArgb(245, 245, 245) : Color.FromArgb(40, 40, 43);
         // Auto follows the taskbar, which Windows can theme separately from application windows.
+        var tint = SystemColors.WindowText;
+        if (!palette.HighContrast)
+        {
+            var taskbar = new ThemePalette(palette.TaskbarDark, palette.TaskbarDark);
+            tint = settings.TrayIconStyle == "Color"
+                ? AppTheme.ContrastRatio(settings.Accent, taskbar.Window) >= 3 ? settings.Accent : taskbar.Accent
+                : taskbar.Text;
+        }
         for (var y = 0; y < bitmap.Height; y++)
         {
             for (var x = 0; x < bitmap.Width; x++)

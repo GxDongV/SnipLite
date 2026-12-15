@@ -42,9 +42,12 @@ internal static class FluentIcons
     });
     public static bool Supports(string id) => id is "step" or "rect" or "ellipse" or "arrow" or "pen" or "marker" or "eraser" or "text" or "mosaic" or "ocr" or "qr" or "translate" or "undo" or "redo" or "close" or "pin" or "save" or "copy";
 
-    internal static bool HasIcon(string id) => MaskIndex.ContainsKey(id) || id is "compare" or "step" or "gear" or "settings" or "capture"
+    private static bool IsSettingsGlyph(string id) => id is "compare" or "aspect-ratio" or "ocr-done" or "ocr-copy"
+        or "text-select" or "retention" or "image-file" or "plugin-catalog";
+
+    internal static bool HasIcon(string id) => MaskIndex.ContainsKey(id) || IsSettingsGlyph(id) || id is "step" or "gear" or "settings" or "capture"
         or "fit-width" or "fit-height" or "fill" or "translation-view" or "translation-copy" or "finish"
-        or "scroll-undo" or "scroll-close" or "retry" or "power";
+        or "scroll-undo" or "scroll-close" or "trim-above" or "trim-below" or "retry" or "power";
 
     private static readonly Rectangle[] ToolbarMasks = new Rectangle[MaskIndex.Count];
     private sealed record Artwork(Rectangle Bounds);
@@ -129,16 +132,6 @@ internal static class FluentIcons
 
     public static void Draw(Graphics g, string id, RectangleF bounds, Color color)
     {
-        if (id == "compare")
-        {
-            var unit = bounds.Width / 20f;
-            using var line = new Pen(color, 1.4f * unit);
-            var box = RectangleF.Inflate(bounds, 2 * -unit, 3 * -unit);
-            using var frame = FluentDrawing.Rounded(box, 2 * unit);
-            g.DrawPath(line, frame);
-            g.DrawLine(line, box.Left + box.Width / 2, box.Top, box.Left + box.Width / 2, box.Bottom);
-            return;
-        }
         if (id == "step")
         {
             var stepState = g.Save();
@@ -169,9 +162,14 @@ internal static class FluentIcons
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TranslateTransform(bounds.X, bounds.Y); g.ScaleTransform(bounds.Width / 24, bounds.Height / 24);
-            using var pen = new Pen(color, 1.65f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+            using var pen = new Pen(color, IsSettingsGlyph(id) ? 1.45f : 1.65f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
             void Line(float x1, float y1, float x2, float y2) => g.DrawLine(pen, x1, y1, x2, y2);
             void Lines(params PointF[] points) => g.DrawLines(pen, points);
+            void Box(float x, float y, float width, float height)
+            {
+                using var path = FluentDrawing.Rounded(new RectangleF(x, y, width, height), 2);
+                g.DrawPath(pen, path);
+            }
             void Corners()
             {
                 Lines(new(8, 3), new(3, 3), new(3, 8)); Lines(new(16, 3), new(21, 3), new(21, 8));
@@ -180,6 +178,64 @@ internal static class FluentIcons
             switch (id)
             {
                 case "capture": Corners(); Line(9, 15, 15, 9); break;
+                case "compare":
+                    Box(3, 4, 18, 16);
+                    Line(12, 4, 12, 20);
+                    break;
+                case "aspect-ratio":
+                    Box(3, 5, 18, 14);
+                    Lines(new(6.5f, 12), new(6.5f, 15.5f), new(10, 15.5f));
+                    Lines(new(14, 8.5f), new(17.5f, 8.5f), new(17.5f, 12));
+                    break;
+                case "ocr-done":
+                    Corners();
+                    Lines(new(7, 12), new(10.5f, 15.5f), new(17, 9));
+                    break;
+                case "ocr-copy":
+                    Lines(new(8, 3), new(3, 3), new(3, 8));
+                    Lines(new(13, 3), new(18, 3), new(18, 8));
+                    Lines(new(3, 13), new(3, 18), new(8, 18));
+                    Line(7, 8, 14, 8);
+                    Line(7, 12, 9, 12);
+                    Box(12, 11, 9, 10);
+                    break;
+                case "text-select":
+                    Line(12, 4, 12, 20);
+                    Line(9, 4, 15, 4);
+                    Line(9, 20, 15, 20);
+                    Lines(new(8, 8), new(3, 8), new(3, 16), new(8, 16));
+                    Lines(new(16, 8), new(21, 8), new(21, 16), new(16, 16));
+                    break;
+                case "retention":
+                    Line(9, 19, 5, 19);
+                    g.DrawArc(pen, 3, 15, 4, 4, 90, 90);
+                    Line(3, 17, 3, 6);
+                    g.DrawArc(pen, 3, 4, 4, 4, 180, 90);
+                    Line(5, 4, 17, 4);
+                    g.DrawArc(pen, 15, 4, 4, 4, 270, 90);
+                    Line(19, 6, 19, 9);
+                    Line(7, 2.5f, 7, 6); Line(15, 2.5f, 15, 6);
+                    Line(3, 9, 19, 9);
+                    g.DrawEllipse(pen, 11, 11, 10, 10);
+                    Lines(new(16, 13.5f), new(16, 16), new(18, 17));
+                    break;
+                case "image-file":
+                    Lines(new(5, 3), new(14, 3), new(19, 8), new(19, 21), new(5, 21), new(5, 3));
+                    Lines(new(14, 3), new(14, 8), new(19, 8));
+                    g.DrawEllipse(pen, 8, 8, 2, 2);
+                    Lines(new(5, 18), new(10, 13), new(13, 16), new(15.5f, 13.5f), new(19, 17));
+                    break;
+                case "plugin-catalog":
+                    Box(3, 3, 7, 7); Box(14, 3, 7, 7);
+                    Box(3, 14, 7, 7); Box(14, 14, 7, 7);
+                    break;
+                case "trim-above":
+                case "trim-below":
+                    if (id == "trim-below") { g.TranslateTransform(0, 24); g.ScaleTransform(1, -1); }
+                    Line(9, 3, 15, 9); Line(15, 3, 9, 9);
+                    Line(2, 12, 22, 12);
+                    Lines(new(5, 15), new(5, 21), new(19, 21), new(19, 15));
+                    break;
                 case "power":
                     g.DrawArc(pen, 3, 3, 18, 18, -58, 296);
                     Line(12, 2.5f, 12, 12);
@@ -255,8 +311,12 @@ internal static class FluentIcons
         "日志级别" => "log",
         "配置文件" or "记住上一次使用的图片扩展名" or "程序文件" => "document",
         "显示语言" => "language",
-        "识别引擎" or "文字识别" or "识别文字" => "ocr",
+        "识别引擎" or "文字识别" or "识别文字" or "自动识别贴图中的文字" => "ocr",
+        "文字识别完成后" => "ocr-done",
+        HotkeyDefinitions.QuickOcrLabel => "ocr-copy",
+        "贴图选字方式" => "text-select",
         "翻译服务" or "截图翻译" => "translate",
+        "翻译显示方式" => "compare",
         "界面字体" or "字体" => "font",
         "主题颜色" or "颜色值" or "锚点描边颜色" or "阴影颜色" or "背景颜色" => "palette",
         "托盘图标" => "tray",
@@ -266,6 +326,7 @@ internal static class FluentIcons
         "选区前自动显示放大镜" or "放大镜中显示边框" => "magnifier",
         "放大镜倍数" or "平滑缩放" or "贴图缩放（滚轮 / +/-）" => "zoom-in",
         "边框宽度" or "最大窗口尺寸" => "size",
+        "拖动选区时保持宽高比" => "aspect-ratio",
         "遮罩颜色" => "mask",
         "遮罩不透明度" or "默认不透明度" or "边框闪烁时使窗口半透明" or "调整透明度（滚轮 / +/-）" or "恢复 100% 不透明度" => "opacity",
         "显示锚点" or "页边距" => "anchors",
@@ -278,18 +339,20 @@ internal static class FluentIcons
         "捕捉鼠标指针" or "以鼠标指针为中心缩放" => "cursor",
         "完全禁用鼠标指针捕捉" => "cursor-off",
         "其他程序窗口激活时退出截屏" or "退出" => "exit",
-        "截图及贴图各自的历史上限" or "截屏历史" => "history",
+        "可恢复的贴图数量" or "记录最近截图" or "截屏历史" => "history",
         "恢复历史贴图" => "pin-history",
         "截屏框选后" or "截屏：同时复制 Windows Bitmap 格式" => "capture-copy",
         HotkeyDefinitions.QuickCopyLabel => "copy-exit",
         "截图音效文件" => "sound",
         "复制到剪贴板时播放音效" or "忽略其他程序模拟的复制命令" or "贴图：同时复制 Windows Bitmap 格式" => "clipboard",
         "保存截图时播放音效" or "自动保存" or "另存为…" or "快速保存" => "save",
+        "自动保存保留规则" => "retention",
+        "复制图片时同时复制 PNG 文件" => "image-file",
         "禁用鼠标滚轮功能" or "使用鼠标滚轮缩放" => "mouse",
         "按 Esc 时弹出确认对话框" or "问题反馈" => "feedback",
         "截屏时屏蔽左 Win 键" => "key-left",
         "截屏时屏蔽右 Win 键" => "key-right",
-        "左键双击" or "左键单击" => "mouse-left",
+        "左键双击" or "左键单击" or "左键单击托盘图标" or "左键双击托盘图标" => "mouse-left",
         "右键单击" => "mouse-right",
         "中键单击" => "mouse-middle",
         "回车键" => "enter",
@@ -313,6 +376,7 @@ internal static class FluentIcons
         "GitHub 项目" => "branch",
         "开源许可证" => "license",
         "插件安装" => "plugin-install",
+        "插件目录" => "plugin-catalog",
         "截屏" => "capture",
         "自定义截屏" or "自定义截屏…" => "crop",
         "贴图" or "贴图 / 恢复贴图" or "贴到屏幕" => "pin",

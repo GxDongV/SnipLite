@@ -27,6 +27,14 @@ internal static partial class Program
         try
         {
             var folder = directory.FullName;
+            var legacyPath = Path.Combine(folder, "settings.json");
+            var fresh = AppSettings.LoadFrom(legacyPath);
+            fresh.HistoryImageLimit = 0;
+            Check(fresh.PinHistoryLimit == 20, "turning off recent capture cache preserves default pin recovery");
+            File.WriteAllText(legacyPath, "{\"HistoryImageLimit\":7}");
+            var legacy = AppSettings.LoadFrom(legacyPath);
+            legacy.HistoryImageLimit = 0;
+            Check(legacy.PinHistoryLimit == 7, "legacy pin limit migrates independently");
             var files = new AutoSavedCaptures(Path.Combine(folder, "index"));
             var history = new CaptureHistory();
             using var source = new Bitmap(640, 360);
@@ -61,11 +69,8 @@ internal static partial class Program
             var untouched = Path.Combine(folder, "other.png");
             var changed = Path.Combine(folder, "changed.png");
             foreach (var path in new[] { tracked, untouched, changed }) File.WriteAllBytes(path, png);
-            files.Add(tracked);
-            files.Add(changed);
-            var records = files.ListSaved(folder);
-            Check(records.Length == 2, "only indexed screenshots");
-            using var form = new PreferencesForm(new AppSettings { DisplayLanguage = "zh-CN", SaveDirectory = folder },
+            var settings = new AppSettings { DisplayLanguage = "zh-CN", SaveDirectory = folder };
+            using var form = new PreferencesForm(settings,
                 PreferencesForm.HistoryTab, history: history) { HistoryStore = files };
             int pins = 0, edits = 0;
             form.HistoryPin = (image, bounds) => { image.Dispose(); pins++; };
@@ -80,6 +85,8 @@ internal static partial class Program
                 Check(condition(), "history update " + Find("historyCount").Text + " " + string.Join(", ", Descendants(form).OfType<Label>().Select(l => l.Text)) + " images=" + Descendants(form).OfType<PictureBox>().Count(c => c.Image != null));
             }
             Until(() => Descendants(form).OfType<PictureBox>().Count(c => c.Image != null) == 8);
+            Check(Descendants(form).Any(c => c.Text.Contains("仅在本机保留最近 20 张")) &&
+                !Descendants(form).OfType<Button>().Any(b => b.Text == "自动保存"), "one list with default cache hint");
             using (var shot = new Bitmap(form.ClientSize.Width, form.ClientSize.Height))
             {
                 RenderDialog(form, shot);
@@ -182,8 +189,17 @@ internal static partial class Program
             Check(history.Entries.Count == 27, "cancel protects history");
             RemoveRange(true);
             Check(history.Entries.SequenceEqual(recent.Skip(20)), "range deletion covers all filtered pages only");
-            form.SelectSubPage(PreferencesForm.HistoryTab, 1);
+            history.Clear();
+            history.Add(source, new Rectangle(0, 0, 640, 360), 20, png);
+            files.Add(tracked);
+            files.Add(changed, new Rectangle(-42, 0, 640, 360));
+            var records = files.ListSaved(folder);
+            Check(records.Length == 2 && records.Any(e => e.Bounds?.X == -42), "only indexed screenshots, preserving capture coordinates");
+            settings.AutoSave = true;
+            form.SelectSubPage(PreferencesForm.HistoryTab, 0);
             Until(() => Descendants(form).OfType<PictureBox>().Count(c => c.Image != null) == 2);
+            Check(Find("historyCount").Text == "共 2 张" && Descendants(form).Any(c => c.Text.StartsWith("已开启自动保存")),
+                "same legacy PNG paired once, separate saved capture retained");
             var savedDates = (FluentDateRangePicker)Find("historyDates");
             savedDates.SetRange(DateTime.Today.AddDays(-4), DateTime.Today.AddDays(-2));
             savedDates.PerformClick();
@@ -194,8 +210,36 @@ internal static partial class Program
             Until(() => Find("historyCount").Text == "暂无截屏历史");
             ClearDates(2);
             Until(() => Descendants(form).OfType<PictureBox>().Count(c => c.Image != null) == 2);
-            form.SelectSubPage(PreferencesForm.HistoryTab, 2);
-            Check(Descendants(form).OfType<NumericUpDown>().Count() >= 3, "existing limit, day and count retention controls");
+            RemoveRange(true);
+            Until(() => Find("historyCount").Text == "暂无截屏历史");
+            Check(files.ListSaved(folder).Length == 0 && File.Exists(tracked) && File.Exists(changed) &&
+                history.Entries.Count == 0, "removing merged history preserves saved files by default");
+            var deletePath = Path.Combine(folder, "delete-this-test.png");
+            File.WriteAllBytes(deletePath, png);
+            files.Add(deletePath);
+            form.RefreshCaptureHistory();
+            Until(() => Find("historyCount").Text == "共 1 张");
+            using (var chooseFiles = new System.Windows.Forms.Timer { Interval = 40 })
+            {
+                chooseFiles.Tick += (_, _) =>
+                {
+                    if (Application.OpenForms.OfType<FluentDialog>().FirstOrDefault() is not { } dialog) return;
+                    Descendants(dialog).OfType<FluentToggle>().Single(c => c.Name == "deleteSavedFiles").Checked = true;
+                    chooseFiles.Stop();
+                };
+                chooseFiles.Start();
+                RemoveRange(true);
+                Until(() => Find("historyCount").Text == "暂无截屏历史");
+                Check(!File.Exists(deletePath) && File.Exists(tracked) && File.Exists(changed), "explicit opt-in deletes selected file only");
+            }
+            form.SelectSubPage(PreferencesForm.HistoryTab, 1);
+            Check(Descendants(form).OfType<NumericUpDown>().Count() == 2, "only day and count retention controls when enabled");
+            settings.AutoSave = false;
+            form.SelectSubPage(PreferencesForm.HistoryTab, 1);
+            Check(!Descendants(form).OfType<NumericUpDown>().Any(), "no retention count controls when disabled");
+            files.Add(tracked);
+            files.Add(changed);
+            records = files.ListSaved(folder);
             var stamp = File.GetLastWriteTimeUtc(changed);
             var altered = png.ToArray();
             altered[^1] ^= 1;
@@ -203,7 +247,7 @@ internal static partial class Program
             File.SetLastWriteTimeUtc(changed, stamp);
             Check(files.DeleteSaved(folder, records) == 1 && !File.Exists(tracked)
                 && File.Exists(untouched) && File.Exists(changed), "range delete preserves unrelated and changed files");
-            Check(history.Entries.Count == 7, "saved files do not affect recent history");
+            Check(history.Entries.Count == 0, "saved files do not affect the local cache");
             form.Close();
         }
         finally { directory.Delete(true); }

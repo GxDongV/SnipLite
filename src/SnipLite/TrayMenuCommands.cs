@@ -11,6 +11,17 @@ internal sealed record TrayCommand(string Id, string Title, string Icon, TrayGro
     internal bool Visible(AppSettings settings) =>
         settings.TrayMenuVisibility.GetValueOrDefault(Id, DefaultVisible);
 
+    // Left-click actions are independent of menu visibility and global shortcut bindings.
+    internal static IEnumerable<TrayCommand> ClickActions(AppSettings settings, PluginManager? plugins)
+    {
+        foreach (var command in All(settings, plugins))
+            if (command.Group is TrayGroup.Main or TrayGroup.Capture or TrayGroup.Recognition or TrayGroup.Plugins
+                || command.Id is "togglePins" or "plugins")
+                yield return command;
+        yield return new("preferences", "首选项", "gear", TrayGroup.System);
+        yield return new("none", "无", "", TrayGroup.System);
+    }
+
     internal static IEnumerable<TrayCommand> All(AppSettings s, PluginManager? plugins)
     {
         yield return new("capture", "截屏", "capture", TrayGroup.Main, s.CaptureHotkey);
@@ -41,7 +52,7 @@ internal sealed record TrayCommand(string Id, string Title, string Icon, TrayGro
         yield return new("ocr", "文字识别", "ocr", TrayGroup.Recognition, s.OcrHotkey);
         yield return new("qr", "二维码识别", "qr", TrayGroup.Recognition, s.QrHotkey);
         yield return new("translate", "截图翻译", "translate", TrayGroup.Recognition, s.TranslationHotkey, false);
-        yield return new("quickOcr", "快速识别并复制文字", "ocr", TrayGroup.Recognition, s.QuickOcrHotkey, false);
+        yield return new("quickOcr", HotkeyDefinitions.QuickOcrLabel, "ocr-copy", TrayGroup.Recognition, s.QuickOcrHotkey, false);
         yield return new("keys", "全局快捷键", "keyboard", TrayGroup.System);
         yield return new("plugins", "管理插件…", "plugin", TrayGroup.System);
         yield return new("help", "帮助", "about", TrayGroup.More);

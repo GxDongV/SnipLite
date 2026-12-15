@@ -26,7 +26,6 @@ internal sealed class ImageTranslation
     private readonly AppSettings _settings;
     private int _translationRequest;
     private ITranslationProvider _translationProvider;
-    private readonly Dictionary<(string Text, string Source, string Target), TranslationResult> _translationCache = new();
 
     internal ImageTranslation(AppSettings settings, float scale, InterfaceTypography typography,
         Action invalidate, Func<Task> retry, ITranslationProvider? provider = null)
@@ -107,7 +106,6 @@ internal sealed class ImageTranslation
         }
         _translationProvider = TranslationProviders.Create(provider);
         Panel.SetProvider(provider);
-        _translationCache.Clear();
         // An OCR request may still be running. It will use the newly selected provider when it completes.
         if (!string.IsNullOrWhiteSpace(_translationInput)) _ = TranslateRecognizedTextAsync();
     }
@@ -126,16 +124,10 @@ internal sealed class ImageTranslation
         Panel.SetBusy(() => UiText.T("正在翻译…")); _invalidate();
         try
         {
-            TranslationResult[] results;
-            var missing = 0;
-            if (provider is IPageTranslationProvider page)
-            {
-                var translated = await page.TranslatePageAsync(_translationInput, blocks.Select(b => b.Text).ToArray(),
-                    source, target, cancellation.Token);
-                results = translated.Results;
-                missing = translated.Missing;
-            }
-            else results = await TranslateIndividualBlocksAsync(provider, blocks, source, target, request, force, cancellation);
+            var translated = await TranslationCache.Shared.TranslateAsync(Panel.Provider, provider,
+                _translationInput, blocks.Select(b => b.Text).ToArray(), source, target, force,
+                count => { if (IsCurrent(request)) Panel.SetProgress(count, blocks.Count); }, cancellation.Token);
+            var results = translated.Results;
             if (!IsCurrent(request) || cancellation.IsCancellationRequested) return;
             if (_translationSnapshot is not null)
             {
@@ -147,7 +139,7 @@ internal sealed class ImageTranslation
             var pairs = blocks.Select((block, i) => new TranslationPair(block.Text, results[i].Text, block.Bounds)).ToArray();
             Panel.SetResult(new(string.Join(Environment.NewLine, results.Select(r => r.Text)),
                 results.FirstOrDefault(r => r.DetectedLanguage is not null)?.DetectedLanguage), pairs);
-            if (missing > 0) Panel.SetStatus(() => UiText.T("部分段落保留原文"));
+            if (translated.Missing > 0) Panel.SetStatus(() => UiText.T("部分段落保留原文"));
             _invalidate();
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
@@ -159,52 +151,6 @@ internal sealed class ImageTranslation
             }
         }
         finally { if (ReferenceEquals(_translationCancellation, cancellation)) _translationCancellation = null; }
-    }
-
-    private async Task<TranslationResult[]> TranslateIndividualBlocksAsync(ITranslationProvider provider,
-        IReadOnlyList<TranslationBlock> blocks, string source, string target, int request, bool force,
-        CancellationTokenSource cancellation)
-    {
-        Exception? firstFailure = null;
-        var results = new TranslationResult[blocks.Count];
-        var groups = Enumerable.Range(0, blocks.Count).GroupBy(i => blocks[i].Text, StringComparer.Ordinal);
-        var pending = new Queue<IGrouping<string, int>>(groups);
-        var completed = 0;
-        // Both workers resume on the UI context. Keep only two requests in flight and
-        // fan out duplicate text to its original positions, regardless of completion order.
-        async Task TranslateNextAsync()
-        {
-            try
-            {
-                while (pending.TryDequeue(out var group))
-                {
-                    cancellation.Token.ThrowIfCancellationRequested();
-                    var key = (group.Key, source, target);
-                    if (force || !_translationCache.TryGetValue(key, out var result))
-                    {
-                        result = await provider.TranslateAsync(group.Key, source, target, cancellation.Token);
-                        cancellation.Token.ThrowIfCancellationRequested();
-                        if (_translationCache.Count >= 80) _translationCache.Clear();
-                        _translationCache[key] = result;
-                    }
-                    foreach (var index in group)
-                    {
-                        results[index] = result;
-                        completed++;
-                    }
-                    if (IsCurrent(request)) Panel.SetProgress(completed, blocks.Count);
-                }
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                firstFailure ??= ex;
-                cancellation.Cancel();
-                throw;
-            }
-        }
-        try { await Task.WhenAll(TranslateNextAsync(), TranslateNextAsync()); }
-        catch (OperationCanceledException) when (firstFailure is not null) { throw firstFailure; }
-        return results;
     }
 
     private void CancelTranslation()
@@ -228,6 +174,5 @@ internal sealed class ImageTranslation
         if (!Panel.IsDisposed) Panel.Visible = false;
         _translationInput = null;
         _translationBlocks = [];
-        _translationCache.Clear();
     }
 }

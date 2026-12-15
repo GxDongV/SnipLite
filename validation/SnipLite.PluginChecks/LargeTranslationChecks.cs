@@ -10,9 +10,11 @@ internal static partial class Program
     private sealed class TranslationEcho : HttpMessageHandler
     {
         internal int Calls;
+        internal TaskCompletionSource<bool>? Hold;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            Calls++;
+            Interlocked.Increment(ref Calls);
+            if (Hold != null) await Hold.Task.WaitAsync(token).ConfigureAwait(false);
             string json;
             if (request.Content != null)
             {
@@ -43,7 +45,8 @@ internal static partial class Program
     private sealed class BlockTranslator : ITranslationProvider
     {
         internal int Calls, Active, Peak;
-        public async Task<TranslationResult> TranslateAsync(string text, string source, string target, CancellationToken token)
+        public async Task<TranslationResult> TranslateAsync(string text, string source, string target, CancellationToken token,
+            Action? beforeChunk = null)
         {
             Calls++;
             Peak = Math.Max(Peak, ++Active);
@@ -88,6 +91,11 @@ internal static partial class Program
         }
         Run(Enumerable.Range(0, 140).Select(i => $"line {i % 103}").ToArray());
         Check(translator.Calls == 103 && translator.Peak == 2, "repeated blocks reuse results and requests stay bounded");
+        session.Close();
+        Run(Enumerable.Range(0, 140).Select(i => $"line {i % 103}").ToArray());
+        Check(translator.Calls == 103, "reopening a large page reuses it as a whole");
+        Run(["line 0", "line 1", "changed"]);
+        Check(translator.Calls == 106, "a changed page never borrows individual lines from an older page");
         Run([text]);
         session.Close();
     }

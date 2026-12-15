@@ -113,6 +113,12 @@ internal sealed class TrayContext : ApplicationContext
         switch (message.Kind)
         {
             case "warm": break;
+            case "trayClick":
+                if (message.Value == "none") break;
+                if (TrayCommand.ClickActions(_settings, _plugins).Any(action => action.Id == message.Value))
+                    RunCommand(message.Value!);
+                else Toast.Show(UiText.T("托盘操作不可用，请在首选项中重新选择。"));
+                break;
             case "menu":
                 EnsureHistory();
                 var position = message.Value?.Split(',') is [var sx, var sy] &&
@@ -138,7 +144,7 @@ internal sealed class TrayContext : ApplicationContext
         var state = _restoring.Value;
         _restoring = null;
         _history.Restore(state.Captures, _settings.HistoryImageLimit);
-        PinForm.RestoreHistory(state, _settings.HistoryImageLimit);
+        PinForm.RestoreHistory(state, _settings.PinHistoryLimit);
         _lastPasteSequence = state.Sequence;
         _link.Send(new("restored"));
     }
@@ -300,7 +306,7 @@ internal sealed class TrayContext : ApplicationContext
             if (oldMenu is not null) SynchronizationContext.Current?.Post(_ => oldMenu.Dispose(), null);
         }
         _history.Trim(_settings.HistoryImageLimit);
-        PinForm.TrimHistory(_settings.HistoryImageLimit);
+        PinForm.TrimHistory(_settings.PinHistoryLimit);
         PinForm.ApplySettingsToAll(); _overlay?.Invalidate(); ApplyHotkeys();
     }
     private void ApplyHotkeys()
@@ -414,7 +420,7 @@ internal sealed class TrayContext : ApplicationContext
                 else if (result.Action == CaptureAction.Copy)
                 {
                     encoded = Services.CopyImageCore(result.Image, _settings.CaptureBitmapClipboard, _settings,
-                        keepPng: _settings.HistoryImageLimit > 0);
+                        keepPng: !_settings.AutoSave && _settings.HistoryImageLimit > 0);
                     copied = true;
                     message = Localization.LanguageService.Format("已复制  {0} × {1}", result.Image.Width, result.Image.Height);
                 }
@@ -427,7 +433,6 @@ internal sealed class TrayContext : ApplicationContext
                 return false;
             }
 
-            RecordCapture(result.Image, result.Bounds, encoded);
             // Copying produces new clipboard content. Only F3 consumes it, including across worker sleep.
             if (copied) _lastPasteSequence = null;
             if (_settings.AutoSave)
@@ -435,15 +440,19 @@ internal sealed class TrayContext : ApplicationContext
                 try
                 {
                     var path = Services.SaveCaptureFile(result.Image, _settings, _settings.SaveDirectory, playSound: !copied);
-                    AutoSavedCaptures.Record(path);
+                    if (!AutoSavedCaptures.Record(path, result.Bounds))
+                        RecordCapture(result.Image, result.Bounds, encoded);
                 }
                 catch (Exception ex)
                 {
                     AppLog.Write("自动保存失败", ex);
+                    RecordCapture(result.Image, result.Bounds, encoded);
+                    _prefs?.RefreshCaptureHistory();
                     Toast.Error(message + Environment.NewLine + UiText.T("自动保存") + " · " + UiText.T("保存失败：") + ex.Message);
                     return true;
                 }
             }
+            else RecordCapture(result.Image, result.Bounds, encoded);
             _prefs?.RefreshCaptureHistory();
             if (copied || result.Action == CaptureAction.QuickSave && _settings.QuickSaveToast) Toast.Show(message);
             return true;

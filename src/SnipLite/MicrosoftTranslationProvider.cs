@@ -8,13 +8,17 @@ namespace SnipLite;
 internal sealed class MicrosoftTranslationProvider(
     HttpClient? client = null, MicrosoftTranslatorCredentials? credentials = null) : ITranslationProvider
 {
+    private readonly Guid? _draftId = credentials is null ? null : Guid.NewGuid();
+    public Guid ConfigurationId => _draftId ?? MicrosoftTranslatorCredentials.ConfigurationId;
+
     private static readonly HttpClient SharedClient = new(new HttpClientHandler { AllowAutoRedirect = false })
     {
         Timeout = TimeSpan.FromSeconds(12),
         MaxResponseContentBufferSize = 1_048_576
     };
 
-    public async Task<TranslationResult> TranslateAsync(string text, string source, string target, CancellationToken cancellationToken)
+    public async Task<TranslationResult> TranslateAsync(string text, string source, string target, CancellationToken cancellationToken,
+        Action? beforeChunk = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(text))
@@ -36,6 +40,7 @@ internal sealed class MicrosoftTranslationProvider(
             cancellationToken.ThrowIfCancellationRequested();
             if (chunk.Length > 0)
             {
+                beforeChunk?.Invoke();
                 var result = await TranslateChunkAsync(url, chunk, source, settings, cancellationToken).ConfigureAwait(false);
                 translated.Append(result.Text);
                 detected ??= result.DetectedLanguage;

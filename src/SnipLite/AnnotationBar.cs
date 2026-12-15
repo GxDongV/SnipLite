@@ -140,6 +140,8 @@ internal sealed class AnnotationBar
 
     internal Color StepPreviewColor(Color background)
     {
+        if (AppTheme.Current.HighContrast)
+            return background == AppTheme.Current.Hover ? AppTheme.Current.OnAccent : AppTheme.Current.Text;
         if (AppTheme.ContrastRatio(Color, background) >= 3) return Color;
         var adjusted = AppTheme.AdaptAccent(Color);
         return AppTheme.ContrastRatio(adjusted, background) >= 3 ? adjusted : AppTheme.Current.Text;
@@ -711,11 +713,12 @@ internal sealed class AnnotationBar
             {
                 var theme = AppTheme.Current;
                 var surface = FluentDrawing.ButtonSurface(theme.Field, false, hovered, pressed);
+                var ink = theme.HighContrast && surface == theme.Hover ? theme.OnAccent : theme.Text;
                 if (id == "stepsize")
                 {
                     FluentDrawing.Surface(g, rect, Px(5), surface, theme.Border);
                     using var sizeFont = new Font("Segoe UI", 12 * Scale, GraphicsUnit.Pixel);
-                    TextRenderer.DrawText(g, $"{ActiveWidth:0} px", sizeFont, rect, theme.Text,
+                    TextRenderer.DrawText(g, $"{ActiveWidth:0} px", sizeFont, rect, ink,
                         TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding
                         | TextFormatFlags.PreserveGraphicsTranslateTransform);
                     continue;
@@ -724,12 +727,12 @@ internal sealed class AnnotationBar
                 if (id == "stepstyle")
                 {
                     var sample = new StepShape { Style = StepStyle, Fill = Fill, Number = 1, Sequence = StepSequence,
-                        Color = StepPreviewColor(theme.Field), Width = Px(21), Center = new Point(textRect.Left + textRect.Width / 2, textRect.Top + textRect.Height / 2) };
+                        Color = StepPreviewColor(surface), Width = Px(21), Center = new Point(textRect.Left + textRect.Width / 2, textRect.Top + textRect.Height / 2) };
                     sample.Draw(g);
                 }
                 else if (id == "arrowstyle")
                 {
-                    var arrow = new ArrowShape { Start = new Point(textRect.Left + Px(2), textRect.Top + textRect.Height / 2), End = new Point(textRect.Right - Px(2), textRect.Top + textRect.Height / 2), Width = 1.6f * Scale, Color = IconColor, Style = ArrowStyle };
+                    var arrow = new ArrowShape { Start = new Point(textRect.Left + Px(2), textRect.Top + textRect.Height / 2), End = new Point(textRect.Right - Px(2), textRect.Top + textRect.Height / 2), Width = 1.6f * Scale, Color = ink, Style = ArrowStyle };
                     using var dummy = new Bitmap(1, 1); arrow.Render(g, dummy);
                 }
                 else
@@ -741,7 +744,7 @@ internal sealed class AnnotationBar
                         "fontfamily" => FontFamily,
                         _ => FontSize.ToString("0.#")
                     };
-                    TextRenderer.DrawText(g, label, font, textRect, theme.Text,
+                    TextRenderer.DrawText(g, label, font, textRect, ink,
                         TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix
                         | TextFormatFlags.PreserveGraphicsTranslateTransform | TextFormatFlags.NoPadding
                         | (id == "stepsequence" ? TextFormatFlags.HorizontalCenter : TextFormatFlags.Left));
@@ -762,7 +765,7 @@ internal sealed class AnnotationBar
             if (active)
             {
                 var selected = Rectangle.Inflate(rect, -Px(2), -Px(2));
-                using var indicator = new Pen(AppTheme.AdaptAccent(Accent), Math.Max(2, 2 * Scale)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+                using var indicator = new Pen(AppTheme.SelectedIcon(Accent), Math.Max(2, 2 * Scale)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
                 g.DrawLine(indicator, rect.Left + rect.Width / 2f - Px(5), selected.Bottom - Px(1), rect.Left + rect.Width / 2f + Px(5), selected.Bottom - Px(1));
             }
 
@@ -789,7 +792,7 @@ internal sealed class AnnotationBar
         FluentIcons.DrawToolbarIcon(g, "hash", icon, .8f * Scale, ink);
         if (editing)
         {
-            using var line = new Pen(AppTheme.AdaptAccent(Accent), Math.Max(2, 2 * Scale))
+            using var line = new Pen(theme.HighContrast ? theme.Text : AppTheme.SelectedIcon(Accent), Math.Max(2, 2 * Scale))
                 { StartCap = LineCap.Round, EndCap = LineCap.Round };
             g.DrawLine(line, rect.Left + Px(4), rect.Bottom - Px(2), rect.Right - Px(4), rect.Bottom - Px(2));
             return;
@@ -860,6 +863,11 @@ internal sealed class AnnotationBar
         {
             using var brush = new SolidBrush(Color);
             g.FillRectangle(brush, box);
+            if (AppTheme.ContrastRatio(Color, AppTheme.Current.Card) < 3)
+            {
+                using var edge = new Pen(AppTheme.Current.Muted, Math.Max(1, Scale));
+                g.DrawRectangle(edge, box);
+            }
             return;
         }
 
@@ -890,7 +898,7 @@ internal sealed class AnnotationBar
         using (var brush = new SolidBrush(Color))
             g.FillEllipse(brush, box);
 
-        using var ring = new Pen(Color.FromArgb(140, 0, 0, 0), 1f);
+        using var ring = new Pen(AppTheme.ContrastRatio(Color, theme.Field) < 3 ? theme.Muted : theme.Border, Math.Max(1, Scale));
         g.DrawEllipse(ring, box);
     }
 
@@ -900,12 +908,13 @@ internal sealed class AnnotationBar
         var left = rect.Left + Px(8);
         var right = rect.Right - Px(40);
         var y = rect.Top + rect.Height / 2;
-        using var track = new Pen(Color.FromArgb(190, 190, 190), Px(3));
-        using var active = new Pen(Accent, Px(3));
+        var theme = AppTheme.Current;
+        using var track = new Pen(theme.Muted, Px(3));
+        using var active = new Pen(theme.HighContrast ? theme.Text : AppTheme.SelectedIcon(Accent), Px(3));
         g.DrawLine(track, left, y, right, y);
         var x = left + (right - left) * fraction;
         g.DrawLine(active, left, y, x, y);
-        using var fill = new SolidBrush(Color.White);
+        using var fill = new SolidBrush(theme.Field);
         g.FillRectangle(fill, x - Px(4), y - Px(6), Px(8), Px(12));
         g.DrawRectangle(active, x - Px(4), y - Px(6), Px(8), Px(12));
         using var font = new Font("Segoe UI", 11 * Scale, GraphicsUnit.Pixel);
@@ -919,7 +928,7 @@ internal sealed class AnnotationBar
     {
         var theme = AppTheme.Current;
         var color = id == "undo" && !CanUndo || id == "redo" && !CanRedo ? theme.Disabled :
-            theme.HighContrast && (active || highlighted) ? theme.OnAccent : active ? AppTheme.AdaptAccent(Accent) : IconColor;
+            theme.HighContrast && (active || highlighted) ? theme.OnAccent : active ? AppTheme.SelectedIcon(Accent) : IconColor;
 
         FluentIcons.DrawToolbarIcon(g, id, rect, Scale, color);
     }
