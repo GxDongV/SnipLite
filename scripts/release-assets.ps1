@@ -12,6 +12,4 @@ function Get-SnipLiteInstallers([string]$Version) {
 
 function Get-SnipLiteAssets([string]$Version) {
     foreach ($item in Get-SnipLiteInstallers $Version) { $item.Base + '.exe' }
-    "SnipLite-$Version-win-x64-single.exe"
-    "SnipLite-$Version-win-x64-portable.zip"
 }

@@ -25,7 +25,7 @@
 
 ## Schnellstart
 
-1. [**Download für Windows x64**](https://github.com/GxDongV/SnipLite/releases/latest) · Mit <code>single.exe</code> direkt starten oder mit <code>setup.exe</code> installieren. Bei <code>portable.zip</code> zuerst das ganze Archiv entpacken und dann <code>SnipLite.exe</code> starten.
+1. [**Download für Windows x64**](https://github.com/GxDongV/SnipLite/releases/latest) · Für den Alltag empfehlen wir <code>setup.exe</code>. Pakete mit <code>enhanced</code> enthalten die erweiterte OCR. Mit <code>offline</code> lässt sich .NET ohne Internetverbindung installieren.
 2. <kbd>F1</kbd> drücken, auf ein Fenster zeigen, die Auswahl mit dem Mausrad anpassen und klicken. Alternativ einen Bereich aufziehen.
 3. Mit <kbd>F3</kbd> anheften und zum Bearbeiten auf den Stift oben links klicken.
 

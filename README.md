@@ -25,7 +25,7 @@
 
 ## 快速开始
 
-1. [**下载 Windows x64 版**](https://github.com/GxDongV/SnipLite/releases/latest) · 推荐基础精简版 <code>setup.exe</code>。带 <code>enhanced</code> 的安装包预装增强 OCR，带 <code>offline</code> 的完整版可离线安装 .NET。免安装可选 <code>single.exe</code> 或 <code>portable.zip</code>。
+1. [**下载 Windows x64 版**](https://github.com/GxDongV/SnipLite/releases/latest) · 推荐基础精简版 <code>setup.exe</code>。带 <code>enhanced</code> 的安装包预装增强 OCR，带 <code>offline</code> 的完整版可离线安装 .NET。
 2. 按 <kbd>F1</kbd>，指向窗口或控件，滚动滚轮调整范围，单击确认。也可以直接拖出选区。
 3. 按 <kbd>F3</kbd> 将选区贴到桌面。点击贴图左上角的画笔可继续编辑。
 

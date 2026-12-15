@@ -42,27 +42,6 @@ if (!(Get-Content "$projectRoot/src/SnipLite/EnhancedOcrModel.cs" -Raw).Contains
 $modelDir = Join-Path $cache 'Small-1.0.0'
 [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $ModelZip).Path, $modelDir, $true)
 
-& (Join-Path $PSScriptRoot 'publish.ps1') -SelfContained -OutputRoot $buildRoot
-$portableDir = Join-Path $buildRoot 'publish\win-x64\self-contained'
-$portableZip = Join-Path $releaseDir "SnipLite-$version-win-x64-portable.zip"
-# .NET 6+ offers a denser standard ZIP without changing the extracted payload.
-# Older PowerShell runtimes retain their supported Optimal level.
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-$zipLevelName = if ([Enum]::GetNames([IO.Compression.CompressionLevel]) -contains 'SmallestSize') { 'SmallestSize' } else { 'Optimal' }
-$zipLevel = [Enum]::Parse([IO.Compression.CompressionLevel], $zipLevelName)
-$temporaryZip = Join-Path $releaseDir ('.portable-' + [Guid]::NewGuid().ToString('N') + '.zip.tmp')
-try {
-    [IO.Compression.ZipFile]::CreateFromDirectory($portableDir, $temporaryZip, $zipLevel, $false)
-    Move-Item -LiteralPath $temporaryZip -Destination $portableZip -Force
-} finally {
-    if (Test-Path -LiteralPath $temporaryZip) { Remove-Item -LiteralPath $temporaryZip -Force }
-}
-Write-Host "Portable ZIP compression: $zipLevelName"
-
-& (Join-Path $PSScriptRoot 'publish.ps1') -SingleFile -OutputRoot $buildRoot
-$singleExe = Join-Path $releaseDir "SnipLite-$version-win-x64-single.exe"
-Copy-Item -LiteralPath (Join-Path $buildRoot 'publish\win-x64\single-file\SnipLite.exe') -Destination $singleExe -Force
-
 & (Join-Path $PSScriptRoot 'publish.ps1') -SharedSingle -OutputRoot $buildRoot
 $installerDir = Join-Path $buildRoot 'publish\win-x64\shared-single'
 $setupArgs = @('/Q', "/DAppVersion=$version", "/DProjectRoot=$projectRoot", "/DPublishDir=$installerDir", "/DReleaseDir=$releaseDir")

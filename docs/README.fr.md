@@ -25,7 +25,7 @@
 
 ## Démarrage rapide
 
-1. [**Télécharger pour Windows x64**](https://github.com/GxDongV/SnipLite/releases/latest) · Choisissez <code>single.exe</code> pour lancer directement ou <code>setup.exe</code> pour installer. Pour <code>portable.zip</code>, extrayez toute l’archive puis lancez <code>SnipLite.exe</code>.
+1. [**Télécharger pour Windows x64**](https://github.com/GxDongV/SnipLite/releases/latest) · Pour un usage courant, choisissez <code>setup.exe</code>. Les versions <code>enhanced</code> incluent la reconnaissance de texte améliorée. Les versions <code>offline</code> permettent d’installer .NET hors ligne.
 2. Appuyez sur <kbd>F1</kbd>, survolez une fenêtre, ajustez la sélection à la molette et cliquez. Vous pouvez aussi tracer une zone.
 3. Appuyez sur <kbd>F3</kbd> pour épingler la capture. Cliquez sur le stylo en haut à gauche pour la modifier.
 
