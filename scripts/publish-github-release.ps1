@@ -1,18 +1,48 @@
-param([switch]$Publish)
+param([switch]$Publish, [switch]$OcrModels)
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/release-assets.ps1"
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-[xml]$project = Get-Content -LiteralPath (Join-Path $projectRoot 'src\SnipLite\SnipLite.csproj')
-$version = [string]$project.Project.PropertyGroup.Version
 $repository = 'GxDongV/SnipLite'
-$tag = 'v' + $version
+if ($OcrModels) {
+    # Model-only release. Tag an already published commit, never the local working tree.
+    $version = $tag = 'ocr-models-v1'
+    $title = 'SnipLite OCR · PP-OCRv6 Small 1.0.0'
+    $assetNames = @('SnipLite-OCR-Small-1.0.0.zip', 'SHA256SUMS.txt')
+    $head = (git -C $projectRoot rev-parse 'origin/main^{commit}').Trim()
+    $latest = 'false'
+} else {
+    [xml]$project = Get-Content -LiteralPath (Join-Path $projectRoot 'src\SnipLite\SnipLite.csproj')
+    $version = [string]$project.Project.PropertyGroup.Version
+    $tag = 'v' + $version
+    $title = "SnipLite $tag"
+    $assetNames = @(Get-SnipLiteAssets $version) + 'SHA256SUMS.txt'
+    if (git -C $projectRoot status --porcelain) { throw 'Commit source changes before creating a release.' }
+    $head = (git -C $projectRoot rev-parse HEAD).Trim()
+    if ($head -ne (git -C $projectRoot rev-parse origin/main).Trim()) { throw 'Push the release commit to main first.' }
+    $latest = 'true'
+}
+if ($LASTEXITCODE -ne 0) { throw 'Cannot determine release commit.' }
 $assetDir = Join-Path $projectRoot "artifacts\release\$version"
-$assetNames = @("SnipLite-$version-win-x64-single.exe", "SnipLite-$version-win-x64-setup.exe", "SnipLite-$version-win-x64-portable.zip", 'SHA256SUMS.txt')
 foreach ($name in $assetNames) { if (-not (Test-Path -LiteralPath (Join-Path $assetDir $name))) { throw "Missing release asset: $name" } }
 $notes = [IO.File]::ReadAllText((Join-Path $projectRoot "docs\releases\$version.md"))
-$head = (git -C $projectRoot rev-parse HEAD).Trim()
-if ($LASTEXITCODE -ne 0) { throw 'Cannot determine release commit.' }
-if (git -C $projectRoot status --porcelain) { throw 'Commit source changes before creating a release.' }
+if (!$OcrModels) {
+    $lines = [IO.File]::ReadAllLines((Join-Path $assetDir 'SHA256SUMS.txt'))
+    if ($lines.Count -ne $assetNames.Count - 1) { throw 'Incorrect checksum count.' }
+    foreach ($name in Get-SnipLiteAssets $version) {
+        $hash = (Get-FileHash -LiteralPath (Join-Path $assetDir $name) -Algorithm SHA256).Hash
+        if ("$hash  $name" -notin $lines) { throw "Release checksum mismatch: $name" }
+        if (!$notes.Contains($name)) { throw "Missing download in release notes: $name" }
+    }
+}
+if ($OcrModels) {
+    $hash = (Get-FileHash -LiteralPath (Join-Path $assetDir $assetNames[0]) -Algorithm SHA256).Hash
+    $code = [IO.File]::ReadAllText((Join-Path $projectRoot 'src/SnipLite/EnhancedOcrModel.cs'))
+    if (!$code.Contains('PackageHash = "' + $hash + '"') -or
+        [IO.File]::ReadAllText((Join-Path $assetDir 'SHA256SUMS.txt')).Trim() -cne "$hash  $($assetNames[0])") {
+        throw 'Model archive does not match the application and checksum manifest.'
+    }
+}
 
 # Keep credentials only in this process; do not print them or write them to disk.
 $env:GIT_TERMINAL_PROMPT = '0'
@@ -31,8 +61,11 @@ if ($matchingReleases.Count -eq 1) {
     $release = $matchingReleases[0]
     if (-not $release.draft) { throw 'This release is already public; refusing to overwrite it.' }
 } else {
-    $body = @{ tag_name = $tag; target_commitish = $head; name = "SnipLite $tag"; body = $notes; draft = $true; prerelease = $false } | ConvertTo-Json
+    $body = @{ tag_name = $tag; target_commitish = $head; name = $title; body = $notes; draft = $true; prerelease = $false; make_latest = $latest } | ConvertTo-Json
     $release = Invoke-RestMethod -Uri "$api/releases" -Method Post -Headers $headers -ContentType 'application/json; charset=utf-8' -Body $body
+}
+if ($release.target_commitish -ne $head -or @($release.assets | Where-Object { $_.name -notin $assetNames }).Count) {
+    throw 'Unexpected draft target or additional attachments.'
 }
 
 foreach ($name in $assetNames) {
@@ -61,7 +94,7 @@ foreach ($name in $assetNames) {
     if ($asset.Count -ne 1 -or $asset[0].state -ne 'uploaded' -or $asset[0].digest -ne $digest) { throw "Remote asset verification failed: $name" }
 }
 if ($Publish) {
-    $body = @{ draft = $false; make_latest = 'true'; body = $notes } | ConvertTo-Json
+    $body = @{ draft = $false; make_latest = $latest; body = $notes } | ConvertTo-Json
     $release = Invoke-RestMethod -Uri "$api/releases/$($release.id)" -Method Patch -Headers $headers -ContentType 'application/json; charset=utf-8' -Body $body
 }
 Write-Host "Release URL: $($release.html_url)"
