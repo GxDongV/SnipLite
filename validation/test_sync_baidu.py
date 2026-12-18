@@ -17,6 +17,32 @@ import sync_baidu as sync
 @patch.object(sync.time, "sleep")
 @patch.object(sync.http.client, "HTTPSConnection")
 class TransportTest(unittest.TestCase):
+    def test_download_checks_id_and_never_attaches_token_to_cdn(self, connect, sleep):
+        first, second = Mock(), Mock()
+        connect.side_effect = [first, second]
+        first.getresponse.return_value.status = 302
+        first.getresponse.return_value.getheader.return_value = "https://nd1.baidupcs.com/file/abc?sign=demo"
+        second.getresponse.return_value.status = 200
+        second.getresponse.return_value.read.side_effect = [b"test", b""]
+        meta = {"list": [{"fs_id": 1, "dlink": "https://d.pcs.baidu.com/file/abc?x=1"}]}
+        with patch.object(sync, "request", return_value=meta), \
+             patch.dict(sync.os.environ, BAIDU_ACCESS_TOKEN="mock-token"):
+            self.assertEqual(sync.download_digest({"fs_id": 1}, 4), hashlib.sha256(b"test").digest())
+            with self.assertRaisesRegex(sync.SyncError, "metadata"):
+                sync.download_digest({"fs_id": 2}, 4)
+        self.assertIn("access_token=mock-token", first.request.call_args.args[1])
+        self.assertEqual(second.request.call_args.args[1], "/file/abc?sign=demo")
+
+    def test_download_rejects_untrusted_redirect(self, connect, sleep):
+        response = connect.return_value.getresponse.return_value
+        response.status = 302
+        response.getheader.return_value = "https://nd1.baidupcs.com.evil.test/file/abc"
+        meta = {"list": [{"fs_id": 1, "dlink": "https://d.pcs.baidu.com/file/abc"}]}
+        with patch.object(sync, "request", return_value=meta), \
+             self.assertRaisesRegex(sync.SyncError, "destination"):
+            sync.download_digest({"fs_id": 1}, 4)
+        self.assertEqual(connect.call_count, 1)
+
     def test_oauth_only_after_account_check(self, connect, sleep):
         response = connect.return_value.getresponse.return_value
         response.status = 200
@@ -171,6 +197,19 @@ class MirrorTest(unittest.TestCase):
         with self.assertRaisesRegex(sync.SyncError, "overwrite"):
             self.publish()
         self.assertEqual(self.uploads, [])
+
+    def test_masked_md5_requires_full_hash_match(self):
+        name = self.names[0]
+        data = (self.directory / name).read_bytes()
+        self.root[self.tag] = {"isdir": 1}
+        self.remote[name] = {"isdir": 0, "size": len(data), "md5": "masked"}
+        with patch.object(sync, "download_digest", return_value=hashlib.sha256(b"other").digest()), \
+             self.assertRaisesRegex(sync.SyncError, "SHA-256 mismatch"):
+            self.publish()
+        self.assertEqual(self.uploads, [])
+        with patch.object(sync, "download_digest", return_value=hashlib.sha256(data).digest()):
+            self.publish()
+        self.assertEqual(self.uploads, self.names[1:] + ["SHA256SUMS.txt"])
 
     def test_invalid_release_does_not_create_directory(self):
         (self.directory / self.names[-1]).write_bytes(b"corrupted")

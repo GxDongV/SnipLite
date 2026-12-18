@@ -10,7 +10,7 @@ import re
 import secrets
 import sys
 import time
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 
 ROOT = "/SnipLite"
@@ -51,6 +51,8 @@ def request(method, *, query=None, form=None, chunk=None, hosts=None, original_a
     body = None
     if method == "uinfo":
         path = "/rest/2.0/xpan/nas"
+    elif method == "filemetas":
+        path = "/rest/2.0/xpan/multimedia"
     elif method == "locateupload":
         host, path = PCS, "/rest/2.0/pcs/file"
     elif chunk is not None:
@@ -65,7 +67,7 @@ def request(method, *, query=None, form=None, chunk=None, hosts=None, original_a
         body = urlencode(form).encode()
 
     # Never blindly replay mkdir or finalization after a lost response.
-    attempts = 3 if method in ("list", "precreate", "uinfo") else 1
+    attempts = 3 if method in ("list", "precreate", "uinfo", "filemetas") else 1
     if chunk is not None:
         hosts = hosts or [PCS]
         attempts = 6
@@ -161,11 +163,76 @@ def upload(file, folder):
     request("create", form={**params, "uploadid": upload_id, "block_list": json.dumps(blocks)})
 
 
+def download_digest(item, size):
+    # A directory entry can have a masked MD5. Hash the actual file instead.
+    fsid = item.get("fs_id")
+    if type(fsid) is not int or fsid <= 0:
+        raise SyncError("Cannot verify remote file ID.")
+    meta = request("filemetas", query={"fsids": json.dumps([fsid]), "dlink": 1})
+    entries = meta.get("list") or []
+    if len(entries) != 1 or entries[0].get("fs_id") != fsid or entries[0].get("errno"):
+        raise SyncError("Cannot verify file metadata.")
+    link = entries[0].get("dlink") or ""
+    for hop in range(5):
+        url = urlsplit(link)
+        if url.scheme != "https" or not re.fullmatch(
+                r"(?:[a-z0-9-]+\.)+(?:pcs\.baidu\.com|baidupcs\.com)(?::443)?", url.netloc):
+            raise SyncError("Unexpected Baidu download destination.")
+        path = url.path + ("?" + url.query if url.query else "")
+        # Only the original PCS request gets credentials. CDN links are signed.
+        if hop == 0:
+            if url.hostname != PCS:
+                raise SyncError("Unexpected Baidu download origin.")
+            token = os.getenv("BAIDU_ACCESS_TOKEN")
+            auth = {"access_token": token} if token else {"api_key": os.environ["BAIDUAPIKEY"]}
+            path += ("&" if url.query else "?") + urlencode(auth)
+        conn = http.client.HTTPSConnection(url.hostname, timeout=90)
+        try:
+            conn.request("GET", path, headers={"User-Agent": "pan.baidu.com"})
+            response = conn.getresponse()
+            if response.status in (301, 302, 303, 307, 308):
+                link = response.getheader("Location") or ""
+                continue
+            if response.status != 200:
+                raise SyncError(f"Download failed (HTTP {response.status}).")
+            digest = hashlib.sha256()
+            remaining = size
+            while data := response.read(min(1024 * 1024, remaining + 1)):
+                remaining -= len(data)
+                if remaining < 0:
+                    break
+                digest.update(data)
+            if remaining:
+                raise SyncError("Download length mismatch.")
+            return digest.digest()
+        finally:
+            conn.close()
+    raise SyncError("Too many download redirects.")
+
+
 def verify(item, file):
+    size = file.stat().st_size
+    if item["isdir"] or item["size"] != size:
+        raise SyncError(f"Size or type mismatch: {file.name}. Refusing to overwrite.")
     with file.open("rb") as stream:
         md5 = hashlib.file_digest(stream, "md5").hexdigest()
-    if item["isdir"] or item["size"] != file.stat().st_size or (item.get("md5") or "").lower() != md5:
-        raise SyncError(f"Cannot verify remote file: {file.name}. Refusing to overwrite.")
+    if (item.get("md5") or "").lower() == md5:
+        print(f"Verified {file.name} (size and MD5).", flush=True)
+        return
+    print(f"Listing MD5 unavailable or different, checking SHA-256: {file.name}", flush=True)
+    with file.open("rb") as stream:
+        expected = hashlib.file_digest(stream, "sha256").digest()
+    for attempt in range(3):
+        try:
+            actual = download_digest(item, size)
+            break
+        except (OSError, http.client.HTTPException):
+            if attempt == 2:
+                raise SyncError(f"Download interrupted: {file.name}") from None
+            time.sleep(2 ** attempt)
+    if actual != expected:
+        raise SyncError(f"SHA-256 mismatch: {file.name}. Refusing to overwrite.")
+    print(f"Verified {file.name} (downloaded SHA-256).", flush=True)
 
 
 def publish(tag, directory, root):
