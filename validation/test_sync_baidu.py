@@ -1,0 +1,106 @@
+"""Offline checks for the release mirror. No credentials or network required."""
+
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import sync_baidu as sync
+
+
+class MirrorTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(temp.name)
+        self.tag = "v1.2.3"
+        self.target = "/SnipLite/v1.2.3"
+        self.names = [f"SnipLite-1.2.3-win-x64-setup{suffix}.exe"
+                      for suffix in ("", "-enhanced", "-offline", "-enhanced-offline")]
+        lines = []
+        for name in self.names:
+            data = name.encode()
+            (self.directory / name).write_bytes(data)
+            lines.append(f"{hashlib.sha256(data).hexdigest()}  {name}")
+        (self.directory / "SHA256SUMS.txt").write_text("\n".join(lines), encoding="utf-8")
+        self.root = {"v0.4.3": {"isdir": 1}}
+        self.remote = {}
+        self.uploads = []
+        self.interrupt = None
+        self.enterContext(patch.object(sync, "BLOCK", 16))
+        self.enterContext(patch.object(sync, "request", self.api))
+
+    def api(self, method, *, query=None, form=None, chunk=None):
+        if method == "list":
+            self.assertEqual(query["dir"], self.target)
+            return {"list": [dict(server_filename=name, **entry) for name, entry in self.remote.items()]}
+        if method == "create" and form["isdir"]:
+            self.assertEqual(form["path"], self.target)
+            self.assertNotIn(self.tag, self.root)
+            self.root[self.tag] = {"isdir": 1}
+            return {"path": self.target}
+        if method == "upload":
+            self.assertEqual(query["partseq"], len(self.parts))
+            self.parts.append(chunk)
+            return {"md5": hashlib.md5(chunk).hexdigest()}
+        folder, name = form["path"].rsplit("/", 1)
+        self.assertEqual(folder, self.target)
+        self.assertNotIn(name, self.remote)
+        self.assertEqual(form["rtype"], 0)
+        blocks = json.loads(form["block_list"])
+        if method == "precreate":
+            if name == self.interrupt:
+                raise sync.SyncError("interrupted")
+            self.parts = []
+            return {"uploadid": "test", "block_list": list(range(len(blocks)))}
+        self.assertEqual(method, "create")
+        self.assertEqual(blocks, [hashlib.md5(part).hexdigest() for part in self.parts])
+        data = b"".join(self.parts)
+        self.assertEqual(data, (self.directory / name).read_bytes())
+        self.uploads.append(name)
+        self.remote[name] = {"isdir": 0, "size": len(data), "md5": hashlib.md5(data).hexdigest()}
+        return {}
+
+    def publish(self):
+        sync.publish(self.tag, self.directory, self.root)
+
+    def test_resume_and_rerun(self):
+        self.interrupt = self.names[1]
+        with self.assertRaisesRegex(sync.SyncError, "interrupted"):
+            self.publish()
+        self.assertEqual(self.uploads, self.names[:1])
+        self.interrupt = None
+        self.remote["notes.txt"] = {"isdir": 0}
+        self.publish()
+        self.publish()
+        self.assertEqual(self.uploads, self.names + ["SHA256SUMS.txt"])
+        self.assertIn("notes.txt", self.remote)
+        self.assertIn("v0.4.3", self.root)
+
+    def test_conflict_stops_before_writing(self):
+        self.root[self.tag] = {"isdir": 1}
+        self.remote[self.names[-1]] = {"isdir": 0, "size": 1, "md5": "different"}
+        with self.assertRaisesRegex(sync.SyncError, "overwrite"):
+            self.publish()
+        self.assertEqual(self.uploads, [])
+
+    def test_invalid_release_does_not_create_directory(self):
+        (self.directory / self.names[-1]).write_bytes(b"corrupted")
+        with self.assertRaisesRegex(sync.SyncError, "checksum"):
+            self.publish()
+        self.assertNotIn(self.tag, self.root)
+
+    def test_read_only(self):
+        with patch.object(sys, "argv", ["sync_baidu.py", "--check"]), \
+             patch.dict(sync.os.environ, BAIDUAPIKEY="dummy"), \
+             patch.object(sync, "request", return_value={"list": []}) as request:
+            sync.main()
+            request.assert_called_once_with("list", query={"dir": "/SnipLite", "start": 0, "limit": 100})
+
+
+if __name__ == "__main__":
+    unittest.main()
