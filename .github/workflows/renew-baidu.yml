@@ -1,0 +1,42 @@
+name: 百度网盘授权续期
+
+on:
+  schedule:
+    - cron: '37 21 * * 6' # Sunday 05:37 China time
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: check 检查配置，authorize 首次换取令牌，renew 到期前续期
+        type: choice
+        options: [check, authorize, renew]
+        default: check
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sniplite-baidu-renew
+  cancel-in-progress: false
+
+jobs:
+  renew:
+    if: github.repository == 'GxDongV/SnipLite' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: 检查并更新百度授权
+        env:
+          MODE: ${{ inputs.mode || 'renew' }}
+          BAIDUAPIKEY: ${{ secrets.BAIDUAPIKEY }}
+          APPKEY: ${{ secrets.APPKEY }}
+          SECRETKEY: ${{ secrets.SECRETKEY }}
+          BAIDU_SECRETS_WRITER: ${{ secrets.BAIDU_SECRETS_WRITER }}
+          BAIDU_AUTH_CODE: ${{ inputs.mode == 'authorize' && secrets.BAIDU_AUTH_CODE || '' }}
+          BAIDU_REFRESH_TOKEN: ${{ secrets.BAIDU_REFRESH_TOKEN }}
+        run: python3 scripts/renew_baidu.py

@@ -282,12 +282,7 @@ def publish(tag, directory, root):
     print(f"Verified {target} on Baidu Netdisk.")
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--check", action="store_true")
-    mode.add_argument("--publish", metavar="TAG")
-    args = parser.parse_args()
+def check_access():
     if not os.getenv("BAIDUAPIKEY"):
         raise SyncError("Missing Actions secret BAIDUAPIKEY")
     if os.getenv("BAIDU_ACCESS_TOKEN"):
@@ -299,7 +294,16 @@ def main():
         print("OAuth account matches the original Baidu account.")
     else:
         print("Using Baidu API Key authentication.")
-    root = listing(ROOT)
+    return listing(ROOT)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check", action="store_true")
+    mode.add_argument("--publish", metavar="TAG")
+    args = parser.parse_args()
+    root = check_access()
     print("Read /SnipLite successfully. Write access and public sharing are untested.")
     if args.publish:
         publish(args.publish, Path(os.environ["RUNNER_TEMP"]) / args.publish, root)
