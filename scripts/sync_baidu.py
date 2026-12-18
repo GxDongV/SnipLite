@@ -15,6 +15,8 @@ from urllib.parse import urlencode
 
 ROOT = "/SnipLite"
 BLOCK = 4 * 1024 * 1024
+# Keep the key on known Baidu HTTPS endpoints, never a redirect target.
+UPLOAD_HOSTS = ("c.pcs.baidu.com", "d.pcs.baidu.com")
 
 
 class SyncError(Exception):
@@ -28,7 +30,7 @@ def request(method, *, query=None, form=None, chunk=None):
     headers = {"User-Agent": "SnipLite-Release/1.0"}
     body = None
     if chunk is not None:
-        host, path = "d.pcs.baidu.com", "/rest/2.0/pcs/superfile2"
+        path = "/rest/2.0/pcs/superfile2"
         boundary = secrets.token_hex(24)
         headers["Content-Type"] = f"multipart/form-data; boundary={boundary}"
         body = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
@@ -39,8 +41,12 @@ def request(method, *, query=None, form=None, chunk=None):
         body = urlencode(form).encode()
 
     # Never blindly replay mkdir or finalization after a lost response.
-    attempts = 3 if method in ("list", "upload", "precreate") else 1
+    attempts = 3 if method in ("list", "precreate") else 1
+    if chunk is not None:
+        attempts = 6
     for attempt in range(attempts):
+        if chunk is not None:
+            host = UPLOAD_HOSTS[attempt % len(UPLOAD_HOSTS)]
         conn = http.client.HTTPSConnection(host, timeout=90)
         try:
             conn.request("GET" if body is None else "POST", path + "?" + urlencode(params),
@@ -54,6 +60,9 @@ def request(method, *, query=None, form=None, chunk=None):
             status = "network"
         finally:
             conn.close()
+        if chunk is not None:
+            print(f"Part {query['partseq']} on {host}: {status}, attempt {attempt + 1}/{attempts}",
+                  flush=True)
         if attempt + 1 == attempts:
             raise SyncError(f"{method} failed ({status})")
         time.sleep(2 ** attempt)

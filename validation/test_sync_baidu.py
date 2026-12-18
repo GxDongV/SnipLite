@@ -6,10 +6,35 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import sync_baidu as sync
+
+
+@patch.dict(sync.os.environ, BAIDUAPIKEY="offline-test")
+@patch.object(sync.time, "sleep")
+@patch.object(sync.http.client, "HTTPSConnection")
+class TransportTest(unittest.TestCase):
+    def test_part_timeout_uses_another_baidu_server(self, connect, sleep):
+        first, second = Mock(), Mock()
+        connect.side_effect = [first, second]
+        first.getresponse.return_value.status = 504
+        second.getresponse.return_value.status = 200
+        second.getresponse.return_value.read.return_value = b'{"md5":"ok"}'
+        result = sync.request("upload", query={"partseq": 2}, chunk=b"test")
+        self.assertEqual(result["md5"], "ok")
+        self.assertEqual([c.args[0] for c in connect.call_args_list],
+                         ["c.pcs.baidu.com", "d.pcs.baidu.com"])
+        self.assertEqual(first.request.call_args, second.request.call_args)
+        sleep.assert_called_once_with(1)
+
+    def test_create_not_replayed(self, connect, sleep):
+        connect.return_value.getresponse.return_value.status = 504
+        with self.assertRaisesRegex(sync.SyncError, "504"):
+            sync.request("create", form={"isdir": 1})
+        self.assertEqual(connect.call_count, 1)
+        sleep.assert_not_called()
 
 
 class MirrorTest(unittest.TestCase):
