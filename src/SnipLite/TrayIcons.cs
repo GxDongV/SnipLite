@@ -7,9 +7,7 @@ internal static class TrayIcons
         if (Path.GetExtension(path).Equals(".ico", StringComparison.OrdinalIgnoreCase)) return new Icon(path, 32, 32);
         using var image = new Bitmap(path);
         using var bitmap = new Bitmap(image, new Size(32, 32));
-        var handle = bitmap.GetHicon();
-        try { using var borrowed = Icon.FromHandle(handle); return (Icon)borrowed.Clone(); }
-        finally { DestroyIcon(handle); }
+        return FromBitmap(bitmap);
     }
     public static Icon Create(AppSettings settings)
     {
@@ -33,6 +31,11 @@ internal static class TrayIcons
             for (var x = 0; x < bitmap.Width; x++)
                 bitmap.SetPixel(x, y, Color.FromArgb(bitmap.GetPixel(x, y).A, tint));
         }
+        return FromBitmap(bitmap);
+    }
+
+    private static Icon FromBitmap(Bitmap bitmap)
+    {
         var handle = bitmap.GetHicon();
         try { using var borrowed = Icon.FromHandle(handle); return (Icon)borrowed.Clone(); }
         finally { DestroyIcon(handle); }

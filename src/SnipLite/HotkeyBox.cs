@@ -4,25 +4,41 @@ internal static class HotkeyDefinitions
 {
     internal const string QuickCopyLabel = "快速截屏";
     internal const string QuickOcrLabel = "快速识别并复制文字";
-    public static readonly (string Label, string Name)[] Items =
+    internal static readonly (string Label, string Name, Func<AppSettings, Keys> Read)[] Items =
     {
-        ("截屏", nameof(AppSettings.CaptureHotkey)), (QuickCopyLabel, nameof(AppSettings.CopyCaptureHotkey)),
-        ("自定义截屏", nameof(AppSettings.CustomCaptureHotkey)), ("贴图", nameof(AppSettings.PinHotkey)),
-        ("隐藏 / 显示所有贴图", nameof(AppSettings.TogglePinsHotkey)), ("切换到另一贴图分组", nameof(AppSettings.SwitchGroupHotkey)),
-        ("鼠标穿透开关", nameof(AppSettings.MouseThroughHotkey)), ("文字识别", nameof(AppSettings.OcrHotkey)),
-        (QuickOcrLabel, nameof(AppSettings.QuickOcrHotkey)), ("截图翻译", nameof(AppSettings.TranslationHotkey)), ("二维码识别", nameof(AppSettings.QrHotkey)), ("复制坐标（截图中）", nameof(AppSettings.CopyCoordinatesHotkey))
+        ("截屏", nameof(AppSettings.CaptureHotkey), static s => s.CaptureHotkey),
+        (QuickCopyLabel, nameof(AppSettings.CopyCaptureHotkey), static s => s.CopyCaptureHotkey),
+        ("自定义截屏", nameof(AppSettings.CustomCaptureHotkey), static s => s.CustomCaptureHotkey),
+        ("贴图", nameof(AppSettings.PinHotkey), static s => s.PinHotkey),
+        ("隐藏 / 显示所有贴图", nameof(AppSettings.TogglePinsHotkey), static s => s.TogglePinsHotkey),
+        ("切换到另一贴图分组", nameof(AppSettings.SwitchGroupHotkey), static s => s.SwitchGroupHotkey),
+        ("鼠标穿透开关", nameof(AppSettings.MouseThroughHotkey), static s => s.MouseThroughHotkey),
+        ("文字识别", nameof(AppSettings.OcrHotkey), static s => s.OcrHotkey),
+        (QuickOcrLabel, nameof(AppSettings.QuickOcrHotkey), static s => s.QuickOcrHotkey),
+        ("截图翻译", nameof(AppSettings.TranslationHotkey), static s => s.TranslationHotkey),
+        ("二维码识别", nameof(AppSettings.QrHotkey), static s => s.QrHotkey),
+        ("复制坐标（截图中）", nameof(AppSettings.CopyCoordinatesHotkey), static s => s.CopyCoordinatesHotkey),
     };
+
     internal static Dictionary<string, Keys> GlobalBindings(AppSettings settings)
     {
-        var result = new Dictionary<string, Keys>();
-        if (!settings.HotkeysEnabled) return result;
-        foreach (var (_, name) in Items)
+        if (!settings.HotkeysEnabled) return [];
+        var result = new Dictionary<string, Keys>(Items.Length);
+        foreach (var (_, name, read) in Items)
         {
             if (name == nameof(AppSettings.CopyCoordinatesHotkey)) continue;
-            var key = (Keys)typeof(AppSettings).GetProperty(name)!.GetValue(settings)!;
+            var key = read(settings);
             if (key != Keys.None) result.Add(name, key);
         }
         return result;
+    }
+
+    internal static bool SameBindings(Dictionary<string, Keys>? previous, Dictionary<string, Keys> current)
+    {
+        if (previous is null || previous.Count != current.Count) return false;
+        foreach (var (id, key) in current)
+            if (!previous.TryGetValue(id, out var old) || old != key) return false;
+        return true;
     }
 
     public const Keys WindowsModifier = (Keys)0x80000;

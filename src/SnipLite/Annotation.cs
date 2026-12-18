@@ -57,7 +57,7 @@ internal abstract class Shape
     }
 }
 
-internal sealed class RectShape : Shape
+internal abstract class BoxShape : Shape
 {
     public Rectangle Rect;
     private Point _start;
@@ -68,6 +68,13 @@ internal sealed class RectShape : Shape
 
     public override void DragTo(Point p) => Rect = Normalize(_start, p);
 
+    internal static Rectangle Normalize(Point a, Point b) => new(
+        Math.Min(a.X, b.X), Math.Min(a.Y, b.Y),
+        Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y));
+}
+
+internal sealed class RectShape : BoxShape
+{
     public override void Render(Graphics g, Bitmap screen)
     {
         if (Fill)
@@ -80,23 +87,10 @@ internal sealed class RectShape : Shape
         using var pen = new Pen(Color, Width) { LineJoin = LineJoin.Round };
         g.DrawRectangle(pen, Rect);
     }
-
-    internal static Rectangle Normalize(Point a, Point b) => new(
-        Math.Min(a.X, b.X), Math.Min(a.Y, b.Y),
-        Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y));
 }
 
-internal sealed class EllipseShape : Shape
+internal sealed class EllipseShape : BoxShape
 {
-    public Rectangle Rect;
-    private Point _start;
-
-    public override bool IsEmpty => Rect.Width < 2 || Rect.Height < 2;
-
-    public override void SetStart(Point p) { _start = p; Rect = new Rectangle(p, Size.Empty); }
-
-    public override void DragTo(Point p) => Rect = RectShape.Normalize(_start, p);
-
     public override void Render(Graphics g, Bitmap screen)
     {
         if (Fill)

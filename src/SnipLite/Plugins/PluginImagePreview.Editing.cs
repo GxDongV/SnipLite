@@ -36,10 +36,11 @@ internal sealed partial class PluginImagePreview
                 background.DrawImageUnscaled(translated, 0, 0);
             }
             if (_shapes.Count == 0) return result;
-            using var layer = new Bitmap(result.Width, result.Height, PixelFormat.Format32bppArgb);
-            AnnotationRenderer.RenderLayer(layer, area, _input.Image, _shapes);
+            var bounds = AnnotationGeometry.LayerBounds(area, _shapes, null);
+            using var layer = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb);
+            AnnotationRenderer.RenderLayer(layer, bounds, _input.Image, _shapes);
             using var graphics = Graphics.FromImage(result);
-            graphics.DrawImageUnscaled(layer, 0, 0);
+            graphics.DrawImageUnscaled(layer, bounds.X - area.X, bounds.Y - area.Y);
             return result;
         }
         catch { result.Dispose(); throw; }
@@ -251,7 +252,7 @@ internal sealed partial class PluginImagePreview
         }
         else
         {
-            if (shift && _draft is RectShape or EllipseShape) point = AnnotationGeometry.Square(_retained, _start, point);
+            if (shift && _draft is BoxShape) point = AnnotationGeometry.Square(_retained, _start, point);
             _draft.DragTo(point);
         }
         var dirty = Rectangle.Intersect(Rectangle.Union(before, DraftArea(_draft, transform)), _viewport.ClientRectangle);

@@ -1,9 +1,10 @@
-param([string]$OutputRoot, [switch]$SharedSingle)
+param([string]$OutputRoot, [switch]$SharedSingle, [switch]$Launcher)
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $project = Join-Path $projectRoot 'src\SnipLite\SnipLite.csproj'
-$flavor = if ($SharedSingle) { 'shared-single' } else { 'framework-dependent' }
+if ($Launcher -and $SharedSingle) { throw 'Choose one publish mode.' }
+$flavor = if ($Launcher) { 'launcher' } elseif ($SharedSingle) { 'shared-single' } else { 'framework-dependent' }
 $buildRoot = if ($OutputRoot) { [IO.Path]::GetFullPath($OutputRoot) } else { Join-Path $projectRoot 'artifacts' }
 $output = Join-Path $buildRoot "publish\win-x64\$flavor"
 $single = if ($SharedSingle) { 'true' } else { 'false' }
@@ -18,8 +19,16 @@ if (Test-Path -LiteralPath $output) {
     Remove-Item -LiteralPath $existing.FullName -Recurse -Force
 }
 
-dotnet publish $project -c Release -r win-x64 --self-contained false -p:PublishSingleFile=$single -p:IncludeNativeLibrariesForSelfExtract=$single -p:EnableCompressionInSingleFile=false -p:PublishTrimmed=false -p:DebugType=None -o $output --nologo
+$payload = if ($Launcher) { Join-Path $output 'app' } else { $output }
+dotnet publish $project -c Release -r win-x64 --self-contained false -m:1 -p:SnipLiteLauncher=$($Launcher.IsPresent) -p:PublishSingleFile=$single -p:IncludeNativeLibrariesForSelfExtract=$single -p:EnableCompressionInSingleFile=false -p:PublishTrimmed=false -p:DebugType=None -o $payload --nologo
 if ($LASTEXITCODE -ne 0) { throw "Publish failed with exit code $LASTEXITCODE." }
+if ($Launcher) {
+    [xml]$xml = Get-Content -LiteralPath $project
+    $version = [string]$xml.Project.PropertyGroup.Version
+    & "$PSScriptRoot/build-launcher.cmd" $output $version
+    if ($LASTEXITCODE -ne 0) { throw 'Native launcher build failed.' }
+    & "$PSScriptRoot/verify-launcher.ps1" -Directory $output
+}
 foreach ($name in @('LICENSE', 'LICENSE-MIT', 'NOTICE', 'TRADEMARK.md', 'THIRD_PARTY_NOTICES.md')) {
     Copy-Item -LiteralPath (Join-Path $projectRoot $name) -Destination $output
 }

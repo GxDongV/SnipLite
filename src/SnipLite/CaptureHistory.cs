@@ -16,12 +16,9 @@ internal sealed class CaptureHistory
         public Entry(byte[] png, Rectangle bounds, DateTime time) => (_png, Bounds, Time) = (png, bounds, time);
         internal Entry(FileInfo file, Rectangle bounds, DateTime time) => (File, Bounds, Time) = (file, bounds, time);
 
-        public Bitmap Image()
-        {
-            using Stream stream = _png != null ? new MemoryStream(_png) : File!.OpenRead();
-            using var image = new Bitmap(stream);
-            return new Bitmap(image);
-        }
+        internal Stream OpenRead() => _png != null ? new MemoryStream(_png, writable: false) : File!.OpenRead();
+
+        public Bitmap Image() => Services.DecodePng(OpenRead()).Image;
     }
 
     private readonly List<Entry> _entries = new();
@@ -62,12 +59,11 @@ internal sealed class CaptureHistory
         return stream.ToArray();
     }
 
-    public void Add(Bitmap image, Rectangle bounds, int limit, byte[]? encoded = null)
+    public void Add(Bitmap image, Rectangle bounds, int limit, ArraySegment<byte> encoded = default)
     {
         if (limit == 0) { Trim(0); return; }
-        var bytes = encoded ?? Encode(image);
         var time = DateTime.Now;
-        var entry = new Entry(bytes, bounds, time);
+        Entry? entry = null;
         if (_folder != null)
         {
             try
@@ -78,17 +74,25 @@ internal sealed class CaptureHistory
                 var staged = path + ".tmp";
                 try
                 {
-                    File.WriteAllBytes(staged, bytes);
+                    if (encoded.Count == 0) image.Save(staged, ImageFormat.Png);
+                    else File.WriteAllBytes(staged, encoded.AsSpan());
                     File.Move(staged, path);
                 }
                 finally { if (File.Exists(staged)) File.Delete(staged); }
                 entry = new Entry(new FileInfo(path), bounds, time);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.ExternalException)
             {
                 // Keep the in-memory fallback available if the user's drive is full.
                 AppLog.Write("无法写入截屏历史", ex);
             }
+        }
+        if (entry == null)
+        {
+            // Share exact pin buffers, but never retain excess clipboard stream capacity.
+            var bytes = encoded.Count == 0 ? Encode(image) :
+                encoded.Count == encoded.Array!.Length ? encoded.Array : encoded.ToArray();
+            entry = new Entry(bytes, bounds, time);
         }
         _entries.Insert(0, entry);
         Trim(limit);

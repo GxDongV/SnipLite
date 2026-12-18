@@ -533,7 +533,7 @@ internal sealed partial class PreferencesForm : FluentWindow
         Row("程序", MakeStatic("SnipLite " + AppInfo.Version + " · GxDongV"));
         var community = MakeWebLink(AppInfo.QqGroupUrl, UiText.T("QQ 加群", _s.DisplayLanguage) + " · " + AppInfo.QqGroupNumber);
         SettingRow("交流讨论", "feedback", null, community);
-        var executable = MakeText(Application.ExecutablePath, FillWidth()); executable.ReadOnly = true; Row("程序文件", executable);
+        var executable = MakeText(AppInfo.LauncherPath, FillWidth()); executable.ReadOnly = true; Row("程序文件", executable);
         Row("运行环境", MakeStatic(".NET 10 · WinForms")); Row("识别引擎", MakeStatic("SimdPaddleOCR · ZXing.Net"));
         Row("GitHub 项目", MakeWebLink(AppInfo.RepositoryUrl));
         Row("问题反馈", MakeWebLink(AppInfo.IssuesUrl));

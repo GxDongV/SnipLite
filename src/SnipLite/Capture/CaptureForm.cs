@@ -146,7 +146,7 @@ internal sealed partial class CaptureForm : Form
     private Point? _magnifierPresentedPoint;
     private bool _magnifierFramePending;
     private bool MagnifierVisible => _showMagnifier || _dragMode >= 3 || _settings.AutoMagnifier && !_hasSelection;
-    private bool DrawingRectangleOrEllipse => _dragMode == 1 && _current is (RectShape or EllipseShape);
+    private bool DrawingRectangleOrEllipse => _dragMode == 1 && _current is BoxShape;
 
     public event Func<CaptureResult, bool>? OutputRequested;
     public event Action<string, Rectangle>? PluginRequested;

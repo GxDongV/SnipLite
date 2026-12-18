@@ -20,6 +20,11 @@ internal static class PluginIcon
         var path = AssetPath(directory, relative);
         if (new FileInfo(path).Length > 1024 * 1024) throw new InvalidDataException("Plugin icon exceeds 1 MiB.");
         using var stream = File.OpenRead(path);
+        return Load(stream);
+    }
+
+    internal static Bitmap Load(Stream stream)
+    {
         using var source = Image.FromStream(stream, false, true);
         if (source.RawFormat.Guid != ImageFormat.Png.Guid || source.Width > 1024 || source.Height > 1024)
             throw new InvalidDataException("Plugin icon must be a PNG no larger than 1024 × 1024.");

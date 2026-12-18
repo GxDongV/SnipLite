@@ -25,8 +25,12 @@ internal sealed class PluginManifest
         return manifest;
     }
 
-    internal static PluginManifest ReadIdentity(string path) => JsonSerializer.Deserialize<PluginManifest>(File.ReadAllText(path),
-        new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? throw new InvalidDataException("Empty plugin manifest.");
+    private static readonly JsonSerializerOptions Options = new() { PropertyNameCaseInsensitive = true };
+
+    internal static PluginManifest ReadIdentity(string path) => Parse(File.ReadAllText(path));
+
+    internal static PluginManifest Parse(string json) => JsonSerializer.Deserialize<PluginManifest>(json, Options)
+        ?? throw new InvalidDataException("Empty plugin manifest.");
 
     internal static void Validate(PluginManifest manifest, string path)
     {

@@ -14,8 +14,29 @@ internal static partial class Program
         finally { graphics.ReleaseHdc(dc); }
     }
 
+    private static void CheckIconMasks()
+    {
+        using var stream = typeof(FluentIcons).Assembly.GetManifestResourceStream("SnipLite.ControlIcons.png")!;
+        using var atlas = new Bitmap(stream);
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+        var masks = ((Lazy<Bitmap[]>)typeof(FluentIcons).GetField("ControlIcons", flags)!.GetValue(null)!).Value;
+        for (var i = 0; i < masks.Length; i++)
+        {
+            var mask = masks[i];
+            var columns = atlas.Width / mask.Width;
+            var left = i % columns * mask.Width;
+            var top = i / columns * mask.Height;
+            Check(mask.PixelFormat == System.Drawing.Imaging.PixelFormat.Format8bppIndexed, $"compact icon mask {i}");
+            for (var y = 0; y < mask.Height; y++)
+            for (var x = 0; x < mask.Width; x++)
+                if (mask.GetPixel(x, y).A != atlas.GetPixel(left + x, top + y).A)
+                    throw new InvalidDataException($"Icon mask {i} changed alpha at {x},{y}.");
+        }
+    }
+
     private static void SettingsIcons()
     {
+        CheckIconMasks();
         var root = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
         using var plugins = new PluginManager(new FakeHost(), () => false, Path.Combine(root, "plugins.json"), root);
         foreach (var (language, dark) in new[] { ("zh-CN", false), ("zh-CN", true), ("en-US", false), ("en-US", true) })

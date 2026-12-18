@@ -16,6 +16,18 @@ internal static partial class Program
         Check(keys[nameof(AppSettings.CaptureHotkey)] == Keys.F1 &&
             keys[nameof(AppSettings.PinHotkey)] == Keys.F3, "global keys dispatch by setting name");
         Check(!keys.ContainsKey(nameof(AppSettings.CopyCoordinatesHotkey)), "capture-local key stays local");
+        var reordered = keys.Reverse().ToDictionary();
+        Check(HotkeyDefinitions.SameBindings(keys, reordered), "registration order does not change bindings");
+        reordered[nameof(settings.PinHotkey)] = Keys.F9;
+        Check(!HotkeyDefinitions.SameBindings(keys, reordered), "a changed binding needs registration");
+        var distinct = new AppSettings();
+        foreach (var (_, name, read) in HotkeyDefinitions.Items)
+        {
+            var property = typeof(AppSettings).GetProperty(name)!;
+            property.SetValue(distinct, Keys.Shift | Keys.F24);
+            Check(read(distinct) == (Keys.Shift | Keys.F24), $"shortcut reader matches {name}");
+            property.SetValue(distinct, Keys.None);
+        }
         settings.HotkeysEnabled = false;
         Check(HotkeyDefinitions.GlobalBindings(settings).Count == 0, "disable global keys in the core");
 
@@ -66,6 +78,9 @@ internal static partial class Program
             {
                 settings.DisplayLanguage = language.Code;
                 LanguageService.Configure(language.Code);
+                var tip = LanguageService.Format("SnipLite {0} | {1} 截图 | {2} 贴图", AppInfo.Version,
+                    HotkeyDefinitions.Format(settings.CaptureHotkey), HotkeyDefinitions.Format(settings.PinHotkey));
+                Check(TrayContext.TrayTip(settings) == tip[..Math.Min(tip.Length, 63)], "direct tray resource matches localized text");
                 using var menu = (TrayMenu)trayType.GetMethod("BuildMenu", CaptureMembers)!.Invoke(context, null)!;
                 Check(menu.Items.Count == 0, "unopened tray has no allocated command items");
                 menu.ShowAt(anchor);
@@ -270,7 +285,7 @@ internal static partial class Program
         using (var pin = new PinForm((Bitmap)source.Clone(), settings: settings))
         {
             typeof(PinForm).GetMethod("RecordHistory", CaptureMembers)!.Invoke(pin, null);
-            history.Add(pin.Image, region, 2, pin.HistoryPng);
+            history.Add(pin.Image, region, 2, pin.HistoryPng!);
             Check(ReferenceEquals(pin.HistoryPng, history.Entries.Single().Png),
                 "capture and pin history share one encoding");
         }

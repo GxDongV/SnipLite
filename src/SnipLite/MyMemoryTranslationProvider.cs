@@ -8,12 +8,6 @@ namespace SnipLite;
 internal sealed class MyMemoryTranslationProvider(HttpClient? client = null) : ITranslationProvider
 {
     private const int RequestByteLimit = 500;
-    private static readonly HttpClient SharedClient = new(new HttpClientHandler { AllowAutoRedirect = false })
-    {
-        Timeout = TimeSpan.FromSeconds(12),
-        MaxResponseContentBufferSize = 1_048_576
-    };
-
     public async Task<TranslationResult> TranslateAsync(string text, string source, string target, CancellationToken cancellationToken,
         Action? beforeChunk = null)
     {
@@ -25,26 +19,20 @@ internal sealed class MyMemoryTranslationProvider(HttpClient? client = null) : I
         if (source == target) return new(text, source);
 
         var languagePair = Uri.EscapeDataString(source + "|" + target);
-        var translated = new StringBuilder();
         try
         {
-            foreach (var (chunk, separator) in SplitText(text))
+            return await TranslationChunks.TranslateAsync(SplitText(text), async chunk =>
             {
-                if (chunk.Length > 0)
-                {
-                    beforeChunk?.Invoke();
-                    var url = "https://api.mymemory.translated.net/get?langpair=" + languagePair
-                        + "&q=" + Uri.EscapeDataString(chunk);
-                    using var response = await (client ?? SharedClient).GetAsync(url, cancellationToken).ConfigureAwait(false);
-                    if (response.StatusCode == HttpStatusCode.TooManyRequests)
-                        throw new InvalidOperationException(UiText.T("MyMemory 请求受限，请稍后重试或切换服务。"));
-                    if (!response.IsSuccessStatusCode)
-                        throw new InvalidOperationException(Localization.LanguageService.Format("MyMemory 请求失败（HTTP {0}）。", (int)response.StatusCode));
-                    translated.Append(ParseResponse(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false)));
-                }
-                translated.Append(separator);
-            }
-            return new(translated.ToString(), source);
+                var url = "https://api.mymemory.translated.net/get?langpair=" + languagePair
+                    + "&q=" + Uri.EscapeDataString(chunk);
+                using var response = await (client ?? TranslationChunks.Client).GetAsync(url, cancellationToken).ConfigureAwait(false);
+                if (response.StatusCode == HttpStatusCode.TooManyRequests)
+                    throw new InvalidOperationException(UiText.T("MyMemory 请求受限，请稍后重试或切换服务。"));
+                if (!response.IsSuccessStatusCode)
+                    throw new InvalidOperationException(Localization.LanguageService.Format("MyMemory 请求失败（HTTP {0}）。", (int)response.StatusCode));
+                var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                return new TranslationResult(ParseResponse(json), source);
+            }, beforeChunk, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         { throw new InvalidOperationException(UiText.T("MyMemory 翻译请求超时，请稍后重试。")); }

@@ -11,7 +11,7 @@ internal sealed class EnhancedOcrModel(string directory)
 {
     private static readonly EnhancedOcrModel Downloaded = new(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SnipLite", "OCR", "Small-1.0.0"));
-    private static readonly EnhancedOcrModel Bundled = new(Path.Combine(AppContext.BaseDirectory, "OCR", "Small-1.0.0"));
+    private static readonly EnhancedOcrModel Bundled = new(Path.Combine(AppInfo.InstallDirectory, "OCR", "Small-1.0.0"));
     internal static EnhancedOcrModel Local => Bundled.Installed ? Bundled : Downloaded;
     internal const string PackageName = "SnipLite-OCR-Small-1.0.0.zip";
     internal const string Url = AppInfo.ReleasesUrl + "/download/ocr-models-v1/" + PackageName;

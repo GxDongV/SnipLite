@@ -6,7 +6,7 @@ namespace SnipLite;
 /// <summary>The current user's registration is the source of truth, including for portable copies.</summary>
 internal sealed class ImageOpenWith(RegistryKey user, string executable)
 {
-    internal static ImageOpenWith Current { get; } = new(Registry.CurrentUser, Application.ExecutablePath);
+    internal static ImageOpenWith Current { get; } = new(Registry.CurrentUser, AppInfo.LauncherPath);
     private const string Classes = @"Software\Classes\";
     private const string ProgId = "SnipLite.Image";
     private const string Handler = Classes + ProgId;

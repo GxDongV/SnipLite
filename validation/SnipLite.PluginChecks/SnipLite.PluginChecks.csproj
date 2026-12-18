@@ -9,6 +9,7 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Interop.UIAutomationClient" Version="10.19041.0" />
     <ProjectReference Include="../../src/SnipLite/SnipLite.csproj" />
     <ProjectReference Include="../../src/SnipLite.ScrollCapture/SnipLite.ScrollCapture.csproj" />
     <ProjectReference Include="../PluginFixture/PluginFixture.csproj" ReferenceOutputAssembly="false" />

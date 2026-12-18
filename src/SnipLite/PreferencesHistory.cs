@@ -36,7 +36,8 @@ internal sealed partial class PreferencesForm
     private sealed record HistoryItem(DateTime Time, long Bytes, CaptureHistory.Entry? Recent, AutoSavedCaptures.Entry? Saved)
     {
         public Rectangle? Bounds => Recent?.Bounds ?? Saved?.Bounds;
-        public Bitmap Load(string folder) => Recent?.Image() ?? AutoSavedCaptures.Load(folder, Saved!);
+        public (Bitmap Image, Size Original) Load(string folder, Size? fit = null) =>
+            Services.DecodePng(Recent?.OpenRead() ?? AutoSavedCaptures.OpenRead(folder, Saved!), fit);
     }
 
     private HistoryItem[] ReadHistory(string folder, CaptureHistory.Entry[] recent)
@@ -271,7 +272,7 @@ internal sealed partial class PreferencesForm
                 Bitmap? image = null;
                 try
                 {
-                    image = await Task.Run(() => item.Load(folder));
+                    image = await Task.Run(() => item.Load(folder).Image);
                     if (row.IsDisposed) return;
                     switch (action)
                     {
@@ -310,13 +311,7 @@ internal sealed partial class PreferencesForm
                 var size = box.Size;
                 try
                 {
-                    var (thumb, original) = await Task.Run(() =>
-                    {
-                        using var image = item.Load(folder);
-                        var scale = Math.Min(size.Width / (double)image.Width, size.Height / (double)image.Height);
-                        return (new Bitmap(image, Math.Max(1, (int)Math.Round(image.Width * scale)),
-                            Math.Max(1, (int)Math.Round(image.Height * scale))), image.Size);
-                    });
+                    var (thumb, original) = await Task.Run(() => item.Load(folder, size));
                     if (request != generation || box.IsDisposed) { thumb.Dispose(); return; }
                     box.Image = thumb;
                     var bytes = item.Bytes < 1048576 ? $"{item.Bytes / 1024d:N1} KB" : $"{item.Bytes / 1048576d:N1} MB";

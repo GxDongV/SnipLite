@@ -500,11 +500,10 @@ internal sealed partial class PreferencesForm
             RefreshHotkeyRows();
         });
         HintText("截屏按「截屏 → 行为」中的设置执行。快速截屏直接复制并退出。");
-        foreach (var (label, name) in HotkeyDefinitions.Items)
+        foreach (var (label, name, read) in HotkeyDefinitions.Items)
         {
-            Value(name);
-            var property = typeof(AppSettings).GetProperty(name)!;
-            HotkeyRow(name, label, () => (Keys)property.GetValue(_s)!, binding => Set(name, binding));
+            _sectionProperties.Add(name);
+            HotkeyRow(name, label, () => read(_s), binding => Set(name, binding));
         }
         var commands = _plugins?.Commands ?? [];
         _pluginHotkeyIds = commands.Select(command => command.Id).ToArray();
@@ -549,7 +548,7 @@ internal sealed partial class PreferencesForm
     }
 
     private bool IsHotkeyInUse(string id, Keys binding) =>
-        HotkeyDefinitions.Items.Any(item => item.Name != id && (Keys)typeof(AppSettings).GetProperty(item.Name)!.GetValue(_s)! == binding)
+        HotkeyDefinitions.Items.Any(item => item.Name != id && item.Read(_s) == binding)
         || _plugins is { } plugins && plugins.Commands.Any(command => command.Id != id && plugins.Hotkey(command.Id) == binding);
 
     private void EditHotkey(string id, string label, Keys binding, Action<Keys> save)

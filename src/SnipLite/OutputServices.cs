@@ -8,9 +8,9 @@ internal static partial class Services
     private static long _nextClipboardFileCleanup;
 
     public static void CopyImage(Bitmap image, bool bitmap, AppSettings? settings = null) =>
-        CopyImageCore(image, bitmap, settings, keepPng: false);
+        CopyImageCore(image, bitmap, settings);
 
-    internal static byte[]? CopyImageCore(Bitmap image, bool bitmap, AppSettings? settings, bool keepPng)
+    internal static ArraySegment<byte> CopyImageCore(Bitmap image, bool bitmap, AppSettings? settings)
     {
         using var png = new MemoryStream();
         image.Save(png, ImageFormat.Png);
@@ -32,7 +32,8 @@ internal static partial class Services
         if (file is not null) CleanClipboardFiles(file);
         if (settings?.SoundOnCopy == true) _ = PlaySoundAsync(settings.CaptureSound);
         if (settings?.CopyImageAsFile == true && file is null) Toast.Error(UiText.T("图片已复制，无法同时复制 PNG 文件。"));
-        return keepPng ? png.ToArray() : null;
+        // This stream owns its buffer. Keep only the written range for the synchronous history write.
+        return new ArraySegment<byte>(png.GetBuffer(), 0, checked((int)png.Length));
     }
 
     private static DataObject CreateImageClipboardData(Bitmap image, bool bitmap, MemoryStream png, string? file, MemoryStream? dropEffect)
@@ -95,10 +96,23 @@ internal static partial class Services
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
+    // Detach the requested size directly from the decoder while the source stream is still open.
+    internal static (Bitmap Image, Size Original) DecodePng(Stream source, Size? fit = null)
+    {
+        using (source)
+        using (var image = new Bitmap(source))
+        {
+            if (fit is not { } size) return (new Bitmap(image), image.Size);
+            var scale = Math.Min(size.Width / (double)image.Width, size.Height / (double)image.Height);
+            return (new Bitmap(image, Math.Max(1, (int)Math.Round(image.Width * scale)),
+                Math.Max(1, (int)Math.Round(image.Height * scale))), image.Size);
+        }
+    }
+
     public static Bitmap? ClipboardImage()
     {
         if (Clipboard.TryGetData<MemoryStream>("PNG", out var png) && png is not null)
-        { using (png) using (var image = new Bitmap(png)) return new Bitmap(image); }
+            return DecodePng(png).Image;
         if (!Clipboard.ContainsImage()) return null;
         using var bitmap = Clipboard.GetImage(); return bitmap is null ? null : new Bitmap(bitmap);
     }

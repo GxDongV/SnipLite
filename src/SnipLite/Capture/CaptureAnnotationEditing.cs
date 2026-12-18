@@ -13,7 +13,7 @@ internal sealed partial class CaptureForm
     private Shape? _draggedCopy;
 
     private Shape? SelectedAnnotation => _bar.Tool == ToolKind.Text ? _activeText : _selectedAnnotation;
-    private bool CanConstrainAnnotationResize => _annotationDrag is { Handle: >= 0, Shape: RectShape or EllipseShape or TextShape };
+    private bool CanConstrainAnnotationResize => _annotationDrag is { Handle: >= 0, Shape: BoxShape or TextShape };
 
     private Shape? HitAnnotation(Point point)
     {

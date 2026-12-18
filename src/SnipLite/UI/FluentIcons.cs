@@ -29,12 +29,58 @@ internal static class FluentIcons
         fill-mode
         """).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
             .Select((id, index) => (id, index)).ToDictionary(tile => tile.id, tile => tile.index, StringComparer.Ordinal);
-    private static readonly Lazy<Bitmap> ControlIcons = new(() =>
+    // GDI+ processes the source bitmap when tinting. Use one small mask per icon.
+    private static readonly Lazy<Bitmap[]> ControlIcons = new(LoadMasks);
+
+    private static Bitmap[] LoadMasks()
     {
         using var stream = typeof(FluentIcons).Assembly.GetManifestResourceStream("SnipLite.ControlIcons.png")!;
         using var image = new Bitmap(stream);
-        return new Bitmap(image);
-    });
+        var masks = new Bitmap[MaskIndex.Count];
+        var palette = new ColorPalette(Enumerable.Range(0, 256).Select(i => Color.FromArgb(i, Color.White)).ToArray());
+
+        var atlas = image.LockBits(new Rectangle(Point.Empty, image.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            var row = new int[MaskSize];
+            var alpha = new byte[MaskSize];
+            for (var i = 0; i < masks.Length; i++)
+            {
+                var tile = Tile(i);
+                if (tile.Right > atlas.Width || tile.Bottom > atlas.Height)
+                    throw new InvalidDataException($"Missing control icon tile {i}.");
+
+                var mask = new Bitmap(MaskSize, MaskSize, PixelFormat.Format8bppIndexed);
+                masks[i] = mask;
+                mask.Palette = palette;
+                CopyAlpha(atlas, tile, mask, row, alpha);
+            }
+        }
+        catch
+        {
+            foreach (var mask in masks) mask?.Dispose();
+            throw;
+        }
+        finally { image.UnlockBits(atlas); }
+        return masks;
+    }
+
+    // Each palette index is the original alpha value. Plugin artwork stays in full color.
+    private static void CopyAlpha(BitmapData atlas, Rectangle tile, Bitmap mask, int[] row, byte[] alpha)
+    {
+        var data = mask.LockBits(FullTile, ImageLockMode.WriteOnly, mask.PixelFormat);
+        try
+        {
+            for (var y = 0; y < MaskSize; y++)
+            {
+                Marshal.Copy(atlas.Scan0 + (tile.Y + y) * atlas.Stride + tile.X * sizeof(int), row, 0, MaskSize);
+                for (var x = 0; x < MaskSize; x++) alpha[x] = (byte)((uint)row[x] >> 24);
+                Marshal.Copy(alpha, 0, data.Scan0 + y * data.Stride, MaskSize);
+            }
+        }
+        finally { mask.UnlockBits(data); }
+    }
+
     private static readonly Lazy<FontFamily> SettingsFont = new(() =>
     {
         try { return new FontFamily("Segoe Fluent Icons"); }
@@ -49,16 +95,17 @@ internal static class FluentIcons
         or "fit-width" or "fit-height" or "fill" or "translation-view" or "translation-copy" or "finish"
         or "scroll-undo" or "scroll-close" or "trim-above" or "trim-below" or "retry" or "power";
 
-    private static readonly Rectangle[] ToolbarMasks = new Rectangle[MaskIndex.Count];
     private sealed record Artwork(Rectangle Bounds);
-    private static readonly ConditionalWeakTable<Bitmap, Artwork> PluginArtwork = new();
+    private static readonly ConditionalWeakTable<Bitmap, Artwork> ToolbarArtwork = new();
 
+    private static readonly Rectangle FullTile = new(0, 0, MaskSize, MaskSize);
     private static Rectangle Tile(int index) =>
         new(index % AtlasColumns * MaskSize, index / AtlasColumns * MaskSize, MaskSize, MaskSize);
 
     // Ignore transparent padding and faint antialiasing when aligning the visible glyph.
-    private static Rectangle MeasureInk(Bitmap image, Rectangle tile)
+    private static Rectangle MeasureInk(Bitmap image)
     {
+        var tile = new Rectangle(Point.Empty, image.Size);
         var data = image.LockBits(tile, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
         try
         {
@@ -79,7 +126,7 @@ internal static class FluentIcons
                     bottom = y + 1;
                 }
             }
-            return right == 0 ? tile : Rectangle.FromLTRB(tile.X + left, tile.Y + top, tile.X + right, tile.Y + bottom);
+            return right == 0 ? tile : Rectangle.FromLTRB(left, top, right, bottom);
         }
         finally { image.UnlockBits(data); }
     }
@@ -99,28 +146,24 @@ internal static class FluentIcons
             g.Restore(state);
             return;
         }
-        Rectangle ink;
-        if (plugin is Bitmap bitmap)
-            ink = PluginArtwork.GetValue(bitmap, static image =>
-                new Artwork(MeasureInk(image, new Rectangle(Point.Empty, image.Size)))).Bounds;
-        else if (plugin is not null)
-            ink = new Rectangle(Point.Empty, plugin.Size);
-        else if (MaskIndex.TryGetValue(MaskId(id), out var index))
+        var artwork = plugin;
+        if (artwork is null)
         {
-            ref var cached = ref ToolbarMasks[index];
-            if (cached.IsEmpty) cached = MeasureInk(ControlIcons.Value, Tile(index));
-            ink = cached;
+            if (!MaskIndex.TryGetValue(MaskId(id), out var index))
+            {
+                Draw(g, id, Centered(button, 22 * scale, 22 * scale), color);
+                return;
+            }
+            artwork = ControlIcons.Value[index];
         }
-        else
-        {
-            Draw(g, id, Centered(button, 22 * scale, 22 * scale), color);
-            return;
-        }
+        var ink = artwork is Bitmap bitmap
+            ? ToolbarArtwork.GetValue(bitmap, static image => new Artwork(MeasureInk(image))).Bounds
+            : new Rectangle(Point.Empty, artwork.Size);
 
         // Give wide glyphs a little extra space without stretching their aspect ratio.
         var ratio = Math.Min(22f * scale / ink.Width, 16f * scale / ink.Height);
         var target = Centered(button, ink.Width * ratio, ink.Height * ratio);
-        DrawArtwork(g, target, ink, color, toolbar: true, plugin);
+        DrawArtwork(g, artwork, target, ink, color, toolbar: true, tint: plugin is null);
     }
 
     private static Rectangle Centered(Rectangle button, float width, float height)
@@ -154,7 +197,7 @@ internal static class FluentIcons
         }
         if (MaskIndex.TryGetValue(MaskId(id), out var mask))
         {
-            DrawArtwork(g, Rectangle.Round(bounds), Tile(mask), color);
+            DrawArtwork(g, ControlIcons.Value[mask], Rectangle.Round(bounds), FullTile, color);
             return;
         }
         var state = g.Save();
@@ -273,17 +316,17 @@ internal static class FluentIcons
         _ => id
     };
 
-    private static void DrawArtwork(Graphics graphics, Rectangle bounds, Rectangle source, Color color,
-        bool toolbar = false, Image? plugin = null)
+    private static void DrawArtwork(Graphics graphics, Image image, Rectangle bounds, Rectangle source, Color color,
+        bool toolbar = false, bool tint = true)
     {
         var state = graphics.Save();
         try
         {
             graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
             if (toolbar) graphics.PixelOffsetMode = PixelOffsetMode.Half;
-            if (plugin is not null)
+            if (!tint)
             {
-                graphics.DrawImage(plugin, bounds, source, GraphicsUnit.Pixel);
+                graphics.DrawImage(image, bounds, source, GraphicsUnit.Pixel);
                 return;
             }
             using var attributes = new ImageAttributes();
@@ -293,7 +336,7 @@ internal static class FluentIcons
                 Matrix33 = color.A / 255f,
                 Matrix40 = color.R / 255f, Matrix41 = color.G / 255f, Matrix42 = color.B / 255f
             });
-            graphics.DrawImage(ControlIcons.Value, bounds, source.X, source.Y,
+            graphics.DrawImage(image, bounds, source.X, source.Y,
                 source.Width, source.Height, GraphicsUnit.Pixel, attributes);
         }
         finally { graphics.Restore(state); }

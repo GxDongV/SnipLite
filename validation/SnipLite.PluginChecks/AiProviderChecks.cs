@@ -12,6 +12,7 @@ internal static partial class Program
         internal int Calls;
         internal string? Url, Authorization, Body;
         internal bool Incomplete;
+        internal string? Override;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             Calls++;
@@ -37,7 +38,7 @@ internal static partial class Program
                     choices = new[] { new { index = 0, finish_reason = "stop", message = new { role = "assistant", content = answer } } }
                 });
             }
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(result, System.Text.Encoding.UTF8, "application/json") };
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Override ?? result, System.Text.Encoding.UTF8, "application/json") };
         }
     }
 
@@ -76,6 +77,10 @@ internal static partial class Program
             Check(json.GetProperty("model").GetString() == config.Model && !stub.Body!.Contains("test-key"), "selected model only");
             if (ai.Kind == TranslationProviderKind.Ollama)
                 Check(json.GetProperty("reasoning_effort").GetString() == "none", "Ollama avoids extra reasoning");
+            var messages = json.GetProperty(responses ? "input" : "messages");
+            Check(messages.GetArrayLength() == 2 && messages[0].GetProperty("role").GetString() == "system"
+                && messages[1].GetProperty("role").GetString() == "user"
+                && messages[1].GetProperty("content").GetString()!.Contains("你好"), "plain text prompt and user data");
             if (responses) Check(!json.GetProperty("store").GetBoolean(), "disable response storage");
             var format = responses ? json.GetProperty("text").GetProperty("format") : json.GetProperty("response_format");
             if (responses || ai.Kind is TranslationProviderKind.Claude or TranslationProviderKind.LMStudio or TranslationProviderKind.Ollama)
@@ -93,11 +98,16 @@ internal static partial class Program
                 try { Translate(); Check(false, "reject incomplete output"); }
                 catch (InvalidOperationException) { Check(stub.Calls == 2, "no retry on incomplete response"); }
             }
+            stub.Override = responses ? """{"status":"completed","output":[]}""" : """{"choices":[{}]}""";
+            int before = stub.Calls;
+            try { Translate(); Check(false, "reject missing message"); }
+            catch (InvalidOperationException) { Check(stub.Calls == before + 1, "malformed envelope fails once"); }
+            stub.Override = null;
             if (ai.LocalAddress != null)
             {
                 Check(!ai.Valid(new("key", "x", "https://remote.invalid/v1")), "loopback-only preset");
                 var ids = AiProviders.ListModelsAsync(ai, config, client, default).GetAwaiter().GetResult();
-                Check(stub.Calls == 2 && stub.Url == address + "/models" && ids.SequenceEqual(["model-a"]), "explicit model discovery");
+                Check(stub.Calls == before + 2 && stub.Url == address + "/models" && ids.SequenceEqual(["model-a"]), "explicit model discovery");
             }
         }
     }

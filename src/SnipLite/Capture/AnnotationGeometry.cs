@@ -21,8 +21,7 @@ internal static class AnnotationGeometry
 
     public static RectangleF Bounds(Shape shape, Graphics graphics) => shape switch
     {
-        RectShape rectangle => rectangle.Rect,
-        EllipseShape ellipse => ellipse.Rect,
+        BoxShape box => box.Rect,
         StepShape step => step.Bounds,
         ArrowShape arrow => new Rectangle(Math.Min(arrow.Start.X, arrow.End.X), Math.Min(arrow.Start.Y, arrow.End.Y),
             Math.Max(1, Math.Abs(arrow.Start.X - arrow.End.X)), Math.Max(1, Math.Abs(arrow.Start.Y - arrow.End.Y))),
@@ -60,10 +59,8 @@ internal static class AnnotationGeometry
         for (var i = 0; i < shapes.Count + (current is null ? 0 : 1); i++)
         {
             var shape = i < shapes.Count ? shapes[i] : current!;
-            Rectangle bounds;
-            if (shape is RectShape rectangle) bounds = rectangle.Rect;
-            else if (shape is EllipseShape ellipse) bounds = ellipse.Rect;
-            else return crop; // Text, arrows, effects and freehand can extend past their handles.
+            if (shape is not BoxShape box) return crop; // Text, arrows, effects and freehand can extend past their handles.
+            var bounds = box.Rect;
             var margin = (int)Math.Ceiling(shape.Width / 2) + 2;
             bounds.Inflate(margin, margin);
             bounds.Intersect(crop);
@@ -240,11 +237,8 @@ internal static class AnnotationGeometry
                 step.Center = Map(((StepShape)original).Center);
                 step.Width = Math.Max(8, Math.Min(to.Width, to.Height));
                 break;
-            case RectShape rectangle:
-                rectangle.Rect = MapRectangle(((RectShape)original).Rect);
-                break;
-            case EllipseShape ellipse:
-                ellipse.Rect = MapRectangle(((EllipseShape)original).Rect);
+            case BoxShape box:
+                box.Rect = MapRectangle(((BoxShape)original).Rect);
                 break;
             case ArrowShape arrow:
                 var originalArrow = (ArrowShape)original;

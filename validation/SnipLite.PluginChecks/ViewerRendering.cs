@@ -20,6 +20,19 @@ internal static partial class Program
         var view = Descendants(form).OfType<ZoomImageViewport>().Single();
         var tools = Descendants(form).OfType<ToolStrip>().Single();
         var shapes = (List<Shape>)form.GetType().GetField("_shapes", CaptureMembers)!.GetValue(form)!;
+        shapes.Add(new EllipseShape { Rect = new Rectangle(603, 701, 97, 90), Fill = true, Color = Color.Red });
+        var area = new Rectangle(Point.Empty, input.Image.Size);
+        var bounds = AnnotationGeometry.LayerBounds(area, shapes, null);
+        Check(bounds.X > 0 && bounds.Y > 0 && bounds.Width < area.Width, "small annotations use a translated tile");
+        using (var result = (Bitmap)form.GetType().GetMethod("Composite", CaptureMembers)!.Invoke(form, null)!)
+        using (var full = new Bitmap(area.Width, area.Height))
+        using (var expected = (Bitmap)input.Image.Clone())
+        {
+            AnnotationRenderer.RenderLayer(full, area, input.Image, shapes);
+            using (var g = Graphics.FromImage(expected)) g.DrawImageUnscaled(full, 0, 0);
+            AssertPixels(result, expected, result.Height);
+        }
+        shapes.Clear();
         shapes.Add(new RectShape { Rect = new Rectangle(60, 60, 180, 120), Fill = true, Color = Color.Red });
         shapes.Add(new MarkerShape { Rectangular = true, Rect = new Rectangle(180, 80, 200, 80), Color = Color.Lime });
         shapes.Add(new EraserShape { Rectangular = true, Rect = new Rectangle(230, 80, 20, 80) });

@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http;
-using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -32,20 +31,9 @@ internal sealed class BingWebTranslationProvider : ITranslationProvider
         try
         {
             var session = await GetSessionAsync(cancellationToken).ConfigureAwait(false);
-            var translated = new StringBuilder();
-            string? detected = null;
-            foreach (var (chunk, separator) in TranslationChunks.SplitText(text))
-            {
-                if (chunk.Length > 0)
-                {
-                    beforeChunk?.Invoke();
-                    var result = await TranslateChunkAsync(session, chunk, source, target, cancellationToken).ConfigureAwait(false);
-                    translated.Append(result.Text);
-                    detected ??= result.DetectedLanguage;
-                }
-                translated.Append(separator);
-            }
-            return new(translated.ToString(), detected);
+            return await TranslationChunks.TranslateAsync(TranslationChunks.SplitText(text),
+                chunk => TranslateChunkAsync(session, chunk, source, target, cancellationToken),
+                beforeChunk, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         { throw new InvalidOperationException(UiText.T("必应网页翻译超时，请稍后重试。")); }

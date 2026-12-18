@@ -70,9 +70,7 @@ internal sealed class ResidentContext : ApplicationContext
 
     private void ApplyBindings(Dictionary<string, Keys> keys)
     {
-        if (_bindings.Count == keys.Count &&
-            keys.All(k => _bindings.TryGetValue(k.Key, out var value) && k.Value == value))
-            return;
+        if (HotkeyDefinitions.SameBindings(_bindings, keys)) return;
         _bindings = keys;
         _hotkeys.UnregisterAll();
         _errors.Clear();

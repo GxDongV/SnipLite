@@ -89,11 +89,7 @@ internal sealed class HotkeyHost : NativeWindow, IDisposable
 
     public void Dispose()
     {
-        foreach (var id in _handlers.Keys)
-            UnregisterHotKey(Handle, id);
-
-        _handlers.Clear();
-
+        UnregisterAll();
         if (Handle != IntPtr.Zero)
             DestroyHandle();
     }

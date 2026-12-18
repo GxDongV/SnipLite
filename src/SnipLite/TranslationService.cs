@@ -113,12 +113,8 @@ internal interface ITranslationProvider
 /// <summary>Google's public web endpoint, not the credentialed Cloud Translation API.</summary>
 internal sealed class GooglePublicTranslationProvider : ITranslationProvider
 {
-    private static readonly HttpClient SharedClient = new(new HttpClientHandler { AllowAutoRedirect = false })
-    {
-        Timeout = TimeSpan.FromSeconds(12), MaxResponseContentBufferSize = 1_048_576
-    };
     private readonly HttpClient _client;
-    public GooglePublicTranslationProvider(HttpClient? client = null) => _client = client ?? SharedClient;
+    public GooglePublicTranslationProvider(HttpClient? client = null) => _client = client ?? TranslationChunks.Client;
 
     public async Task<TranslationResult> TranslateAsync(string text, string source, string target, CancellationToken cancellationToken,
         Action? beforeChunk = null)
@@ -130,12 +126,8 @@ internal sealed class GooglePublicTranslationProvider : ITranslationProvider
         if (source == target) return new(text, source);
         try
         {
-            var translated = new StringBuilder();
-            string? detected = null;
-            foreach (var (chunk, separator) in TranslationChunks.SplitText(text))
+            return await TranslationChunks.TranslateAsync(TranslationChunks.SplitText(text), async chunk =>
             {
-                if (string.IsNullOrWhiteSpace(chunk)) { translated.Append(separator); continue; }
-                beforeChunk?.Invoke();
                 var url = "https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&ie=UTF-8&oe=UTF-8"
                     + $"&sl={Uri.EscapeDataString(source)}&tl={Uri.EscapeDataString(target)}&q={Uri.EscapeDataString(chunk)}";
                 using var response = await _client.GetAsync(url, cancellationToken).ConfigureAwait(false);
@@ -144,11 +136,8 @@ internal sealed class GooglePublicTranslationProvider : ITranslationProvider
                 if (!response.IsSuccessStatusCode)
                     throw new InvalidOperationException(UiText.T("翻译服务暂时不可用，请稍后重试。"));
                 var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                var result = ParseResponse(json);
-                translated.Append(result.Text).Append(separator);
-                detected ??= result.DetectedLanguage;
-            }
-            return new(translated.ToString(), detected);
+                return ParseResponse(json);
+            }, beforeChunk, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         { throw new InvalidOperationException(UiText.T("翻译请求超时，请检查网络后重试。")); }
@@ -176,6 +165,32 @@ internal sealed class GooglePublicTranslationProvider : ITranslationProvider
 
 internal static class TranslationChunks
 {
+    // Stateless providers can share a connection pool. Bing keeps a separate session.
+    internal static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+    {
+        Timeout = TimeSpan.FromSeconds(12), MaxResponseContentBufferSize = 1_048_576
+    };
+
+    internal static async Task<TranslationResult> TranslateAsync(IEnumerable<(string Text, string Separator)> chunks,
+        Func<string, Task<TranslationResult>> translate, Action? beforeChunk, CancellationToken token)
+    {
+        var translated = new StringBuilder();
+        string? detected = null;
+        foreach (var (chunk, separator) in chunks)
+        {
+            token.ThrowIfCancellationRequested();
+            if (chunk.Length > 0)
+            {
+                beforeChunk?.Invoke();
+                var result = await translate(chunk).ConfigureAwait(false);
+                translated.Append(result.Text);
+                detected ??= result.DetectedLanguage;
+            }
+            translated.Append(separator);
+        }
+        return new(translated.ToString(), detected);
+    }
+
     // Keep short paragraphs intact; split unusually long ones at whitespace and never inside a surrogate pair.
     internal static IEnumerable<(string Text, string Separator)> SplitText(string text, int chunkSize = 600)
     {

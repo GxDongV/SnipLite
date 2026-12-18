@@ -42,8 +42,8 @@ if (!(Get-Content "$projectRoot/src/SnipLite/EnhancedOcrModel.cs" -Raw).Contains
 $modelDir = Join-Path $cache 'Small-1.0.0'
 [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $ModelZip).Path, $modelDir, $true)
 
-& (Join-Path $PSScriptRoot 'publish.ps1') -SharedSingle -OutputRoot $buildRoot
-$installerDir = Join-Path $buildRoot 'publish\win-x64\shared-single'
+& (Join-Path $PSScriptRoot 'publish.ps1') -Launcher -OutputRoot $buildRoot
+$installerDir = Join-Path $buildRoot 'publish\win-x64\launcher'
 $setupArgs = @('/Q', "/DAppVersion=$version", "/DProjectRoot=$projectRoot", "/DPublishDir=$installerDir", "/DReleaseDir=$releaseDir")
 $script = Join-Path $projectRoot 'packaging\windows\SnipLite.iss'
 foreach ($item in Get-SnipLiteInstallers $version) {

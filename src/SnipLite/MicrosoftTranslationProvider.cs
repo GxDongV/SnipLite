@@ -11,12 +11,6 @@ internal sealed class MicrosoftTranslationProvider(
     private readonly Guid? _draftId = credentials is null ? null : Guid.NewGuid();
     public Guid ConfigurationId => _draftId ?? MicrosoftTranslatorCredentials.ConfigurationId;
 
-    private static readonly HttpClient SharedClient = new(new HttpClientHandler { AllowAutoRedirect = false })
-    {
-        Timeout = TimeSpan.FromSeconds(12),
-        MaxResponseContentBufferSize = 1_048_576
-    };
-
     public async Task<TranslationResult> TranslateAsync(string text, string source, string target, CancellationToken cancellationToken,
         Action? beforeChunk = null)
     {
@@ -33,21 +27,9 @@ internal sealed class MicrosoftTranslationProvider(
         var url = "https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&to="
             + Uri.EscapeDataString(ToMicrosoftCode(target));
         if (source != "auto") url += "&from=" + Uri.EscapeDataString(ToMicrosoftCode(source));
-        var translated = new StringBuilder();
-        string? detected = null;
-        foreach (var (chunk, separator) in TranslationChunks.SplitText(text, chunkSize: 10_000))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (chunk.Length > 0)
-            {
-                beforeChunk?.Invoke();
-                var result = await TranslateChunkAsync(url, chunk, source, settings, cancellationToken).ConfigureAwait(false);
-                translated.Append(result.Text);
-                detected ??= result.DetectedLanguage;
-            }
-            translated.Append(separator);
-        }
-        return new(translated.ToString(), detected);
+        return await TranslationChunks.TranslateAsync(TranslationChunks.SplitText(text, chunkSize: 10_000),
+            chunk => TranslateChunkAsync(url, chunk, source, settings, cancellationToken),
+            beforeChunk, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<TranslationResult> TranslateChunkAsync(string url, string text, string source,
@@ -62,7 +44,7 @@ internal sealed class MicrosoftTranslationProvider(
 
         try
         {
-            using var response = await (client ?? SharedClient).SendAsync(request, cancellationToken).ConfigureAwait(false);
+            using var response = await (client ?? TranslationChunks.Client).SendAsync(request, cancellationToken).ConfigureAwait(false);
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
                 throw new InvalidOperationException(UiText.T("微软翻译拒绝了请求，请检查密钥、资源区域和配额。"));
             if (response.StatusCode == HttpStatusCode.TooManyRequests)

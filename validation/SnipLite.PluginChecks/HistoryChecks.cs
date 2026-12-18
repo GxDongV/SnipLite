@@ -18,7 +18,7 @@ internal static partial class Program
         }
         Application.Idle += Run;
         Application.Run();
-        if (failure != null) throw failure;
+        if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
     }
 
     private static void CheckHistoryPage()
@@ -65,6 +65,27 @@ internal static partial class Program
                 "removal persists across process changes");
             reopened.Trim(0);
             Check(File.Exists(other) && new CaptureHistory(archivePath).Entries.Count == 0, "clear affects only owned files");
+            var bounds = new Rectangle(-60, 40, source.Width, source.Height);
+            disk.Add(source, bounds, 1);
+            using (var saved = disk.Entries.Single().Image()) AssertPixels(saved, source, source.Height);
+            var thumbnail = Services.DecodePng(disk.Entries.Single().OpenRead(), new Size(160, 120));
+            using (thumbnail.Image)
+            using (var expected = new Bitmap(source, 160, 90))
+            {
+                Check(thumbnail.Original == source.Size && thumbnail.Image.Size == expected.Size, "decoded thumbnail preserves aspect ratio");
+                AssertPixels(thumbnail.Image, expected, expected.Height);
+            }
+            var padded = new byte[png.Length + 128];
+            png.CopyTo(padded, 5);
+            var segment = new ArraySegment<byte>(padded, 5, png.Length);
+            disk.Add(source, bounds, 1, segment);
+            Check(disk.Entries.Single().Png.SequenceEqual(png), "write only the supplied PNG range");
+            var unavailable = new CaptureHistory(other); // Existing file blocks directory creation.
+            unavailable.Add(source, bounds, 1, segment);
+            padded[5] = 0;
+            Check(unavailable.Entries.Single().Png.SequenceEqual(png), "fallback keeps only the encoded bytes");
+            unavailable.Add(source, bounds, 1);
+            using (var saved = unavailable.Entries.Single().Image()) AssertPixels(saved, source, source.Height);
             var tracked = Path.Combine(folder, "test.png");
             var untouched = Path.Combine(folder, "other.png");
             var changed = Path.Combine(folder, "changed.png");
@@ -144,7 +165,7 @@ internal static partial class Program
             void SelectLastTwentyDays()
             {
                 ((Button)Find("historyRange")).PerformClick();
-                Application.DoEvents();
+                Until(() => Control.FromHandle(GetFocus()) is ListBox);
                 var picker = (ListBox)Control.FromHandle(GetFocus())!;
                 SendLanguageListMessage(picker.Handle, 0x0100, (IntPtr)Keys.Home, IntPtr.Zero);
                 for (var i = 0; i < 3; i++)

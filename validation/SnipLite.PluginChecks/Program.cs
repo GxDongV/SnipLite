@@ -118,6 +118,13 @@ internal static partial class Program
                 Console.WriteLine($"PASS: {_checks} screen capture color checks.");
                 return 0;
             }
+            if (args.Contains("--plugin-lifecycle"))
+            {
+                BundledPlugin();
+                PluginPackageLifecycle();
+                Console.WriteLine($"PASS: {_checks} bundled plugin and package checks.");
+                return 0;
+            }
             if (args.Contains("--bundled-scroll-smoke"))
             {
                 BundledScrollSmoke(args.Contains("--preview-hotkey"));
@@ -330,6 +337,12 @@ internal static partial class Program
                 CaptureHoverPaintDamage();
                 CaptureHoverSizeBadge();
                 Console.WriteLine($"PASS: {_checks} hover badge checks.");
+                return 0;
+            }
+            if (args.Contains("--smart-selection"))
+            {
+                CaptureAutomationCachesSiblingBounds();
+                Console.WriteLine($"PASS: {_checks} smart selection checks.");
                 return 0;
             }
             if (args.Contains("--ui-motion"))
@@ -4453,6 +4466,18 @@ internal static partial class Program
         }
         Recognize(page, "ocr", bar => bar.OcrMode && bar.OcrCopyVisible &&
             bar.MessageBounds.Contains(bar.ItemBounds("ocrtextcopy")));
+        using (var closing = host.CreatePreview(page))
+        {
+            closing.StartPosition = FormStartPosition.Manual;
+            closing.Location = new Point(-20000, -20000);
+            closing.Show();
+            var running = (Task)typeof(PluginImagePreview).GetMethod("RecognizeAsync", CaptureMembers)!.Invoke(closing, [true])!;
+            closing.Close();
+            var deadline = Environment.TickCount64 + 10000;
+            while (!running.IsCompleted && Environment.TickCount64 < deadline) { Application.DoEvents(); Thread.Sleep(5); }
+            Check(running.IsCompletedSuccessfully && page.Image.GetPixel(0, 0).ToArgb() == Color.White.ToArgb(),
+                "closing long-image OCR cancels tile reads and preserves the caller's image");
+        }
         using var blank = new PluginImage(new Bitmap(640, 420));
         Recognize(blank, "qr", bar => !bar.ResultCopyVisible && bar.Status.Length > 0);
     }
@@ -5580,7 +5605,7 @@ internal static partial class Program
             Path.Combine(directory, "plugins.json"), Path.Combine(directory, "plugins"));
         manager.DiscoverBundled(Path.Combine(directory, "bundled"));
         var command = manager.Commands.Single(command => command.Id == BundledScrollPlugin.CaptureCommand);
-        Check(manager.Records.Single().Loaded && manager.Records.Single().Bundled, "the host loads its embedded scrolling plugin");
+        Check(manager.Records.Single().Available && manager.Records.Single().Bundled, "the host exposes its embedded scrolling plugin");
 
         Exception? failure = null;
         var finished = false;
@@ -5718,17 +5743,40 @@ internal static partial class Program
         var legacy = Path.Combine(imports, "old-scroll");
         Directory.CreateDirectory(legacy);
         File.WriteAllText(Path.Combine(legacy, "plugin.json"), """{"id":"SNIPLITE.SCROLL-CAPTURE","version":"0.1.0"}""");
-        var host = new FakeHost();
+        var host = new FakeHost { CancelSelection = true };
         string extracted;
         using (var manager = new PluginManager(host, () => true, preferences))
         {
             manager.DiscoverBundled(cache);
             manager.Discover(imports);
             var bundled = manager.Records.Single();
-            Check(bundled.Bundled && bundled.Loaded && bundled.Enabled && bundled.Icon is not null,
-                "clean profile loads the bundled plugin, manifest and icon by default");
-            Check(manager.Commands.Single().Id == BundledScrollPlugin.Id + "/capture",
-                "legacy manual copy does not produce a second command or error row");
+            Check(bundled.Bundled && bundled.Available && !bundled.Loaded && bundled.Icon is not null,
+                "clean profile exposes the command without loading the assembly");
+            var command = manager.Commands.Single();
+            Check(command.Id == BundledScrollPlugin.CaptureCommand, "legacy manual copy does not duplicate the command");
+            const Keys binding = Keys.Control | Keys.Shift | Keys.F10;
+            manager.SetHotkey(command.Id, binding);
+            var bindings = new Dictionary<string, Keys>();
+            manager.SetEnabled(bundled, false);
+            manager.AddHotkeysTo(bindings);
+            Check(bindings.Count == 0, "disabled plugin keeps its shortcut out of global bindings");
+            manager.ExecuteAsync(command.Id).GetAwaiter().GetResult();
+            Check(manager.Commands.Count == 0 && !Directory.Exists(cache), "disabled command stays dormant");
+            manager.SetEnabled(bundled, true);
+            manager.AddHotkeysTo(bindings);
+            Check(bindings[command.Id] == binding, "reactivation restores the saved shortcut");
+            Check(!bundled.Loaded && !Directory.Exists(cache), "enabling the bundle does not touch the disk cache");
+            File.WriteAllText(cache, "block extraction");
+            try { command.Execute(default).GetAwaiter().GetResult(); throw new Exception("expected extraction error"); }
+            catch (IOException) { Check(!bundled.Loaded && manager.Commands.Single() == command, "failure keeps the command retryable"); }
+            File.Delete(cache);
+            manager.ExecuteAsync(command.Id).GetAwaiter().GetResult();
+            var active = manager.Commands.Single();
+            Check(bundled.Loaded && active.Title == command.Title && active.Id == command.Id && active.Icon == command.Icon,
+                "activation preserves all command metadata");
+            manager.ExecuteAsync(command.Id).GetAwaiter().GetResult();
+            Check(host.Selections == 2 && manager.Commands.Single() == active && !manager.IsRunning,
+                "second invocation reuses the active provider after cancellation");
             extracted = bundled.Directory;
             Check(BundledScrollPlugin.Prepare(cache) == extracted, "valid extracted bundle is reused");
             manager.SetEnabled(bundled, false);
@@ -5946,7 +5994,7 @@ internal static partial class Program
             using (var plugins = Open())
             {
                 var bundled = plugins.Records.Single();
-                Check(bundled.Bundled && bundled.Loaded, "the trial starts from the offline bundled plugin");
+                Check(bundled.Bundled && bundled.Available, "the trial starts from the offline bundled plugin");
                 plugins.SetHotkey(commandId, shortcut);
                 plugins.SetEnabled(bundled, false);
                 await plugins.InstallFromCatalogAsync(entry, CancellationToken.None);
@@ -6157,9 +6205,15 @@ internal static partial class Program
         public List<string> Messages { get; } = new();
         public int Previews;
         public Rectangle Selection = new(0, 0, 64, 100);
+        public bool CancelSelection;
+        public int Selections;
         public Action<Form>? OnStyleWindow;
         public Bitmap CaptureRegion(Rectangle bounds) => new(bounds.Width, bounds.Height);
-        public Task<Rectangle?> SelectRegionAsync(CancellationToken token) => Task.FromResult<Rectangle?>(Selection);
+        public Task<Rectangle?> SelectRegionAsync(CancellationToken token)
+        {
+            Selections++;
+            return Task.FromResult<Rectangle?>(CancelSelection ? null : Selection);
+        }
         public Task<PluginImage?> SelectImageAsync(CancellationToken token) => Task.FromResult<PluginImage?>(new(new Bitmap(64, 100)));
         public Task PreviewImageAsync(PluginImage image, CancellationToken token) { Previews++; return Task.CompletedTask; }
         public void StyleWindow(Form form) => OnStyleWindow?.Invoke(form);

@@ -1,9 +1,5 @@
-using System.ClientModel;
-using System.ClientModel.Primitives;
 using System.Net.Http;
-using Microsoft.Extensions.AI;
-using OpenAI;
-using ChatCompletionOptions = OpenAI.Chat.ChatCompletionOptions;
+using System.Text.Json;
 
 namespace SnipLite;
 
@@ -108,97 +104,89 @@ internal static class AiProviders
         Timeout = TimeSpan.FromSeconds(90), MaxResponseContentBufferSize = 8 * 1024 * 1024
     };
 
-    private static OpenAIClient Client(AiProvider provider, AiConnection config, HttpClient? transport)
+    private static async Task<JsonDocument> SendAsync(AiConnection config, HttpClient? transport,
+        string path, object? body, CancellationToken token)
     {
-        if (!provider.ValidServer(config)) throw new InvalidOperationException(AiProvider.SetupHint);
-        var options = new OpenAIClientOptions
+        using var request = new HttpRequestMessage(body == null ? HttpMethod.Get : HttpMethod.Post,
+            config.BaseUrl.TrimEnd('/') + path);
+        request.Headers.Authorization = new("Bearer", config.Key.Length == 0 ? "local" : config.Key);
+        if (body != null)
         {
-            Endpoint = new Uri(config.BaseUrl),
-            RetryPolicy = new ClientRetryPolicy(0),
-            Transport = new HttpClientPipelineTransport(transport ?? SharedClient),
-            NetworkTimeout = TimeSpan.FromSeconds(90)
-        };
-        // The SDK requires a nonempty credential even for unauthenticated loopback servers.
-        return new OpenAIClient(new ApiKeyCredential(config.Key.Length == 0 ? "local" : config.Key), options);
+            // Send a known content length for compatible servers without chunked request support.
+            request.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(body, AiPageTranslation.DataOptions));
+            request.Content.Headers.ContentType = new("application/json");
+        }
+        using var response = await (transport ?? SharedClient).SendAsync(request, token).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        return await JsonDocument.ParseAsync(stream, cancellationToken: token).ConfigureAwait(false);
     }
 
     internal static async Task<string[]> ListModelsAsync(AiProvider provider, AiConnection config, HttpClient? transport, CancellationToken token)
     {
-        var models = Client(provider, config, transport).GetOpenAIModelClient();
-        var result = await models.GetModelsAsync(token).ConfigureAwait(false);
-        return result.Value.Select(m => m.Id).Where(id => !string.IsNullOrWhiteSpace(id) && !id.Any(char.IsControl))
+        if (!provider.ValidServer(config)) throw new InvalidOperationException(AiProvider.SetupHint);
+        using var result = await SendAsync(config, transport, "/models", null, token).ConfigureAwait(false);
+        return result.RootElement.GetProperty("data").EnumerateArray().Select(m => m.GetProperty("id").GetString())
+            .OfType<string>().Where(id => !string.IsNullOrWhiteSpace(id) && !id.Any(char.IsControl))
             .Distinct(StringComparer.Ordinal).Order(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
-#pragma warning disable OPENAI001 // Responses SDK surface is experimental in OpenAI 2.14.
-    internal static IChatClient Connect(AiProvider provider, AiConnection config, HttpClient? transport)
+    internal static object Request(AiProvider provider, AiConnection config, string input, int count)
     {
         if (!provider.Valid(config)) throw new InvalidOperationException(AiProvider.SetupHint);
-        var client = Client(provider, config, transport);
-        return provider.UsesResponses(config)
-            ? client.GetResponsesClient().AsIChatClient(config.Model)
-            : client.GetChatClient(config.Model).AsIChatClient();
-    }
-
-    internal static ChatOptions Options(AiProvider provider, AiConnection config, string input, int count)
-    {
-        if (provider == DeepSeek) return DeepSeekOptions(input, count);
-        var options = new ChatOptions { ResponseFormat = Microsoft.Extensions.AI.ChatResponseFormat.Json };
-        if (provider.UsesResponses(config))
-            options.RawRepresentationFactory = _ => new OpenAI.Responses.CreateResponseOptions { StoredOutputEnabled = false };
-        if (provider.Kind == TranslationProviderKind.Ollama)
-            options.RawRepresentationFactory = _ => new ChatCompletionOptions { ReasoningEffortLevel = new("none") };
-        if (provider.UsesResponses(config) || provider.Kind is TranslationProviderKind.Claude or TranslationProviderKind.LMStudio or TranslationProviderKind.Ollama)
+        var messages = new[] { new { role = "system", content = AiPageTranslation.Prompt }, new { role = "user", content = input } };
+        var responses = provider.UsesResponses(config);
+        object format = new { type = "json_object" };
+        if (responses || provider.Kind is TranslationProviderKind.Claude or TranslationProviderKind.LMStudio or TranslationProviderKind.Ollama)
         {
             var ids = Enumerable.Range(1, count).Select(i => i.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToArray();
-            var schema = System.Text.Json.JsonSerializer.SerializeToElement(new
+            var schema = new
             {
                 type = "object", properties = ids.ToDictionary(id => id, _ => new { type = "string" }),
                 required = ids, additionalProperties = false
-            });
-            options.AdditionalProperties = new() { ["strict"] = true };
-            options.ResponseFormat = Microsoft.Extensions.AI.ChatResponseFormat.ForJsonSchema(schema, "translation");
+            };
+            const string name = "translation";
+            if (responses)
+                return new { model = config.Model, input = messages, store = false,
+                    text = new { format = new { type = "json_schema", name, strict = true, schema } } };
+            format = new { type = "json_schema", json_schema = new { name, strict = true, schema } };
         }
-        return options;
+
+        var body = new Dictionary<string, object> { ["model"] = config.Model, ["messages"] = messages, ["response_format"] = format };
+        if (provider.Kind == TranslationProviderKind.Ollama) body["reasoning_effort"] = "none";
+        if (provider == DeepSeek)
+        {
+            var budget = Math.Clamp(2L * System.Text.Encoding.UTF8.GetByteCount(input) + 16L * count, 1024, 384000);
+            if (input.Length / 4L + budget + 1024 > 1_000_000)
+                throw new InvalidOperationException(UiText.T("文本过长，请缩小选区。"));
+            body["thinking"] = new { type = "disabled" };
+            body["max_tokens"] = budget;
+        }
+        return body;
     }
 
-    internal static string Output(ChatResponse response, bool responses)
+    internal static async Task<string> CompleteAsync(AiConnection config, HttpClient? transport, bool responses,
+        object body, CancellationToken token)
     {
+        using var document = await SendAsync(config, transport, responses ? "/responses" : "/chat/completions",
+            body, token).ConfigureAwait(false);
+        var root = document.RootElement;
         if (responses)
         {
-            // Responses exposes completion on the envelope, not Chat's finish_reason.
-            if (response.RawRepresentation is not OpenAI.Responses.ResponseResult result) throw new System.Text.Json.JsonException();
-            if (result.Status == OpenAI.Responses.ResponseStatus.Incomplete) throw new InvalidDataException();
-            if (result.Status != OpenAI.Responses.ResponseStatus.Completed) throw new System.Text.Json.JsonException();
+            var status = root.GetProperty("status").GetString();
+            if (status == "incomplete") throw new InvalidDataException();
+            if (status != "completed") throw new JsonException();
+            var message = root.GetProperty("output").EnumerateArray().Single(item => item.GetProperty("type").GetString() == "message");
+            if (message.GetProperty("role").GetString() != "assistant") throw new JsonException();
+            return string.Concat(message.GetProperty("content").EnumerateArray().Select(part =>
+                part.GetProperty("type").GetString() == "output_text" ? part.GetProperty("text").GetString() : throw new JsonException()));
         }
-        else
-        {
-            if (response.FinishReason == ChatFinishReason.Length) throw new InvalidDataException();
-            if (response.FinishReason != ChatFinishReason.Stop) throw new System.Text.Json.JsonException();
-        }
-        var messages = response.Messages.Where(m => m.Role == ChatRole.Assistant && !string.IsNullOrWhiteSpace(m.Text)).ToArray();
-        if (messages.Length != 1 || !responses && response.Messages.Count != 1) throw new System.Text.Json.JsonException();
-        return messages[0].Text;
-    }
-#pragma warning restore OPENAI001
 
-    private static ChatOptions DeepSeekOptions(string input, int count)
-    {
-        var budget = Math.Clamp(2L * System.Text.Encoding.UTF8.GetByteCount(input) + 16L * count, 1024, 384000);
-        if (input.Length / 4L + budget + 1024 > 1_000_000)
-            throw new InvalidOperationException(UiText.T("文本过长，请缩小选区。"));
-        return new ChatOptions
-        {
-            ResponseFormat = Microsoft.Extensions.AI.ChatResponseFormat.Json,
-            RawRepresentationFactory = _ =>
-            {
-                var raw = new ChatCompletionOptions();
-#pragma warning disable SCME0001 // DeepSeek-specific SDK extension fields. Covered by DeepSeekChecks.
-                raw.Patch.Set("$.thinking"u8, BinaryData.FromString("""{"type":"disabled"}"""));
-                raw.Patch.Set("$.max_tokens"u8, (int)budget);
-#pragma warning restore SCME0001
-                return raw;
-            }
-        };
+        var choice = root.GetProperty("choices").EnumerateArray().Single();
+        var reason = choice.GetProperty("finish_reason").GetString();
+        if (reason == "length") throw new InvalidDataException();
+        var reply = choice.GetProperty("message");
+        if (reason != "stop" || reply.GetProperty("role").GetString() != "assistant") throw new JsonException();
+        return reply.GetProperty("content").GetString() ?? throw new JsonException();
     }
 }

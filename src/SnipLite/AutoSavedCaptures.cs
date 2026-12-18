@@ -55,15 +55,18 @@ internal sealed class AutoSavedCaptures(string indexDirectory)
             .OrderByDescending(e => e.SavedAt).ToArray();
     }
 
-    internal static Bitmap Load(string folder, Entry entry)
+    internal static Stream OpenRead(string folder, Entry entry)
     {
         var file = new FileInfo(Path.Combine(folder, entry.Name));
         if (!IsPngName(entry.Name) || !Matches(file, entry)) throw new IOException(UiText.T("文件已更改或移除"));
-        using var stream = file.OpenRead();
-        if (Convert.ToHexString(SHA256.HashData(stream)) != entry.Hash) throw new IOException(UiText.T("文件已更改或移除"));
-        stream.Position = 0;
-        using var image = new Bitmap(stream);
-        return new Bitmap(image);
+        var stream = file.OpenRead();
+        try
+        {
+            if (Convert.ToHexString(SHA256.HashData(stream)) != entry.Hash) throw new IOException(UiText.T("文件已更改或移除"));
+            stream.Position = 0;
+            return stream;
+        }
+        catch { stream.Dispose(); throw; }
     }
 
     // Hide the history row without losing the file's original retention policy.

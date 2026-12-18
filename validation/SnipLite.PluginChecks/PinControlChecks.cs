@@ -52,7 +52,9 @@ internal static partial class Program
             copied++;
         });
         host.ScreenshotRequested += () => screenshot++;
-        using var pin = new PinForm(new Bitmap(480, 300), settings: settings, previewHost: host);
+        var area = Screen.PrimaryScreen!.WorkingArea;
+        var center = new Point(area.Left + area.Width / 2, area.Top + area.Height / 2);
+        using var pin = new PinForm(new Bitmap(480, 300), center, settings: settings, previewHost: host);
         using (var g = Graphics.FromImage(pin.Image)) g.Clear(Color.SteelBlue);
         pin.Show();
         Application.DoEvents();
@@ -70,7 +72,7 @@ internal static partial class Program
         typeof(PinForm).GetMethod("ResizePin", CaptureMembers)!.Invoke(pin,
             [pin.PointToScreen(grip) + new Size(96, 60)]);
         MouseAt(pin, "OnMouseUp", grip);
-        Check(pin.Size == new Size(576, 360) && pin.Location == start.Location, "grip scales at fixed origin");
+        Check(pin.Size == new Size(576, 360) && pin.Location == start.Location, $"grip scales at fixed origin: {start} -> {pin.Bounds}");
         var before = pin.HistoryPng;
         var old = pin.Image;
         void Edit()

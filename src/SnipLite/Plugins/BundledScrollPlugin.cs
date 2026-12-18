@@ -17,19 +17,31 @@ internal static class BundledScrollPlugin
         ("icon.png", "assets/scroll-capture.png")
     ];
 
+    private static Stream Open(string resource) =>
+        typeof(BundledScrollPlugin).Assembly.GetManifestResourceStream(ResourcePrefix + resource)
+        ?? throw new InvalidDataException($"Missing bundled plugin resource: {resource}");
+
+    internal static PluginManifest Manifest()
+    {
+        using var reader = new StreamReader(Open("plugin.json"));
+        return PluginManifest.Parse(reader.ReadToEnd());
+    }
+
+    internal static Bitmap Icon()
+    {
+        using var stream = Open("icon.png");
+        return PluginIcon.Load(stream);
+    }
+
     internal static string Prepare(string cacheRoot)
     {
         using var fingerprint = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var files = Files.Select(file =>
         {
-            using var source = typeof(BundledScrollPlugin).Assembly.GetManifestResourceStream(ResourcePrefix + file.Resource)
-                ?? throw new InvalidDataException($"Missing bundled plugin resource: {file.Resource}");
-            using var buffer = new MemoryStream();
-            source.CopyTo(buffer);
-            var bytes = buffer.ToArray();
-            var hash = SHA256.HashData(bytes);
+            using var source = Open(file.Resource);
+            var hash = SHA256.HashData(source);
             fingerprint.AppendData(hash);
-            return (file.Path, Bytes: bytes, Hash: hash);
+            return (file.Path, file.Resource, source.Length, Hash: hash);
         }).ToArray();
 
         Directory.CreateDirectory(cacheRoot);
@@ -38,7 +50,7 @@ internal static class BundledScrollPlugin
         bool Matches(string directory) => files.All(file =>
         {
             var path = Path.Combine(directory, file.Path);
-            if (!File.Exists(path) || new FileInfo(path).Length != file.Bytes.Length) return false;
+            if (!File.Exists(path) || new FileInfo(path).Length != file.Length) return false;
             using var existing = File.OpenRead(path);
             return SHA256.HashData(existing).AsSpan().SequenceEqual(file.Hash);
         });
@@ -58,7 +70,9 @@ internal static class BundledScrollPlugin
             {
                 var path = Path.Combine(staging, file.Path);
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                File.WriteAllBytes(path, file.Bytes);
+                using var source = Open(file.Resource);
+                using var output = File.Create(path);
+                source.CopyTo(output);
             }
             try { Directory.Move(staging, destination); }
             catch (IOException) when (Matches(destination)) { }

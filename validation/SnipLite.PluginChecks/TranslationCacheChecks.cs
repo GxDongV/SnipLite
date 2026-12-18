@@ -6,7 +6,14 @@ internal static partial class Program
 {
     private static void TranslationCacheChecks(bool checkLifetime)
     {
-        // Use the real SDK and a terminal mock handler. No DNS, account or real credentials.
+        var chunks = 0;
+        var joined = TranslationChunks.TranslateAsync([("first", "  "), ("", "\r\n"), ("second", "!")],
+            text => Task.FromResult(new TranslationResult(text, text == "first" ? "en" : "fr")),
+            () => chunks++, default).GetAwaiter().GetResult();
+        Check(chunks == 2 && joined == new TranslationResult("first  \r\nsecond!", "en"),
+            "ordinary providers preserve separators, count nonempty chunks and keep the first detected language");
+
+        // Exercise the HTTP transport with a mock handler. No DNS, account or real credentials.
         using var stub = new DeepSeekStub { Hold = true };
         using var http = new HttpClient(stub);
         var provider = new AiTranslationProvider(AiProviders.DeepSeek, http,

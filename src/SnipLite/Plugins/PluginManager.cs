@@ -5,7 +5,7 @@ namespace SnipLite.Plugins;
 
 internal sealed class PluginRecord(string directory, bool bundled = false)
 {
-    public string Directory { get; } = directory;
+    public string Directory { get; set; } = directory;
     public bool Bundled { get; } = bundled;
     public bool RestartPending { get; set; }
     public string? PendingVersion { get; set; }
@@ -13,11 +13,12 @@ internal sealed class PluginRecord(string directory, bool bundled = false)
     public bool IsScrollCapture => string.Equals(Manifest?.Id, BundledScrollPlugin.Id, StringComparison.OrdinalIgnoreCase);
     public bool Enabled { get; set; }
     public bool Loaded { get; set; }
+    public bool Available => Enabled && (Loaded || Bundled);
     public IPluginSettings? Settings { get; set; }
     public string Error { get; set; } = "";
     public Bitmap? Icon { get; set; }
     public string Name => IsScrollCapture ? UiText.T("长截图") : Manifest?.Name ?? Path.GetFileName(Directory);
-    public string Status => RestartPending ? UiText.T("重启后生效") : Error.Length > 0 ? Error : Enabled && Loaded
+    public string Status => RestartPending ? UiText.T("重启后生效") : Error.Length > 0 ? Error : Available
         ? UiText.T("已加载") : UiText.T("已停用");
 }
 
@@ -61,7 +62,16 @@ internal sealed class PluginManager : IDisposable
     public IReadOnlyList<(string Id, IImageProcessor Processor)> Processors => _processors.Where(c => IsEnabled(c.Id)).ToArray();
     public IReadOnlyList<(string Id, IOutputProvider Provider)> Outputs => _outputs.Where(c => IsEnabled(c.Id)).ToArray();
     private string? _runningCommand;
-    private bool IsEnabled(string command) => Records.Any(r => r.Enabled && r.Loaded && command.StartsWith(r.Manifest!.Id + "/", StringComparison.Ordinal));
+    private bool IsEnabled(string command)
+    {
+        var separator = command.IndexOf('/');
+        if (separator < 0) return false;
+        var pluginId = command.AsSpan(0, separator);
+        foreach (var record in Records)
+            if (record.Available && pluginId.SequenceEqual(record.Manifest!.Id)) return true;
+        return false;
+    }
+
     public bool IsRunning => _execution is not null;
     internal bool BlocksScreenshots { get; private set; }
     public Task WhenIdle => _idle?.Task ?? Task.CompletedTask;
@@ -95,7 +105,7 @@ internal sealed class PluginManager : IDisposable
         foreach (var directory in directories)
         {
             if (!Path.GetFileName(directory).StartsWith('.') && File.Exists(Path.Combine(directory, "plugin.json")))
-                DiscoverPlugin(directory, false);
+                DiscoverPlugin(directory);
         }
     }
 
@@ -106,23 +116,58 @@ internal sealed class PluginManager : IDisposable
             var suppliedDirectory = ManagedDirectory(BundledScrollPlugin.Id);
             if (_preferences.BundledScrollCaptureRemoved)
             {
-                if (suppliedDirectory is not null) DiscoverPlugin(suppliedDirectory, false);
+                if (suppliedDirectory is not null) DiscoverPlugin(suppliedDirectory);
                 return;
             }
 
-            var bundledDirectory = BundledScrollPlugin.Prepare(cacheRoot);
-            var bundled = PluginManifest.Read(Path.Combine(bundledDirectory, "plugin.json"));
+            if (Find(BundledScrollPlugin.Id) is not null) return;
+            var bundled = BundledScrollPlugin.Manifest();
             var supplied = suppliedDirectory is null ? null : ReadInstalled(suppliedDirectory, bundled.Id);
             if (supplied is not null && CompareVersions(supplied.Version, bundled.Version) > 0)
             {
-                var record = DiscoverPlugin(suppliedDirectory!, false, enabledByDefault: true);
+                var record = DiscoverPlugin(suppliedDirectory!, enabledByDefault: true);
                 if (record?.Error.Length == 0) return;
                 if (record is not null) Records.Remove(record);
                 record?.Icon?.Dispose();
             }
-            DiscoverPlugin(bundledDirectory, true);
+            // This host-owned command is known without extracting or running the plugin.
+            var entry = new PluginRecord(cacheRoot, bundled: true)
+            {
+                Manifest = bundled, Icon = BundledScrollPlugin.Icon(),
+                Enabled = !_preferences.DisabledPlugins.Contains(bundled.Id)
+            };
+            Records.Add(entry);
+            _commands.Add(new(BundledScrollPlugin.CaptureCommand, new("Scrolling screenshot…", "长截图…", "捲動截圖…"),
+                token => ActivateBundled(entry, cacheRoot).Execute(token), entry.Icon));
         }
-        catch (Exception ex) { _host.Log("Cannot extract the bundled scrolling screenshot plugin.", ex); }
+        catch (Exception ex) { _host.Log("Cannot read the bundled scrolling screenshot plugin.", ex); }
+    }
+
+    // Swap the placeholder in place so menu order and previously captured delegates stay valid.
+    private RegisteredPluginCommand ActivateBundled(PluginRecord entry, string cacheRoot)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var index = _commands.FindIndex(c => c.Id == BundledScrollPlugin.CaptureCommand);
+        if (entry.Loaded) return _commands[index];
+        var directory = BundledScrollPlugin.Prepare(cacheRoot);
+        PluginManifest.Validate(entry.Manifest!, Path.Combine(directory, "plugin.json"));
+        var placeholder = _commands[index];
+        _commands.RemoveAt(index);
+        try
+        {
+            entry.Directory = directory;
+            Load(entry);
+        }
+        catch
+        {
+            entry.Directory = cacheRoot;
+            _commands.Insert(index, placeholder);
+            throw;
+        }
+        var command = _commands[^1];
+        _commands.RemoveAt(_commands.Count - 1);
+        _commands.Insert(index, command);
+        return command;
     }
 
     // Run once at startup, after the built-in plugin has had a chance to select
@@ -135,17 +180,17 @@ internal sealed class PluginManager : IDisposable
             var directory = ManagedDirectory(id);
             if (id.Equals(BundledScrollPlugin.Id, StringComparison.OrdinalIgnoreCase)) continue;
             if (directory is not null)
-                DiscoverPlugin(directory, false);
+                DiscoverPlugin(directory);
         }
         Discover(_userDirectory);
         CleanRetiredPackages();
     }
 
-    private PluginRecord? DiscoverPlugin(string directory, bool bundled, bool enabledByDefault = false)
+    private PluginRecord? DiscoverPlugin(string directory, bool enabledByDefault = false)
     {
         var loaded = Records.FirstOrDefault(record => record.Directory.Equals(directory, StringComparison.OrdinalIgnoreCase));
         if (loaded is not null) return loaded;
-        var record = new PluginRecord(directory, bundled);
+        var record = new PluginRecord(directory);
         try
         {
             // Consult the manifest identity before validating files or compatibility.
@@ -154,9 +199,9 @@ internal sealed class PluginManager : IDisposable
             var manifest = PluginManifest.ReadIdentity(manifestPath);
             var existing = Records.FirstOrDefault(candidate => string.Equals(candidate.Manifest?.Id, manifest.Id, StringComparison.OrdinalIgnoreCase));
             if (existing?.Bundled == true) return null;
-            if (!bundled && _preferences.InstalledPackages.ContainsKey(manifest.Id)
+            if (_preferences.InstalledPackages.ContainsKey(manifest.Id)
                 && !string.Equals(directory, ManagedDirectory(manifest.Id), StringComparison.OrdinalIgnoreCase)) return null;
-            if (!bundled && directory.StartsWith(Path.Combine(_userDirectory, ".packages") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            if (directory.StartsWith(Path.Combine(_userDirectory, ".packages") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
                 && !string.Equals(directory, ManagedDirectory(manifest.Id), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Installed package ID differs from its recorded ID.");
             if (PluginManifest.ValidId(manifest.Id)) record.Manifest = manifest;
@@ -165,7 +210,7 @@ internal sealed class PluginManager : IDisposable
             try { record.Icon = PluginIcon.Load(directory, manifest.Icon); }
             catch (Exception ex) { _host.Log("Cannot read plugin icon: " + directory, ex); }
             record.Enabled = !_preferences.DisabledPlugins.Contains(manifest.Id)
-                && (bundled || enabledByDefault || _preferences.EnabledUserPlugins.Contains(manifest.Id));
+                && (enabledByDefault || _preferences.EnabledUserPlugins.Contains(manifest.Id));
             if (record.Enabled) Load(record);
         }
         catch (Exception ex) { record.Error = ex.GetBaseException().Message; _host.Log("Cannot load plugin: " + directory, ex); }
@@ -221,7 +266,7 @@ internal sealed class PluginManager : IDisposable
             record.PendingVersion = manifest.Version;
             record.RestartPending = true;
         }
-        else DiscoverPlugin(destination, false);
+        else DiscoverPlugin(destination);
         Changed?.Invoke();
         return destination;
     }
@@ -371,7 +416,10 @@ internal sealed class PluginManager : IDisposable
             var type = assembly.GetType(manifest.EntryType, throwOnError: true)!;
             plugin = Activator.CreateInstance(type) as IPlugin ?? throw new InvalidDataException("Entry type must implement IPlugin.");
             context = new Context(this, manifest.Id, record.Icon);
+            var previousCount = _commands.Count;
             plugin.Initialize(context);
+            if (record.Bundled && (_commands.Count != previousCount + 1 || _commands[^1].Id != BundledScrollPlugin.CaptureCommand))
+                throw new InvalidDataException("Unexpected bundled capture command.");
             record.Settings = plugin as IPluginSettings;
             _contexts.Add(context); _loaded.Add((plugin, loader)); record.Loaded = true;
         }
@@ -384,6 +432,15 @@ internal sealed class PluginManager : IDisposable
     }
 
     public Keys Hotkey(string id) => _preferences.Hotkeys.GetValueOrDefault(id);
+
+    internal void AddHotkeysTo(Dictionary<string, Keys> bindings)
+    {
+        foreach (var command in _commands)
+        {
+            var key = Hotkey(command.Id);
+            if (key != Keys.None && IsEnabled(command.Id)) bindings.Add(command.Id, key);
+        }
+    }
 
     public void SetHotkey(string id, Keys value)
     {
@@ -404,7 +461,7 @@ internal sealed class PluginManager : IDisposable
             if (value) { _preferences.DisabledPlugins.Remove(id); _preferences.EnabledUserPlugins.Add(id); }
             else { _preferences.DisabledPlugins.Add(id); _preferences.EnabledUserPlugins.Remove(id); }
         }
-        if (enabled && !record.Loaded) Load(record);
+        if (enabled && !record.Loaded && !record.Bundled) Load(record);
         Set(enabled);
         try { Save(); } catch { Set(previous); throw; }
         record.Enabled = enabled;
@@ -441,8 +498,8 @@ internal sealed class PluginManager : IDisposable
     public async Task ExecuteAsync(string id, IScreenshotPluginSession? screenshot = null)
     {
         if (_disposed || IsRunning || (screenshot is null && !_canStart())) return;
-        var command = Commands.FirstOrDefault(c => c.Id == id);
-        if (command is null) return;
+        var command = _commands.Find(c => c.Id == id);
+        if (command is null || !IsEnabled(id)) return;
         using var execution = new CancellationTokenSource();
         _execution = execution;
         _runningCommand = id;
@@ -483,7 +540,7 @@ internal sealed class PluginManager : IDisposable
             try { plugin.Dispose(); } catch (Exception ex) { _host.Log("Plugin disposal failed.", ex); }
             loader.Unload();
         }
-        _contexts.Clear(); _loaded.Clear();
+        _contexts.Clear(); _loaded.Clear(); _commands.Clear();
         foreach (var record in Records) { record.Icon?.Dispose(); record.Icon = null; record.Settings = null; }
     }
 

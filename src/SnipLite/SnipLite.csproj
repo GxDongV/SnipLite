@@ -15,7 +15,8 @@
     <ApplicationIcon>../../logo/SnipLite.ico</ApplicationIcon>
     <AssemblyName>SnipLite</AssemblyName>
     <RootNamespace>SnipLite</RootNamespace>
-    <Version>0.4.3</Version>
+    <Version>0.4.4</Version>
+    <DefineConstants Condition="'$(SnipLiteLauncher)' == 'true'">$(DefineConstants);SNIPLITE_LAUNCHER</DefineConstants>
     <Description>A Windows screenshot and pinning tool with local OCR and barcode recognition.</Description>
     <PackageLicenseExpression>MPL-2.0</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/GxDongV/SnipLite</RepositoryUrl>
@@ -38,11 +39,10 @@
     <EmbeddedResource Include="AiTranslationPrompt.txt" LogicalName="SnipLite.AiTranslationPrompt.txt" />
     <EmbeddedResource Include="Assets/PaperFold.wav" LogicalName="SnipLite.PaperFold.wav" />
     <EmbeddedResource Include="Assets/ControlIcons.png" LogicalName="SnipLite.ControlIcons.png" />
-    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="10.11.1" />
     <PackageReference Include="Sdcb.SimdPaddleOCR" Version="2.0.0" />
     <PackageReference Include="Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny" Version="1.0.1" />
     <PackageReference Include="ZXing.Net.Bindings.Windows.Compatibility" Version="0.16.17" />
-    <PackageReference Include="Interop.UIAutomationClient" Version="10.19041.0" />
+    <PackageReference Include="Interop.UIAutomationClient" Version="10.19041.0" ExcludeAssets="build;runtime" />
     <EmbeddedResource Include="../../LICENSE" LogicalName="SnipLite.Notices.LICENSE" />
     <EmbeddedResource Include="../../LICENSE-MIT" LogicalName="SnipLite.Notices.LICENSE-MIT" />
     <EmbeddedResource Include="../../NOTICE" LogicalName="SnipLite.Notices.NOTICE" />
@@ -52,6 +52,24 @@
       <LogicalName>SnipLite.Notices.%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
   </ItemGroup>
+
+  <!-- Both apphosts load the same managed payload. Keep the regular apphost CET-compatible. -->
+  <Target Name="PublishCompatibilityHost" AfterTargets="Publish" Condition="'$(SnipLiteLauncher)' == 'true'">
+    <Error Condition="'$(RuntimeIdentifier)' != 'win-x64' or '$(PublishSingleFile)' == 'true' or '$(CetCompat)' == 'false'"
+           Text="The launcher requires a standard win-x64 directory publish." />
+    <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)"
+                   AppHostDestinationPath="$(PublishDir)SnipLite.Compat.exe"
+                   AppBinaryName="$(AssemblyName)$(TargetExt)"
+                   IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
+                   WindowsGraphicalUserInterface="true" DisableCetCompat="true" />
+  </Target>
+
+  <!-- Ship only the COM types used by smart selection. NuGet still resolves the reference assembly. -->
+  <Target Name="EmbedAutomationTypes" AfterTargets="ResolveReferences" BeforeTargets="FindReferenceAssembliesForReferences">
+    <ItemGroup>
+      <ReferencePath Condition="'%(ReferencePath.NuGetPackageId)' == 'Interop.UIAutomationClient'" EmbedInteropTypes="true" />
+    </ItemGroup>
+  </Target>
 
   <Target Name="CollectBundledPlugins" BeforeTargets="AssignTargetPaths" DependsOnTargets="ResolveProjectReferences">
     <MSBuild Projects="../SnipLite.ScrollCapture/SnipLite.ScrollCapture.csproj" Targets="GetTargetPath"

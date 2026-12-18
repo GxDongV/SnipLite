@@ -24,8 +24,7 @@ internal sealed class TrayContext : ApplicationContext
     private CaptureForm? _overlay;
     private PreferencesForm? _prefs;
     private bool _editingHotkey;
-    private string _hotkeySignature = "";
-    private string _menuSignature = "";
+    private Dictionary<string, Keys>? _sentBindings;
     private uint? _lastPasteSequence;
 
     private readonly CoreLink _link;
@@ -40,14 +39,13 @@ internal sealed class TrayContext : ApplicationContext
         _link = link;
         _settings = AppSettings.Load();
         Localization.LanguageService.Configure(_settings.DisplayLanguage);
-        _pluginHost = new PluginHostServices(_settings, (image, pin) => HandleResult(new CaptureResult
+        // The preview owns its composite until the callback returns. Only a pin outlives it.
+        _pluginHost = new PluginHostServices(_settings, (image, pin) => OutputResult(new CaptureResult
         {
-            Image = image.Image.PixelFormat == System.Drawing.Imaging.PixelFormat.Format32bppArgb
-                ? image.Image.Clone(new Rectangle(Point.Empty, image.Image.Size), image.Image.PixelFormat)
-                : new Bitmap(image.Image),
+            Image = pin ? (Bitmap)image.Image.Clone() : image.Image,
             Bounds = image.SourceBounds ?? new Rectangle(Point.Empty, image.Image.Size),
             Action = pin ? CaptureAction.Pin : CaptureAction.Copy
-        }));
+        }, ownsImage: pin));
         _plugins = new PluginManager(_pluginHost, () => !_exiting && _overlay is not { IsDisposed: false, Visible: true });
         _pluginHost.ScreenshotRequested += () =>
         {
@@ -123,11 +121,9 @@ internal sealed class TrayContext : ApplicationContext
                 EnsureHistory();
                 var position = message.Value?.Split(',') is [var sx, var sy] &&
                     int.TryParse(sx, out int x) && int.TryParse(sy, out int y) ? new Point(x, y) : Cursor.Position;
-                if (_menu is { } menu)
-                {
-                    menu.ShowAt(position);
-                    if (menu.Visible) Win32.SetForegroundWindow(menu.Handle);
-                }
+                var menu = _menu ??= BuildMenu();
+                menu.ShowAt(position);
+                if (menu.Visible) Win32.SetForegroundWindow(menu.Handle);
                 break;
             case "image": OpenImage(message.Value!); break;
             case "prefs":
@@ -283,8 +279,8 @@ internal sealed class TrayContext : ApplicationContext
         _prefs.AdministratorRestartReady += Exit;
         _prefs.Applied += ApplySettings;
         _prefs.HotkeyAvailable = (_keyProbe ??= new HotkeyHost()).CanRegister;
-        _prefs.HotkeyEditing += editing => { _editingHotkey = editing; _hotkeySignature = ""; ApplyHotkeys(); };
-        _prefs.FormClosed += (_, _) => { _prefs = null; _editingHotkey = false; _hotkeySignature = ""; ApplyHotkeys(); };
+        _prefs.HotkeyEditing += SetHotkeyEditing;
+        _prefs.FormClosed += (_, _) => { _prefs = null; SetHotkeyEditing(false); };
         _prefs.Disposed += (_, _) => ScheduleCleanup();
         _prefs.Show();
     }
@@ -295,47 +291,46 @@ internal sealed class TrayContext : ApplicationContext
         Localization.LanguageService.Configure(_settings.DisplayLanguage);
         Toast.Notifications = _settings.ShowToast; AppLog.Level = _settings.LogLevel;
         if (notifyCore) _link.Send(new("settings"));
-        var visibility = System.Text.Json.JsonSerializer.Serialize(_settings.TrayMenuVisibility);
-        var signature = $"{_settings.EnhancedTrayMenu}|{visibility}|{Localization.LanguageService.CurrentLanguage}|"
-            + $"{_settings.InterfaceFont}|{_settings.InterfaceFontSize}|"
-            + string.Join(',', HotkeyDefinitions.Items.Select(item => typeof(AppSettings).GetProperty(item.Name)!.GetValue(_settings)));
-        if (_menuSignature != signature)
+        // Build only on opening, using the latest settings, language and plugin commands.
+        if (_menu is { } oldMenu)
         {
-            var oldMenu = _menu; _menu = BuildMenu(); _menuSignature = signature;
-            // Wait until ToolStrip's closing stack has unwound before disposal.
-            if (oldMenu is not null) SynchronizationContext.Current?.Post(_ => oldMenu.Dispose(), null);
+            _menu = null;
+            SynchronizationContext.Current!.Post(_ => oldMenu.Dispose(), null);
         }
         _history.Trim(_settings.HistoryImageLimit);
         PinForm.TrimHistory(_settings.PinHistoryLimit);
         PinForm.ApplySettingsToAll(); _overlay?.Invalidate(); ApplyHotkeys();
     }
+
+    private void SetHotkeyEditing(bool editing)
+    {
+        _editingHotkey = editing;
+        _sentBindings = null;
+        ApplyHotkeys();
+    }
+
     private void ApplyHotkeys()
     {
-        var signature = $"{_settings.HotkeysEnabled}|{_editingHotkey}|" + string.Join(',', HotkeyDefinitions.Items.Select(item => typeof(AppSettings).GetProperty(item.Name)!.GetValue(_settings)))
-            + "|" + string.Join(',', _plugins.Commands.Select(c => $"{c.Id}:{_plugins.Hotkey(c.Id)}"));
-        if (signature == _hotkeySignature) return;
-        _hotkeySignature = signature;
-        var keys = HotkeyDefinitions.GlobalBindings(_settings);
-        if (_settings.HotkeysEnabled)
-            foreach (var command in _plugins.Commands)
-            {
-                var key = _plugins.Hotkey(command.Id);
-                if (key != Keys.None) keys.Add(command.Id, key);
-            }
-        if (_editingHotkey) keys.Clear();
+        var keys = _editingHotkey ? [] : HotkeyDefinitions.GlobalBindings(_settings);
+        if (!_editingHotkey && _settings.HotkeysEnabled) _plugins.AddHotkeysTo(keys);
+        if (HotkeyDefinitions.SameBindings(_sentBindings, keys)) return;
+        // CoreLink may still be serializing the previous snapshot. Never mutate it.
+        _sentBindings = keys;
         _link.Send(new("keys", Bindings: keys));
     }
 
     internal static string TrayTip(AppSettings settings)
     {
-        var tip = Localization.LanguageService.Format("SnipLite {0} | {1} 截图 | {2} 贴图", AppInfo.Version,
+        // Use the resource ID directly so the resident process can skip the source catalog.
+        var tip = string.Format(Localization.LanguageService.Get("ui.3c19968ace8a"), AppInfo.Version,
             HotkeyDefinitions.Format(settings.CaptureHotkey), HotkeyDefinitions.Format(settings.PinHotkey));
         return tip[..Math.Min(tip.Length, 63)];
     }
 
     private void PluginsChanged()
     {
-        _menuSignature = _hotkeySignature = ""; ApplySettings();
+        _sentBindings = null;
+        ApplySettings();
     }
     private void CustomCapture()
     {
@@ -380,7 +375,7 @@ internal sealed class TrayContext : ApplicationContext
             overlay.SavedAs += (image, bounds) =>
             {
                 EnsureHistory();
-                RecordCapture(image, bounds, null);
+                RecordCapture(image, bounds, default);
                 _prefs?.RefreshCaptureHistory();
             };
             overlay.FormClosed += (_, _) => { if (ReferenceEquals(_overlay, overlay)) _overlay = null; };
@@ -389,27 +384,28 @@ internal sealed class TrayContext : ApplicationContext
         }
         catch (Exception ex) { _overlay?.Dispose(); _overlay = null; Program.Report(ex); }
     }
-    private void RecordCapture(Bitmap image, Rectangle bounds, byte[]? encoded)
+    private void RecordCapture(Bitmap image, Rectangle bounds, ArraySegment<byte> encoded)
     {
         try { _history.Add(image, bounds, _settings.HistoryImageLimit, encoded); }
         catch (Exception ex) { AppLog.Write("截屏历史记录失败", ex); }
     }
 
-    private bool HandleResult(CaptureResult result)
+    private bool HandleResult(CaptureResult result) => OutputResult(result, ownsImage: true);
+
+    private bool OutputResult(CaptureResult result, bool ownsImage)
     {
-        var transferred = false;
         try
         {
             EnsureHistory();
             string message;
             var copied = false;
-            byte[]? encoded = null;
+            ArraySegment<byte> encoded = default;
             try
             {
                 if (result.Action == CaptureAction.Pin)
                 {
-                    encoded = PinImage(result.Image, result.Bounds);
-                    transferred = true;
+                    encoded = PinImage(result.Image, result.Bounds) ?? [];
+                    ownsImage = false;
                     message = UiText.T("贴图");
                 }
                 else if (result.Action == CaptureAction.QuickSave)
@@ -419,8 +415,7 @@ internal sealed class TrayContext : ApplicationContext
                 }
                 else if (result.Action == CaptureAction.Copy)
                 {
-                    encoded = Services.CopyImageCore(result.Image, _settings.CaptureBitmapClipboard, _settings,
-                        keepPng: !_settings.AutoSave && _settings.HistoryImageLimit > 0);
+                    encoded = Services.CopyImageCore(result.Image, _settings.CaptureBitmapClipboard, _settings);
                     copied = true;
                     message = Localization.LanguageService.Format("已复制  {0} × {1}", result.Image.Width, result.Image.Height);
                 }
@@ -457,7 +452,7 @@ internal sealed class TrayContext : ApplicationContext
             if (copied || result.Action == CaptureAction.QuickSave && _settings.QuickSaveToast) Toast.Show(message);
             return true;
         }
-        finally { if (!transferred) result.Image.Dispose(); }
+        finally { if (ownsImage) result.Image.Dispose(); }
     }
     private byte[]? PinImage(Bitmap image, Rectangle? bounds = null, bool stagger = false)
     {
@@ -505,7 +500,7 @@ internal sealed class TrayContext : ApplicationContext
     private void Restart(int preferencesTab = -1)
     {
         var arguments = preferencesTab < 0 ? "--wait-for-instance" : $"--wait-for-instance --prefs:{preferencesTab}";
-        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Application.ExecutablePath) { Arguments = arguments, UseShellExecute = true });
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(AppInfo.LauncherPath) { Arguments = arguments, UseShellExecute = true });
         Exit();
     }
     private void Exit() => _link.Send(new("quit"));

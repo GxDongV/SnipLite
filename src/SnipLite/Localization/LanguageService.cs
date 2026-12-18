@@ -15,7 +15,7 @@ internal static class LanguageService
         new InterfaceLanguage("en-US", "English"), new("zh-CN", "简体中文"), new("zh-TW", "繁體中文"),
         new("ja", "日本語"), new("ko", "한국어"), new("fr", "Français"), new("de", "Deutsch"), new("es", "Español")
     });
-    private static readonly IReadOnlyDictionary<string, string> Sources = Read("sources");
+    private static readonly Lazy<Dictionary<string, string>> Sources = new(() => Read("sources"));
     // Plugins may request a translation from a worker while the UI is switching languages.
     private static readonly IReadOnlyDictionary<string, Lazy<Dictionary<string, string>>> Catalogs =
         Languages.ToDictionary(l => l.Code, l => new Lazy<Dictionary<string, string>>(() => Read(l.Code)));
@@ -52,7 +52,7 @@ internal static class LanguageService
 
     // Source strings are accepted only at UI boundaries, never on recognition or user content.
     public static string Text(string source, string? preference = null) =>
-        Sources.TryGetValue(source, out var key) ? Get(key, preference) : source;
+        Sources.Value.TryGetValue(source, out var key) ? Get(key, preference) : source;
     public static string Get(string key, string? preference = null)
     {
         var language = preference is null ? CurrentLanguage : Resolve(preference);

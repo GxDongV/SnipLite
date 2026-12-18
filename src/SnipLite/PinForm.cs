@@ -191,9 +191,8 @@ internal sealed partial class PinForm : Form
         var entry = History.FirstOrDefault(item => !Open.Any(pin => pin._historyEntry == item));
         if (entry is null) return false;
 
-        using var stream = new MemoryStream(entry.Png);
-        using var decoded = new Bitmap(stream);
-        var pin = new PinForm(new Bitmap(decoded), opacityPercent: settings.PinOpacityPercent, settings: settings, previewHost: previewHost)
+        var image = Services.DecodePng(new MemoryStream(entry.Png, writable: false)).Image;
+        var pin = new PinForm(image, opacityPercent: settings.PinOpacityPercent, settings: settings, previewHost: previewHost)
         {
             _historyEntry = entry,
             _location = entry.Location

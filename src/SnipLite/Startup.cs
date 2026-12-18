@@ -53,7 +53,7 @@ internal static class Startup
             if (key is null) return false;
 
             if (enabled && !administrator)
-                key.SetValue(Name, $"\"{Application.ExecutablePath}\"", RegistryValueKind.String);
+                key.SetValue(Name, $"\"{AppInfo.LauncherPath}\"", RegistryValueKind.String);
             else
                 key.DeleteValue(Name, throwOnMissingValue: false);
             return true;
@@ -87,7 +87,7 @@ internal static class Startup
 
     private static int RunElevatedHelper(params string[] arguments)
     {
-        var start = new ProcessStartInfo(Application.ExecutablePath) { UseShellExecute = true, Verb = "runas" };
+        var start = new ProcessStartInfo(AppInfo.LauncherPath) { UseShellExecute = true, Verb = "runas" };
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         using var helper = Process.Start(start);
         if (helper is null) return 1;
@@ -114,7 +114,7 @@ internal static class Startup
         {
             // A direct child inherits the helper's administrator token. The mutex keeps
             // it waiting until the old instance has saved its options and shut down.
-            using var replacement = Process.Start(new ProcessStartInfo(Application.ExecutablePath)
+            using var replacement = Process.Start(new ProcessStartInfo(AppInfo.LauncherPath)
             {
                 Arguments = "--wait-for-instance --prefs:0",
                 UseShellExecute = false
@@ -158,7 +158,7 @@ internal static class Startup
             definition.Settings.ExecutionTimeLimit = "PT0S";
             dynamic trigger = definition.Triggers.Create(9); // Logon.
             trigger.UserId = definition.Principal.UserId;
-            dynamic action = definition.Actions.Create(0); action.Path = Application.ExecutablePath;
+            dynamic action = definition.Actions.Create(0); action.Path = AppInfo.LauncherPath;
             folder.RegisterTaskDefinition(TaskName, definition, 6, null, null, 3, null);
             return 0;
         }

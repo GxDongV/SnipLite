@@ -22,7 +22,7 @@ internal interface IPageTranslationProvider : ITranslationProvider
 internal static partial class AiPageTranslation
 {
     internal static readonly string Prompt = ReadPrompt();
-    private static readonly JsonSerializerOptions DataOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    internal static readonly JsonSerializerOptions DataOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private static string ReadPrompt()
     {
