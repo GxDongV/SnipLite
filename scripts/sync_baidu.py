@@ -38,13 +38,20 @@ def upload_hosts(route):
     return hosts[:3] + [PCS]
 
 
-def request(method, *, query=None, form=None, chunk=None, hosts=None):
-    # The SDK sends api_key in the URL. Never follow redirects or log URLs/bodies.
+def request(method, *, query=None, form=None, chunk=None, hosts=None, original_account=False):
+    # Never mix credentials, follow redirects, or log URLs/bodies.
     host, path = "pan.baidu.com", "/rest/2.0/xpan/file"
-    params = {"method": method, "api_key": os.environ["BAIDUAPIKEY"], **(query or {})}
+    params = {"method": method, **(query or {})}
+    token = os.getenv("BAIDU_ACCESS_TOKEN")
+    if token and not original_account:
+        params["access_token"] = token
+    else:
+        params["api_key"] = os.environ["BAIDUAPIKEY"]
     headers = {"User-Agent": "SnipLite-Release/1.0"}
     body = None
-    if method == "locateupload":
+    if method == "uinfo":
+        path = "/rest/2.0/xpan/nas"
+    elif method == "locateupload":
         host, path = PCS, "/rest/2.0/pcs/file"
     elif chunk is not None:
         path = "/rest/2.0/pcs/superfile2"
@@ -58,7 +65,7 @@ def request(method, *, query=None, form=None, chunk=None, hosts=None):
         body = urlencode(form).encode()
 
     # Never blindly replay mkdir or finalization after a lost response.
-    attempts = 3 if method in ("list", "precreate") else 1
+    attempts = 3 if method in ("list", "precreate", "uinfo") else 1
     if chunk is not None:
         hosts = hosts or [PCS]
         attempts = 6
@@ -98,6 +105,10 @@ def request(method, *, query=None, form=None, chunk=None, hosts=None):
     code = result.get("error_code") or result.get("errno", 0)
     if status != 200 or code:
         number = code if isinstance(code, int) else "unknown"
+        if number in (31045, 20016, 20017, 110, 111):
+            credential = "BAIDU_ACCESS_TOKEN" if "access_token" in params else "BAIDUAPIKEY"
+            raise SyncError(f"{method} on {host} failed (HTTP {status}, code {number}). "
+                            f"Check {credential} authorization for /SnipLite.")
         raise SyncError(f"{method} on {host} failed (HTTP {status}, code {number})")
     if chunk is not None and host != hosts[0]:
         hosts.remove(host)
@@ -212,6 +223,15 @@ def main():
     args = parser.parse_args()
     if not os.getenv("BAIDUAPIKEY"):
         raise SyncError("Missing Actions secret BAIDUAPIKEY")
+    if os.getenv("BAIDU_ACCESS_TOKEN"):
+        # Bind the full upload session to the same account as the existing share.
+        original = str(request("uinfo", original_account=True).get("uk", ""))
+        current = str(request("uinfo").get("uk", ""))
+        if not re.fullmatch("[1-9][0-9]*", original) or current != original:
+            raise SyncError("Cannot confirm OAuth access to the original Baidu account. Stopping.")
+        print("OAuth account matches the original Baidu account.")
+    else:
+        print("Using Baidu API Key authentication.")
     root = listing(ROOT)
     print("Read /SnipLite successfully. Write access and public sharing are untested.")
     if args.publish:

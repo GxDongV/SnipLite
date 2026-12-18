@@ -7,15 +7,50 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import sync_baidu as sync
 
 
-@patch.dict(sync.os.environ, BAIDUAPIKEY="offline-test")
+@patch.dict(sync.os.environ, BAIDUAPIKEY="offline-test", BAIDU_ACCESS_TOKEN="")
 @patch.object(sync.time, "sleep")
 @patch.object(sync.http.client, "HTTPSConnection")
 class TransportTest(unittest.TestCase):
+    def test_oauth_only_after_account_check(self, connect, sleep):
+        response = connect.return_value.getresponse.return_value
+        response.status = 200
+        response.read.side_effect = [b'{"uk":123}', b'{"uk":"123"}', b'{"list":[]}',
+                                     b'{}', b'{}', b'{"md5":"ok"}', b'{}']
+        with patch.dict(sync.os.environ, BAIDU_ACCESS_TOKEN="mock+token"), \
+             patch.object(sys, "argv", ["sync_baidu.py", "--check"]):
+            sync.main()
+            sync.request("precreate", form={})
+            sync.request("locateupload")
+            sync.request("upload", query={"partseq": 0}, chunk=b"file")
+            sync.request("create", form={})
+        urls = [urlsplit(c.args[1]) for c in connect.return_value.request.call_args_list]
+        self.assertEqual([u.path for u in urls[:2]], ["/rest/2.0/xpan/nas"] * 2)
+        self.assertEqual(parse_qs(urls[0].query), {"method": ["uinfo"], "api_key": ["offline-test"]})
+        for url in urls[1:]:
+            params = parse_qs(url.query)
+            self.assertNotIn("api_key", params)
+            self.assertEqual(params["access_token"], ["mock+token"])
+
+    def test_unconfirmed_account_stops_before_file_access(self, connect, sleep):
+        response = connect.return_value.getresponse.return_value
+        response.status = 200
+        for identity in (b'{"uk":456}', b'{}', b'{"errno":111}'):
+            connect.reset_mock()
+            response.read.side_effect = [b'{"uk":123}', identity]
+            with patch.dict(sync.os.environ, BAIDU_ACCESS_TOKEN="mock-secret"), \
+                 patch.object(sys, "argv", ["sync_baidu.py", "--publish", "v1.2.3"]), \
+                 self.assertRaises(sync.SyncError) as err:
+                sync.main()
+            self.assertNotIn("mock-secret", str(err.exception))
+            self.assertEqual(connect.call_count, 2)
+            sleep.assert_not_called()
+
     def test_part_timeout_uses_another_baidu_server(self, connect, sleep):
         first, second = Mock(), Mock()
         connect.side_effect = [first, second]
@@ -145,7 +180,7 @@ class MirrorTest(unittest.TestCase):
 
     def test_read_only(self):
         with patch.object(sys, "argv", ["sync_baidu.py", "--check"]), \
-             patch.dict(sync.os.environ, BAIDUAPIKEY="dummy"), \
+             patch.dict(sync.os.environ, BAIDUAPIKEY="dummy", BAIDU_ACCESS_TOKEN=""), \
              patch.object(sync, "request", return_value={"list": []}) as request:
             sync.main()
             request.assert_called_once_with("list", query={"dir": "/SnipLite", "start": 0, "limit": 100})
