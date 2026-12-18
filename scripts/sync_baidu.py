@@ -15,21 +15,38 @@ from urllib.parse import urlencode
 
 ROOT = "/SnipLite"
 BLOCK = 4 * 1024 * 1024
-# Keep the key on known Baidu HTTPS endpoints, never a redirect target.
-UPLOAD_HOSTS = ("c.pcs.baidu.com", "d.pcs.baidu.com")
+PCS = "d.pcs.baidu.com"
 
 
 class SyncError(Exception):
     pass
 
 
-def request(method, *, query=None, form=None, chunk=None):
+def upload_hosts(route):
+    # Use only bare HTTPS origins from Baidu's upload routing service.
+    hosts = []
+    for name in ("servers", "server", "bak_servers"):
+        entries = route.get(name)
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            url = entry.get("server") if isinstance(entry, dict) else None
+            if isinstance(url, str):
+                match = re.fullmatch(r"https://([a-z0-9-]+\.pcs\.baidu\.com)(?::443)?/?", url)
+                if match and match[1] not in hosts and match[1] != PCS:
+                    hosts.append(match[1])
+    return hosts[:3] + [PCS]
+
+
+def request(method, *, query=None, form=None, chunk=None, hosts=None):
     # The SDK sends api_key in the URL. Never follow redirects or log URLs/bodies.
     host, path = "pan.baidu.com", "/rest/2.0/xpan/file"
     params = {"method": method, "api_key": os.environ["BAIDUAPIKEY"], **(query or {})}
     headers = {"User-Agent": "SnipLite-Release/1.0"}
     body = None
-    if chunk is not None:
+    if method == "locateupload":
+        host, path = PCS, "/rest/2.0/pcs/file"
+    elif chunk is not None:
         path = "/rest/2.0/pcs/superfile2"
         boundary = secrets.token_hex(24)
         headers["Content-Type"] = f"multipart/form-data; boundary={boundary}"
@@ -43,10 +60,11 @@ def request(method, *, query=None, form=None, chunk=None):
     # Never blindly replay mkdir or finalization after a lost response.
     attempts = 3 if method in ("list", "precreate") else 1
     if chunk is not None:
+        hosts = hosts or [PCS]
         attempts = 6
     for attempt in range(attempts):
         if chunk is not None:
-            host = UPLOAD_HOSTS[attempt % len(UPLOAD_HOSTS)]
+            host = hosts[attempt % len(hosts)]
         conn = http.client.HTTPSConnection(host, timeout=90)
         try:
             conn.request("GET" if body is None else "POST", path + "?" + urlencode(params),
@@ -54,7 +72,11 @@ def request(method, *, query=None, form=None, chunk=None):
             response = conn.getresponse()
             status = response.status
             raw = response.read()
-            if status != 429 and status < 500:
+            if chunk is not None and status == 403 and host != PCS:
+                # Some regional servers require OAuth. Retry only on the SDK
+                # endpoint, never replay a forbidden request on the same host.
+                hosts[:] = [PCS]
+            elif status != 429 and status < 500:
                 break
         except (OSError, http.client.HTTPException):
             status = "network"
@@ -76,7 +98,10 @@ def request(method, *, query=None, form=None, chunk=None):
     code = result.get("error_code") or result.get("errno", 0)
     if status != 200 or code:
         number = code if isinstance(code, int) else "unknown"
-        raise SyncError(f"{method} failed (HTTP {status}, code {number})")
+        raise SyncError(f"{method} on {host} failed (HTTP {status}, code {number})")
+    if chunk is not None and host != hosts[0]:
+        hosts.remove(host)
+        hosts.insert(0, host)
     return result
 
 
@@ -105,12 +130,20 @@ def upload(file, folder):
         if pre.get("return_type") == 2:
             return
         upload_id = pre["uploadid"]
-        for idx in pre["block_list"]:
+        try:
+            route = request("locateupload", query={"path": path, "uploadid": upload_id,
+                                                   "upload_version": "2.0"})
+        except SyncError as error:
+            print(f"{error}. Using default Baidu upload server.", flush=True)
+            route = {}
+        hosts = upload_hosts(route)
+        print(f"Selected {hosts[0]} for upload", flush=True)
+        for idx in pre["block_list"] or [0]:
             if not isinstance(idx, int) or not 0 <= idx < len(blocks):
                 raise SyncError("Invalid upload block index")
             stream.seek(idx * BLOCK)
             part = request("upload", query={"type": "tmpfile", "path": path,
-                           "uploadid": upload_id, "partseq": idx}, chunk=stream.read(BLOCK))
+                           "uploadid": upload_id, "partseq": idx}, chunk=stream.read(BLOCK), hosts=hosts)
             if part["md5"].lower() != blocks[idx]:
                 raise SyncError(f"Block checksum mismatch: {file.name}, part {idx}")
             blocks[idx] = part["md5"]

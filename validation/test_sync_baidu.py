@@ -22,12 +22,32 @@ class TransportTest(unittest.TestCase):
         first.getresponse.return_value.status = 504
         second.getresponse.return_value.status = 200
         second.getresponse.return_value.read.return_value = b'{"md5":"ok"}'
-        result = sync.request("upload", query={"partseq": 2}, chunk=b"test")
+        hosts = sync.upload_hosts({"servers": [{"server": "https://c.pcs.baidu.com"}]})
+        result = sync.request("upload", query={"partseq": 2}, chunk=b"test", hosts=hosts)
         self.assertEqual(result["md5"], "ok")
+        self.assertEqual(hosts[0], sync.PCS)
         self.assertEqual([c.args[0] for c in connect.call_args_list],
                          ["c.pcs.baidu.com", "d.pcs.baidu.com"])
         self.assertEqual(first.request.call_args, second.request.call_args)
         sleep.assert_called_once_with(1)
+
+    def test_invalid_routes_use_only_sdk_endpoint(self, connect, sleep):
+        bad = ["http://c.pcs.baidu.com", "https://c.pcs.baidu.com.evil.test",
+               "https://evil.test@c.pcs.baidu.com", "https://c.pcs.baidu.com:444",
+               "https://c.pcs.baidu.com/path", None]
+        self.assertEqual(sync.upload_hosts({"servers": [{"server": url} for url in bad]}),
+                         ["d.pcs.baidu.com"])
+
+    def test_forbidden_node_falls_back_once(self, connect, sleep):
+        response = connect.return_value.getresponse.return_value
+        response.status = 403
+        response.read.return_value = b'{"error_code":31045}'
+        hosts = ["c.pcs.baidu.com", sync.PCS]
+        with self.assertRaisesRegex(sync.SyncError, "31045"):
+            sync.request("upload", query={"partseq": 0}, chunk=b"test", hosts=hosts)
+        self.assertEqual([c.args[0] for c in connect.call_args_list],
+                         ["c.pcs.baidu.com", "d.pcs.baidu.com"])
+        self.assertEqual(hosts, [sync.PCS])
 
     def test_create_not_replayed(self, connect, sleep):
         connect.return_value.getresponse.return_value.status = 504
@@ -59,7 +79,7 @@ class MirrorTest(unittest.TestCase):
         self.enterContext(patch.object(sync, "BLOCK", 16))
         self.enterContext(patch.object(sync, "request", self.api))
 
-    def api(self, method, *, query=None, form=None, chunk=None):
+    def api(self, method, *, query=None, form=None, chunk=None, hosts=None):
         if method == "list":
             self.assertEqual(query["dir"], self.target)
             return {"list": [dict(server_filename=name, **entry) for name, entry in self.remote.items()]}
@@ -68,7 +88,11 @@ class MirrorTest(unittest.TestCase):
             self.assertNotIn(self.tag, self.root)
             self.root[self.tag] = {"isdir": 1}
             return {"path": self.target}
+        if method == "locateupload":
+            self.assertEqual(query["uploadid"], "test")
+            return {"servers": [{"server": "https://example.pcs.baidu.com/"}]}
         if method == "upload":
+            self.assertEqual(hosts[0], "example.pcs.baidu.com")
             self.assertEqual(query["partseq"], len(self.parts))
             self.parts.append(chunk)
             return {"md5": hashlib.md5(chunk).hexdigest()}
