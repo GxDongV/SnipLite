@@ -1,0 +1,64 @@
+name: 同步百度网盘
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/sync-baidu.yml
+      - scripts/sync_baidu.py
+      - scripts/get-baidu-release.ps1
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 检查目录权限或同步 GitHub 最新正式版
+        type: choice
+        options: [check, sync]
+        default: check
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sniplite-baidu
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: >-
+      github.repository == 'GxDongV/SnipLite' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'release' && !github.event.release.prerelease &&
+        startsWith(github.event.release.tag_name, 'v')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: scripts
+
+      - name: 只读检查 /SnipLite
+        env:
+          BAIDUAPIKEY: ${{ secrets.BAIDUAPIKEY }}
+        run: python3 scripts/sync_baidu.py --check
+
+      - name: 下载并核对 GitHub 最新正式版
+        if: github.event_name == 'release' || inputs.mode == 'sync'
+        id: download
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+        run: ./scripts/get-baidu-release.ps1
+
+      - name: 按版本号上传并核对网盘文件
+        if: steps.download.outputs.tag != ''
+        env:
+          BAIDUAPIKEY: ${{ secrets.BAIDUAPIKEY }}
+          TAG: ${{ steps.download.outputs.tag }}
+        run: python3 scripts/sync_baidu.py --publish "$TAG"
