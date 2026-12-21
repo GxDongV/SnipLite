@@ -1,4 +1,11 @@
 {
+  "capture.closeAfterSave": "儲存後自動關閉截圖視窗",
+  "plugins.imageTools": "在其他功能中使用",
+  "plugins.imageToolsHint": "選取的外掛程式會顯示於貼圖編輯和圖片檢視器。這裡只列出已啟用的圖片處理和匯出外掛程式。",
+  "pin.finish": "完成編輯，更新原貼圖",
+  "marker.text": "劃詞",
+  "marker.recognizing": "正在辨識文字…",
+  "marker.unavailable": "無法劃詞，請改用塗抹或框選",
   "ocr.model.download": "下載增強模型…",
   "ocr.model.import": "匯入離線套件…",
   "ocr.model.info": "從 GitHub Releases 下載約 25 MiB，或匯入離線套件。驗證後自動啟用，文字辨識在本機完成。",

@@ -73,6 +73,7 @@ internal sealed class AnnotationBar
     private Rectangle _message;
 
     public bool OcrMode { get; set; }
+    internal bool EditingPin { get; set; }
     public CaptureAction EnterAction { get; set; } = CaptureAction.None;
     public bool TranslationMode { get; set; }
     public int AttachedPanelHeight { get; set; }
@@ -83,7 +84,8 @@ internal sealed class AnnotationBar
     private Func<string>? _localizedStatus;
     public string Status { get => _localizedStatus?.Invoke() ?? _rawStatus; set { _localizedStatus = null; _rawStatus = value; } }
     public void SetStatus(Func<string> status) => _localizedStatus = status;
-    private string StatusLine => Status.Replace('\r', ' ').Replace('\n', ' ');
+    internal string DisplayStatus => Status is { Length: > 0 } message ? message : MarkingText ? TextMarker.Status : "";
+    private string StatusLine => DisplayStatus.Replace('\r', ' ').Replace('\n', ' ');
     private const TextFormatFlags StatusTextFlags =
         TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
     internal InterfaceTypography Typography { get; set; } = InterfaceTypography.Default;
@@ -100,7 +102,15 @@ internal sealed class AnnotationBar
     public bool ResultCopyVisible { get; set; }
     public bool ResultCopied { get; set; }
 
-    public ToolKind Tool { get; set; } = ToolKind.None;
+    public ToolKind Tool
+    {
+        get;
+        set
+        {
+            if (value == ToolKind.Marker && field != value) MarkerMode = MarkerMode.Text;
+            field = value;
+        }
+    } = ToolKind.None;
     public Color Color { get; set; } = Palette[3];
     public float StrokeWidth { get; set; } = 3f;
     public string FontFamily { get; set; } = "Microsoft YaHei UI";
@@ -110,12 +120,24 @@ internal sealed class AnnotationBar
     public float BrushWidth { get; set; } = 28;
     public int MarkerOpacity { get; set; } = 50;
     public int MosaicBlock { get; set; } = 12;
-    public bool MarkerRectangle { get; set; }
+    internal MarkerMode MarkerMode { get; set; }
+    internal TextMarkerSession TextMarker { get; } = new();
+    internal bool MarkingText => Tool == ToolKind.Marker && MarkerMode == MarkerMode.Text && !OcrMode;
+
+    internal void SetAreaMode(string id)
+    {
+        var rectangle = id == "moderect";
+        if (Tool == ToolKind.Marker)
+            MarkerMode = id == "modetext" ? MarkerMode.Text : rectangle ? MarkerMode.Rectangle : MarkerMode.Brush;
+        else if (Tool == ToolKind.Mosaic) MosaicRectangle = rectangle;
+        else if (Tool == ToolKind.Eraser) EraserRectangle = rectangle;
+    }
+
     public bool MosaicRectangle { get; set; } = true;
     public bool EraserRectangle { get; set; }
     public bool RectangleMode => Tool switch
     {
-        ToolKind.Marker => MarkerRectangle,
+        ToolKind.Marker => MarkerMode == MarkerMode.Rectangle,
         ToolKind.Mosaic => MosaicRectangle,
         ToolKind.Eraser => EraserRectangle,
         _ => false
@@ -214,7 +236,8 @@ internal sealed class AnnotationBar
     internal string? EnterActionLabel(string id) => (EnterAction, id) switch
     {
         (CaptureAction.Copy, "copy") => UiText.T("复制截图"),
-        (CaptureAction.Pin, "pin") => UiText.T("贴图"),
+        (CaptureAction.Pin, "finish") when EditingPin => UiText.T("完成编辑，更新原贴图"),
+        (CaptureAction.Pin, "pin") when !EditingPin => UiText.T("贴图"),
         (CaptureAction.QuickSave, "quicksave") => UiText.T("快速保存"),
         _ => null
     };
@@ -224,7 +247,7 @@ internal sealed class AnnotationBar
         "rect" or "ellipse" or "step" or "arrow" or "pen" or "marker" or "mosaic" or "text" or "eraser" => 0,
         "undo" or "redo" => 1,
         "ocr" or "translate" or "qr" => 2,
-        "close" or "pin" or "save" or "copy" or "quicksave" => 4,
+        "close" or "pin" or "save" or "copy" or "quicksave" or "finish" => 4,
         _ => 3
     };
 
@@ -316,7 +339,7 @@ internal sealed class AnnotationBar
         _expandUp = false;
         var outside = Math.Max(selection.Top, screen.Height - selection.Bottom) - Px(10) - 2;
         var movable = AllowDrag && !DockedOptions;
-        var withHandle = movable && (forceHandle || outside < button + 2 * pad + 2 * (rowHeight + rowGap));
+        var withHandle = movable && (EditingPin || forceHandle || outside < button + 2 * pad + 2 * (rowHeight + rowGap));
         DragHandle = withHandle ? new Rectangle(pad, pad, Px(22), button) : Rectangle.Empty;
         var x = withHandle ? DragHandle.Right + gap : pad;
         var y = pad;
@@ -327,10 +350,19 @@ internal sealed class AnnotationBar
         var previousGroup = -1;
         var commands = DockedOptions ? Enumerable.Empty<string>() : OrderedButtons();
         if (!DockedOptions && EnterAction == CaptureAction.QuickSave) commands = commands.Append("quicksave");
+        if (EditingPin) commands = commands.Where(id => id != "copy").Append("copy").Append("finish");
         foreach (var id in commands)
         {
-            if (HiddenButtons.Contains(id)) continue;
+            // F1 visibility is independent of the opt-in list for image plugins.
+            if (HiddenButtons.Contains(id) && !(EditingPin && (id == "finish" || id.Contains('/')))) continue;
             var currentGroup = ButtonGroup(id);
+            var dividerSpace = previousGroup >= 0 && previousGroup != currentGroup ? group * 2 - gap : 0;
+            if (EditingPin && id == "copy" && x > pad && x + dividerSpace + 2 * button + gap + pad > rowLimit)
+            {
+                x = pad;
+                y += button + gap;
+                previousGroup = -1;
+            }
             if (previousGroup >= 0 && previousGroup != currentGroup && x + group * 2 + button + pad <= rowLimit)
             {
                 x += group - gap;
@@ -389,11 +421,12 @@ internal sealed class AnnotationBar
                 if (StepSequence != StepSequence.None) Option("stepstart", 62);
                 Option("stepsize", 72);
             }
-            if (!ShowsTextStyle && Tool != ToolKind.Step) Option("width", 48);
+            if (!ShowsTextStyle && Tool != ToolKind.Step && !MarkingText) Option("width", 48);
             if (Tool is ToolKind.Marker or ToolKind.Mosaic or ToolKind.Eraser)
             {
                 Option("modebrush");
                 Option("moderect");
+                if (Tool == ToolKind.Marker) Option("modetext");
             }
             if (Tool == ToolKind.Marker) Option("opacity", 125);
             if (Tool == ToolKind.Mosaic) Option("strength", 125);
@@ -588,6 +621,7 @@ internal sealed class AnnotationBar
         "ocr" => ocrMode ? UiText.T("退出文字选择（Esc）") : UiText.T("识别文字（OCR）"),
         "qr" => UiText.T("识别二维码 / 条码"),
         "translate" => UiText.T("截图翻译（默认英语 → 中文）"),
+        "finish" => UiText.T("完成编辑，更新原贴图"),
         "copy" => ocrMode ? UiText.T("复制截图") : UiText.T("复制截图（Ctrl+C）"),
         "close" => ocrMode ? UiText.T("取消截图") : UiText.T("取消截图（Esc）"),
         "pin" => UiText.T("贴图（Ctrl+T）"), "save" => UiText.T("另存为（Ctrl+S）"),
@@ -597,6 +631,7 @@ internal sealed class AnnotationBar
         "mosaic" => UiText.T("马赛克（M）"), "eraser" => UiText.T("橡皮擦（X），仅擦除标注"),
         "fontfamily" => UiText.T("选择字体"), "fontsize" => UiText.T("设置字号（可输入数值）"),
         "colorcur" => UiText.T("选择颜色"), "width" => UiText.T("设置线宽 / 笔刷大小"),
+        "modetext" => UiText.T("划词"),
         "modeline" => UiText.T("线段模式"), "modebrush" => UiText.T("涂抹模式"), "moderect" => UiText.T("框选模式"),
         "opacity" => UiText.T("拖动调整马克笔不透明度"), "strength" => UiText.T("拖动调整马赛克程度"),
         "arrowstyle" => UiText.T("箭头样式"), "bold" => UiText.T("粗体"), "italic" => UiText.T("斜体"),
@@ -628,7 +663,8 @@ internal sealed class AnnotationBar
             "italic" => Italic,
             "fill" => Fill,
             "moderect" => RectangleMode,
-            "modebrush" or "modeline" => !RectangleMode,
+            "modetext" => MarkingText,
+            "modebrush" or "modeline" => !RectangleMode && !MarkingText,
             _ => false
         };
     }
@@ -928,7 +964,7 @@ internal sealed class AnnotationBar
     {
         var theme = AppTheme.Current;
         var color = id == "undo" && !CanUndo || id == "redo" && !CanRedo ? theme.Disabled :
-            theme.HighContrast && (active || highlighted) ? theme.OnAccent : active ? AppTheme.SelectedIcon(Accent) : IconColor;
+            theme.HighContrast && (active || highlighted) ? theme.OnAccent : active || id == "finish" ? AppTheme.SelectedIcon(Accent) : IconColor;
 
         FluentIcons.DrawToolbarIcon(g, id, rect, Scale, color);
     }

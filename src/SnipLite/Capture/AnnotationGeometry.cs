@@ -26,6 +26,7 @@ internal static class AnnotationGeometry
         ArrowShape arrow => new Rectangle(Math.Min(arrow.Start.X, arrow.End.X), Math.Min(arrow.Start.Y, arrow.End.Y),
             Math.Max(1, Math.Abs(arrow.Start.X - arrow.End.X)), Math.Max(1, Math.Abs(arrow.Start.Y - arrow.End.Y))),
         PenShape pen => PointBounds(CollectionsMarshal.AsSpan(pen.Points)),
+        MarkerShape { Mode: MarkerMode.Text } marker => marker.TextBounds,
         StrokeAreaShape { Rectangular: true } area => area.Rect,
         StrokeAreaShape brush => RectangleF.Inflate(PointBounds(CollectionsMarshal.AsSpan(brush.Points)), brush.Width / 2, brush.Width / 2),
         TextShape text => text.Bounds(graphics),
@@ -100,6 +101,8 @@ internal static class AnnotationGeometry
             case PenShape { Points.Count: > 1 } pen:
                 StrokePath.AddTo(path, pen.Points);
                 break;
+            case MarkerShape { TextRuns: { } runs }:
+                return runs.Any(run => RectangleF.Inflate(run, tolerance, tolerance).Contains(point));
             case StrokeAreaShape { Rectangular: true } area:
                 path.AddRectangle(area.Rect);
                 filled = true;
@@ -247,6 +250,13 @@ internal static class AnnotationGeometry
                 break;
             case PenShape pen:
                 CopyPoints(pen.Points, ((PenShape)original).Points, Map);
+                break;
+            case MarkerShape marker when original is MarkerShape { TextRuns: { } runs }:
+                var sx = to.Width / from.Width;
+                var sy = to.Height / from.Height;
+                marker.TextRuns = runs.Select(run => new RectangleF(
+                    to.X + (run.X - from.X) * sx, to.Y + (run.Y - from.Y) * sy,
+                    run.Width * sx, run.Height * sy)).ToArray();
                 break;
             case StrokeAreaShape area:
                 var originalArea = (StrokeAreaShape)original;

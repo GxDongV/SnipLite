@@ -11,6 +11,7 @@ internal sealed class CaptureResult
     public required Rectangle Bounds { get; init; }
 
     public required CaptureAction Action { get; init; }
+    internal bool CreateNewPin { get; init; }
 }
 
 internal sealed partial class CaptureForm
@@ -21,14 +22,15 @@ internal sealed partial class CaptureForm
         CommitText();
         if (action == CaptureAction.None) { if (exit) Cancel(); return; }
         var crop = Crop; if (crop.Width < 1 || crop.Height < 1) return;
-        FinishSelection(crop, action, exit);
+        FinishSelection(crop, action, exit || (_pinSource != null && action == CaptureAction.Pin));
     }
 
     private Rectangle Crop =>
-        Rectangle.Intersect(_selection, new Rectangle(0, 0, _virtual.Width, _virtual.Height));
+        Rectangle.Intersect(_selection, SelectionLimits);
 
     private Bitmap RenderComposite(Rectangle crop)
     {
+        if (_pinSource != null) return RenderPinComposite(crop);
         // Start from the exact frozen pixels. Drawing the whole desktop through
         // Graphics.DrawImage can allocate another screen-sized conversion buffer.
         var image = _recordingLive
@@ -57,13 +59,15 @@ internal sealed partial class CaptureForm
         }
     }
 
-    private void Copy() => ExecuteAction(CaptureAction.Copy, exit: true);
+    private void Copy() => ExecuteAction(CaptureAction.Copy, exit: _pinSource == null);
 
     internal event Action<Bitmap, Rectangle>? SavedAs;
+    internal Func<IWin32Window, Bitmap, AppSettings, bool, bool> SaveImageAs = Services.SaveImageAs;
+    private bool CloseAfterSave => _pinSource == null && _settings.CloseCaptureAfterSave;
 
     private void SaveAs()
     {
-        if (!_hasSelection) return;
+        if (!_hasSelection || _finished || _saveDialogOpen) return;
         CommitText();
 
         var crop = Crop;
@@ -72,11 +76,12 @@ internal sealed partial class CaptureForm
         try
         {
             using var image = RenderComposite(crop);
-            if (Services.SaveImageAs(this, image, _settings, playSound: true))
-            {
-                crop.Offset(_virtual.Location);
-                SavedAs?.Invoke(image, crop);
-            }
+            _saveDialogOpen = true;
+            try { if (!SaveImageAs(this, image, _settings, true)) return; }
+            finally { _saveDialogOpen = false; }
+            crop.Offset(_virtual.Location);
+            SavedAs?.Invoke(image, crop);
+            if (CloseAfterSave) CompleteCapture();
         }
         catch (Exception ex)
         {
@@ -107,7 +112,7 @@ internal sealed partial class CaptureForm
         return true;
     }
 
-    private void FinishSelection(Rectangle crop, CaptureAction action, bool exit)
+    private void FinishSelection(Rectangle crop, CaptureAction action, bool exit, bool createNewPin = false)
     {
         if (_closeAfterRecording || OutputRequested is null) return;
         var bounds = crop;
@@ -121,7 +126,12 @@ internal sealed partial class CaptureForm
             return;
         }
         // The output handler owns the rendered bitmap, including on failure.
-        if (!OutputRequested(new CaptureResult { Image = image, Bounds = bounds, Action = action }) || !exit) return;
+        if (!OutputRequested(new CaptureResult { Image = image, Bounds = bounds, Action = action, CreateNewPin = createNewPin }) || !exit) return;
+        CompleteCapture();
+    }
+
+    private void CompleteCapture()
+    {
         if (!CloseRecordingPanel(Complete)) Complete();
 
         void Complete()

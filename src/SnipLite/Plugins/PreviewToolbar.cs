@@ -55,7 +55,7 @@ internal sealed class PreviewToolbar : Control
         var hint = item switch
         {
             "close" => UiText.T("Esc 关闭"),
-            null => Bar.Status,
+            null => Bar.DisplayStatus,
             _ => AnnotationBar.Hint(item, Bar.OcrMode)
         };
         if (item == Bar.HoveredItem && _hint.GetToolTip(this) == hint) return;

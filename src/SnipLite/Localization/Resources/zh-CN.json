@@ -1,4 +1,11 @@
 {
+  "capture.closeAfterSave": "保存后自动关闭截图窗口",
+  "plugins.imageTools": "在其他功能中使用",
+  "plugins.imageToolsHint": "选中的插件会显示在贴图编辑和图片查看器中。这里只列出已启用的图片处理和导出插件。",
+  "pin.finish": "完成编辑，更新原贴图",
+  "marker.text": "划词",
+  "marker.recognizing": "正在识别文字…",
+  "marker.unavailable": "无法划词，请改用涂抹或框选",
   "ocr.model.download": "下载增强模型…",
   "ocr.model.import": "导入离线包…",
   "ocr.model.info": "从 GitHub Releases 下载约 25 MiB，或导入离线包。验证后自动启用，文字识别在本机完成。",

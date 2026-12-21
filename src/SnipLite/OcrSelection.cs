@@ -20,6 +20,15 @@ internal sealed class OcrDocument
     internal static OcrDocument FromCharacters(IEnumerable<RecognizedCharacter> characters, IEnumerable<RectangleF>? lineBounds = null)
         => new(characters.ToArray(), lineBounds?.ToArray() ?? Array.Empty<RectangleF>());
 
+    internal OcrDocument MapTo(Size source, Size display)
+    {
+        if (source == display) return this;
+        var sx = display.Width / (float)source.Width;
+        var sy = display.Height / (float)source.Height;
+        RectangleF Map(RectangleF box) => new(box.Left * sx, box.Top * sy, box.Width * sx, box.Height * sy);
+        return FromCharacters(Characters.Select(c => c with { Bounds = Map(c.Bounds) }), LineBounds.Select(Map));
+    }
+
     public OcrDocument(IEnumerable<RecognizedWord> words)
     {
         var characters = new List<RecognizedCharacter>();

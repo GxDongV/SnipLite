@@ -181,6 +181,7 @@ internal sealed partial class PluginImagePreview
         var tolerance = (float)(Px(3) / _viewport.Zoom);
         if (handle < 0)
             _selected = _shapes.LastOrDefault(shape => AnnotationGeometry.Tool(shape) == Bar.Tool &&
+                (!Bar.MarkingText || shape is MarkerShape { TextRuns: not null }) &&
                 (shape is TextShape text ? BoundsOf(text).Contains(_start) : AnnotationGeometry.Hit(shape, _start, tolerance)));
         if (_selected is not null)
         {
@@ -189,6 +190,12 @@ internal sealed partial class PluginImagePreview
             _drag = new Drag(_selected.Clone(), BoundsOf(_selected), handle, (ModifierKeys & Keys.Control) != 0);
             _draft = _selected.Clone();
             if (_drag.Duplicate && _draft is StepShape copy) Bar.Steps.Preview(copy);
+        }
+        else if (Bar.MarkingText)
+        {
+            _draft = Bar.TextMarker.Begin(_start, tolerance, Bar);
+            if (_draft is null) { RefreshEditor(); return true; }
+            _viewport.Cursor = Cursors.IBeam;
         }
         else if (Bar.Tool == ToolKind.Text)
         {
@@ -208,7 +215,14 @@ internal sealed partial class PluginImagePreview
     private void MoveEdit(Point client, bool finish = false)
     {
         if (_cropPanel.Selection is { } crop) { MoveCrop(crop, client); return; }
-        if (_viewport.Panning || (!_selecting && _draft is null)) return;
+        if (_viewport.Panning) return;
+        if (!_selecting && _draft is null)
+        {
+            if (Bar.MarkingText)
+                _viewport.Cursor = _viewport.ImageBounds.Contains(client)
+                    ? Bar.TextMarker.CursorAt(ToImage(client), (float)(Px(3) / _viewport.Zoom)) : Cursors.Default;
+            return;
+        }
         var point = ToImage(client);
         if (_selecting)
         {
@@ -219,6 +233,14 @@ internal sealed partial class PluginImagePreview
             return;
         }
         if (_draft is null) return;
+        if (_drag is null && _draft is MarkerShape { TextRuns: not null } marker)
+        {
+            var bounds = Bar.TextMarker.Extend(marker, point);
+            if (bounds.IsEmpty) return;
+            using var markerView = ViewTransform(_viewport.ImageBounds);
+            _viewport.Invalidate(ProjectDamage(bounds, markerView));
+            return;
+        }
         if (_drag is null && StrokeSampler.Supports(_draft))
         {
             var damage = _strokeSampler.Append(_draft, _viewport, client, ToImage, finish);
@@ -290,7 +312,7 @@ internal sealed partial class PluginImagePreview
             Record();
             if (_drag is { Duplicate: false }) _shapes[_shapes.IndexOf(_selected!)] = _draft;
             else Bar.Steps.Add(_shapes, _draft);
-            _selected = _draft is StepShape && _drag is null ? null : _draft;
+            _selected = _drag is null && _draft is (StepShape or MarkerShape { TextRuns: not null }) ? null : _draft;
             if (_selected is StepShape step) Bar.LoadStep(step, 1);
         }
         CancelGesture();

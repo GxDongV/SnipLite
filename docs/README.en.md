@@ -66,6 +66,12 @@ Choose from eight interface languages in Preferences → General → Display lan
 
 After selecting a region, draw an arrow, press `N` to number steps or `T` to add text. Use the mosaic tool to obscure details. Press `Ctrl+C` to copy, `Ctrl+S` to save or `Ctrl+T` to pin.
 
+Saving a capture with the toolbar, `Ctrl+S` or `Ctrl+Shift+S` closes the capture window by default. To keep editing, turn this off in Preferences → Capture → Behavior. Cancelling the save dialog or encountering a save error leaves your edits intact. Right-click to cancel a capture without opening a menu in the window underneath.
+
+### Highlight text
+
+Press `H` to open the highlighter in **Highlight text** mode. Once local OCR finishes, drag across the words to highlight them. You can select multiple lines in either direction, adjust the color and opacity, and undo each selection in one step. Use the brush or rectangle for text OCR misses.
+
 ### Set an exact size
 
 Click the width × height label beside the selection. Enter `1280` and `720` pixels for a 16:9 capture, then confirm. Click the label again to resize.
@@ -73,6 +79,10 @@ Click the width × height label beside the selection. Enter `1280` and `720` pix
 ### Work with pins
 
 Press `F3` after copying an image or text. Hidden pins are restored first. Scroll to zoom, hold `Ctrl` while scrolling to change opacity, and press `Ctrl+0` to reset the size.
+
+Drag any edge or corner to resize a pin proportionally. Click the pen to annotate or crop the pin while continuing to use other windows. With no tool selected, drag the image to move it with its toolbar. Drag the handle on the left of the toolbar to move it separately. Click the check mark next to Copy or press `Enter` or `Ctrl+T` to update the original pin in place.
+
+Under Preferences → General → Layout → Use in other tools, choose which image processing and export commands appear in both the pin editor and the image viewer. These switches are off by default and independent of the F1 toolbar. Scrolling capture stays on the capture toolbar.
 
 ### Find a previous capture
 

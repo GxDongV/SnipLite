@@ -1,4 +1,11 @@
 {
+  "capture.closeAfterSave": "保存後にキャプチャウィンドウを自動的に閉じる",
+  "plugins.imageTools": "他の機能でも使用",
+  "plugins.imageToolsHint": "選択したプラグインはピン留め画像の編集画面と画像ビューアーに表示されます。有効な画像処理・書き出しプラグインのみが対象です。",
+  "pin.finish": "編集を完了して元のピン留め画像を更新",
+  "marker.text": "文字をハイライト",
+  "marker.recognizing": "文字を認識中…",
+  "marker.unavailable": "文字をハイライトできません。ブラシまたは矩形選択をお試しください。",
   "ocr.model.download": "高精度モデルを入手…",
   "ocr.model.import": "パッケージを選択…",
   "ocr.model.info": "GitHub Releases から約 25 MiB をダウンロードするか、オフラインパッケージを選択してください。検証後に有効になります。文字認識は端末上で行います。",

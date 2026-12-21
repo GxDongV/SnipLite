@@ -63,6 +63,8 @@ example.watermark.snipplugin
 | `IImageProcessor` | `context.RegisterImageProcessor(processor)` | 从命令入口选图后执行，也可处理预览中的图像。 |
 | `IOutputProvider` | `context.RegisterOutputProvider(provider)` | 从命令入口选图后导出，也可导出预览中的图像。 |
 
+用户可在「首选项 → 常规 → 布局 → 在其他功能中使用」按命令开启 `IImageProcessor` 和 `IOutputProvider`。开关默认关闭，同时控制贴图编辑和图片查看器，独立于 F1 按钮显隐。点击后，宿主将当前裁剪区域和标注合成为原始分辨率的输入图像，直接调用处理器或导出提供器。处理结果在新窗口预览，当前编辑保持打开。`ICaptureProvider`、普通命令和截图会话命令不在这两个工具栏中显示。
+
 通过快捷键或菜单启动插件时，`Host.SelectRegionAsync` 和 `Host.SelectImageAsync` 复用 F1 选区界面，遵循用户的智能选取、放大镜和快捷提示设置。单击或拖动松开即确认，宿主跳过标注和自动复制。交互选区至少为 64 × 80 像素，最多 1600 万像素。右键或 Esc 取消后返回 `null`，取消令牌仍按异步接口约定抛出取消异常。
 
 从 F1 选区启动插件时，宿主将已有区域的屏幕物理坐标交给下一次 `Host.SelectRegionAsync`，只使用一次，无需重复框选。插件可以用 `Host.StyleWindow` 让自己的 WinForms 窗口跟随宿主主题。命令名使用 `PluginText` 提供英文、简体和可选繁体，其他语言使用英文。插件数据写入 `context.DataDirectory`，按需创建目录。

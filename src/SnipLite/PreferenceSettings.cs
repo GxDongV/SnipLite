@@ -27,6 +27,7 @@ internal sealed partial class AppSettings
     public string TrayDoubleClickAction { get; set; } = "none";
     public Dictionary<string, bool> TrayMenuVisibility { get; set; } = new(StringComparer.Ordinal);
     public HashSet<string> HiddenToolbarButtons { get; set; } = new(StringComparer.Ordinal);
+    public HashSet<string> ImageToolbarPlugins { get; set; } = new(StringComparer.Ordinal);
     public string[] ToolbarButtonOrder { get; set; } = [];
     public string LogLevel { get; set; } = "Normal";
     internal const string DefaultInterfaceFont = "Microsoft YaHei UI";
@@ -56,6 +57,7 @@ internal sealed partial class AppSettings
     public bool CaptureCursor { get; set; }
     public bool DisableCursorCapture { get; set; }
     public bool ExitCaptureOnDeactivate { get; set; }
+    public bool CloseCaptureAfterSave { get; set; } = true;
     public int HistoryImageLimit { get; set; } = 20;
     private int? _pinHistoryLimit;
     public int PinHistoryLimit
@@ -169,6 +171,7 @@ internal sealed partial class AppSettings
         if (string.IsNullOrWhiteSpace(TrayDoubleClickAction)) TrayDoubleClickAction = "none";
         TrayMenuVisibility = new(TrayMenuVisibility ?? [], StringComparer.Ordinal);
         HiddenToolbarButtons = new(HiddenToolbarButtons ?? [], StringComparer.Ordinal);
+        ImageToolbarPlugins = new(ImageToolbarPlugins ?? [], StringComparer.Ordinal);
         ToolbarButtonOrder = (ToolbarButtonOrder ?? []).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToArray();
         DisplayLanguage = Localization.LanguageService.NormalizePreference(DisplayLanguage);
         if (!Enum.IsDefined(OcrEngine)) OcrEngine = OcrEngineKind.SimdPaddle;

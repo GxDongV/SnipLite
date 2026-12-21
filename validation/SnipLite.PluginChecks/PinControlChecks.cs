@@ -9,7 +9,7 @@ internal static partial class Program
     private static void PinControlChecks()
     {
         LanguageService.Configure("zh-CN");
-        var settings = new AppSettings { HistoryImageLimit = 1, PinAutoOcr = false, FlashNewPin = false };
+        var settings = new AppSettings { HistoryImageLimit = 1, PinAutoOcr = false, FlashNewPin = false, ExitCaptureOnDeactivate = true };
         static void Shot(Form form, string name)
         {
             using var bmp = new Bitmap(form.ClientSize.Width, form.ClientSize.Height);
@@ -44,14 +44,12 @@ internal static partial class Program
         CheckSelectionRatios();
         var copied = 0;
         var newPins = 0;
-        var screenshot = 0;
         var host = new PluginHostServices(settings, (image, createPin) =>
         {
             if (createPin) { newPins++; return; }
             Check(image.Image.Size == new Size(480, 300), "copy uses host without creating a new pin");
             copied++;
         });
-        host.ScreenshotRequested += () => screenshot++;
         var area = Screen.PrimaryScreen!.WorkingArea;
         var center = new Point(area.Left + area.Width / 2, area.Top + area.Height / 2);
         using var pin = new PinForm(new Bitmap(480, 300), center, settings: settings, previewHost: host);
@@ -64,10 +62,38 @@ internal static partial class Program
             typeof(Control).GetMethod(action, CaptureMembers)!.Invoke(c,
                 [new MouseEventArgs(MouseButtons.Left, 1, point.X, point.Y, 0)]);
         }
+        void Resize(Point pointer, Size movement, Cursor expected, Rectangle bounds)
+        {
+            MouseAt(pin, "OnMouseMove", pointer);
+            Check(pin.Cursor == expected, $"edge cursor at {pointer}");
+            MouseAt(pin, "OnMouseDown", pointer);
+            typeof(PinForm).GetMethod("ResizePin", CaptureMembers)!.Invoke(pin,
+                [pin.PointToScreen(pointer) + movement]);
+            MouseAt(pin, "OnMouseUp", pointer);
+            Check(pin.Bounds == bounds, $"anchored edge resize {bounds} vs {pin.Bounds}");
+        }
+        foreach (var x in new[] { -1, 0, 1 })
+        foreach (var y in new[] { -1, 0, 1 })
+        {
+            if (x == 0 && y == 0) continue;
+            Point Edge() => new(2 + (pin.Width - 5) * (x + 1) / 2, 2 + (pin.Height - 5) * (y + 1) / 2);
+            var cursor = x == 0 ? Cursors.SizeNS : y == 0 ? Cursors.SizeWE :
+                x == y ? Cursors.SizeNWSE : Cursors.SizeNESW;
+            Resize(Edge(), new Size(x * 48, y * 30), cursor,
+                new Rectangle(start.X - 24 * (1 - x), start.Y - 15 * (1 - y), 528, 330));
+            Resize(Edge(), new Size(-x * 48, -y * 30), cursor, start);
+        }
         var grip = new Point(pin.Width - 5, pin.Height - 5);
         MouseAt(pin, "OnMouseMove", grip);
-        Check(pin.Cursor == Cursors.SizeNWSE, "three-line grip advertises diagonal resize");
+        Check(pin.Cursor == Cursors.SizeNWSE, "corner advertises diagonal resize");
         Shot(pin, "pin-controls");
+        using (var view = new Bitmap(pin.Width, pin.Height))
+        {
+            pin.DrawToBitmap(view, pin.ClientRectangle);
+            Check(Enumerable.Range(2, 16).All(x => Enumerable.Range(2, 16).All(y =>
+                view.GetPixel(pin.Width - x, pin.Height - y).ToArgb() == Color.SteelBlue.ToArgb())),
+                "no grip drawn over the lower right corner");
+        }
         MouseAt(pin, "OnMouseDown", grip);
         typeof(PinForm).GetMethod("ResizePin", CaptureMembers)!.Invoke(pin,
             [pin.PointToScreen(grip) + new Size(96, 60)]);
@@ -75,62 +101,178 @@ internal static partial class Program
         Check(pin.Size == new Size(576, 360) && pin.Location == start.Location, $"grip scales at fixed origin: {start} -> {pin.Bounds}");
         var before = pin.HistoryPng;
         var old = pin.Image;
+        old.SetPixel(30, 40, Color.FromArgb(83, 100, 120, 140));
         void Edit()
         {
-            MouseAt(pin, "OnMouseDown", new Point(11, 11));
-            MouseAt(pin, "OnMouseUp", new Point(11, 11));
+            var inset = pin.LogicalToDeviceUnits(18);
+            var pencil = new Point(inset, inset);
+            MouseAt(pin, "OnMouseDown", pencil);
+            MouseAt(pin, "OnMouseUp", pencil);
             Application.DoEvents();
         }
-        Edit();
-        var editor = Application.OpenForms.OfType<PluginImagePreview>().Single();
-        var tools = editor.Controls.OfType<ToolStrip>().Single();
-        var ids = tools.Items.OfType<ToolStripButton>().Select(t => t.Name).ToHashSet();
-        using (var input = new SnipLite.Plugin.Abstractions.PluginImage(new Bitmap(150, 150)))
-        using (var standard = host.CreatePreview(input))
-        {
-            var standardTools = standard.Controls.OfType<ToolStrip>().Single();
-            Check(ids.SetEquals(standardTools.Items.OfType<ToolStripButton>().Select(t => t.Name))
-                && ids.IsSupersetOf(["copy", "save", "crop", "ocr", "translate", "qr", "pin", "step", "undo", "redo"]),
-                "pin and standard preview use the same complete toolbar");
-        }
-        var view = editor.Controls.OfType<ZoomImageViewport>().Single();
-        Check(view.ContextMenuStrip?.Items[0].Text == UiText.T("更新原贴图（Ctrl+T）"), "context menu identifies the original pin");
-        void Key(PluginImagePreview viewer, Keys key) =>
-            typeof(PluginImagePreview).GetMethod("ProcessCmdKey", CaptureMembers)!.Invoke(viewer, [new Message(), key]);
-        Key(editor, Keys.F1);
-        Check(screenshot == 1, "viewer forwards capture shortcut to host");
-        tools.Items["step"]!.PerformClick();
-        view.SetZoom(1);
-        var at = view.ImageBounds.Location + new Size(120, 90);
-        MouseAt(view, "OnMouseDown", at);
-        MouseAt(view, "OnMouseUp", at);
-        Check(tools.Items["undo"]!.Enabled, "annotation added");
-        Edit();
-        Check(Application.OpenForms.OfType<PluginImagePreview>().Single() == editor && tools.Items["undo"]!.Enabled,
-            "reopening the same pin retains edits in the existing viewer");
-        Shot(editor, "pin-viewer");
-        Key(editor, Keys.Control | Keys.C);
-        Check(copied == 1 && pin.Image == old && editor.Visible, "copy does not apply or close");
-        view.ContextMenuStrip!.Items[1].PerformClick();
-        Check(newPins == 1 && editor.Visible && pin.Image == old, "pin as new retains original and current edits");
-        Key(editor, Keys.Control | Keys.T);
+        using var outside = new Form { StartPosition = FormStartPosition.Manual, TopMost = true,
+            FormBorderStyle = FormBorderStyle.None, Bounds = new Rectangle(area.X + 12, area.Y + 12, 90, 60) };
+        outside.Show();
         Application.DoEvents();
+        Edit();
+        CaptureForm Editor() => Application.OpenForms.OfType<CaptureForm>().Single();
+        var editor = Editor();
+        var type = typeof(CaptureForm);
+        T Field<T>(string field) => (T)type.GetField(field, CaptureMembers)!.GetValue(editor)!;
+        void Key(Keys key) => type.GetMethod("ProcessCmdKey", CaptureMembers)!.Invoke(editor, [new Message(), key]);
+        var screen = SystemInformation.VirtualScreen;
+        var frame = pin.Bounds;
+        frame.Offset(-screen.X, -screen.Y);
+        Check(!Application.OpenForms.OfType<PluginImagePreview>().Any() && editor.Owner == pin
+            && Field<Rectangle>("_selection") == frame && !Field<AnnotationBar>("_bar").MainBounds.IsEmpty,
+            "pin opens a preselected F1 overlay at its current display location");
+        Check(editor.ContextMenuStrip!.Items[0].Text == UiText.T("更新原贴图（Ctrl+T）"), "menu identifies original pin");
+        var bar = Field<AnnotationBar>("_bar");
+        var probe = outside.PointToScreen(new Point(15, 15));
+        Check(editor.Region != null && !editor.Region.IsVisible(editor.PointToClient(probe)) &&
+            WindowFromPoint(probe) == outside.Handle, "the desktop outside the pin remains reachable");
+        outside.Activate();
+        Application.DoEvents();
+        Check(!editor.IsDisposed && editor.Visible, "using another window leaves pin edits open");
+        editor.Activate();
+        Application.DoEvents();
+        outside.Hide();
+        Check(!bar.DragHandle.IsEmpty && bar.ItemBounds("copy").Right <= bar.ItemBounds("finish").Left
+            && bar.ItemBounds("finish").Right == bar.Items.Max(item => item.Rect.Right),
+            "pin toolbar always offers a handle and a final check after copy");
+        Check(Field<Bitmap>("_screenshot").Size == frame.Size, "editing a pin does not capture the desktop");
+        using (var selection = new Bitmap(frame.Width + 48, frame.Height + 48))
+        {
+            using var graphics = Graphics.FromImage(selection);
+            graphics.Clear(Color.White);
+            var offset = new Point(24 - frame.Left, 24 - frame.Top);
+            graphics.TranslateTransform(offset.X, offset.Y);
+            type.GetMethod("DrawSelection", CaptureMembers)!.Invoke(editor, [graphics, true]);
+            foreach (var anchor in AnnotationGeometry.Anchors(frame))
+            {
+                var square = (Rectangle)type.GetMethod("SelectionHandleBounds", CaptureMembers)!.Invoke(editor, [anchor])!;
+                square.Offset(offset);
+                var inside = Rectangle.Inflate(square, -1, -1);
+                var clean = square.Width == square.Height;
+                for (var y = square.Top - 3; y < square.Bottom + 3; y++)
+                for (var x = square.Left - 3; x < square.Right + 3; x++)
+                {
+                    var pixel = selection.GetPixel(x, y).ToArgb();
+                    if (square.Contains(x, y))
+                        clean &= pixel == (inside.Contains(x, y) ? settings.CaptureAnchorColor : settings.Accent.ToArgb());
+                    else clean &= pixel == Color.White.ToArgb() || pixel == settings.Accent.ToArgb();
+                }
+                Check(clean, $"pin handle at {anchor} has an even square border without a dark halo");
+            }
+            selection.Save(Path.Combine(AppContext.BaseDirectory, "pin-selection.png"));
+        }
+        foreach (var scale in new[] { 1f, 1.25f, 1.5f, 2f })
+        {
+            var compact = new AnnotationBar { EditingPin = true, AllowDrag = true, Scale = scale,
+                ButtonOrder = ["copy", "pin", "save"] };
+            compact.Layout(new Rectangle(40, 100, 200, 200), new Size((int)(427 * scale), (int)(760 * scale)));
+            var copy = compact.ItemBounds("copy");
+            var check = compact.ItemBounds("finish");
+            Check(copy.Y == check.Y && check.Left > copy.Right && compact.Items.Last().Id == "finish",
+                "copy and done stay together when toolbar wraps");
+        }
+        using (var strip = new Bitmap(bar.MainBounds.Width, bar.MainBounds.Height))
+        {
+            using var graphics = Graphics.FromImage(strip);
+            graphics.TranslateTransform(-bar.MainBounds.Left, -bar.MainBounds.Top);
+            bar.Render(graphics);
+            strip.Save(Path.Combine(AppContext.BaseDirectory, "pin-toolbar.png"));
+        }
+        var beforePoint = pin.Image.GetPixel(100, 75);
+        var mosaic = new MosaicShape { Rectangular = true, Rect = new Rectangle(frame.X, frame.Y, 10, 10), Block = 23 };
+        Field<List<Shape>>("_shapes").Add(mosaic);
+        using (var composite = (Bitmap)type.GetMethod("RenderComposite", CaptureMembers)!.Invoke(editor, [frame])!)
+            Check(composite.GetPixel(2, 2).ToArgb() == Color.SteelBlue.ToArgb(),
+                "edge mosaic samples only source pixels within the pin");
+        Field<List<Shape>>("_shapes").Clear();
+        Key(Keys.N);
+        var at = frame.Location + new Size(120, 90);
+        MouseAt(editor, "OnMouseDown", at);
+        MouseAt(editor, "OnMouseUp", at);
+        Check(Field<List<Shape>>("_shapes").Count == 1, "annotation added");
+        Edit();
+        Check(Editor() == editor && Field<List<Shape>>("_shapes").Count == 1, "reactivation keeps edits");
+        Key(Keys.N);
+        editor.Update();
+        Check(bar.Tool == ToolKind.None, "toggle the active tool off to move");
+        void Drag(Point point, Size delta)
+        {
+            MouseAt(editor, "OnMouseDown", point);
+            MouseAt(editor, "OnMouseMove", point + delta);
+            MouseAt(editor, "OnMouseUp", point + delta);
+            Application.DoEvents();
+        }
+        var stepWidth = Field<List<Shape>>("_shapes").Single().Width;
+        var move = new Size(35, 22);
+        var originalBar = bar.MainBounds;
+        Drag(frame.Location + new Size(220, 140), move);
+        frame.Offset(move.Width, move.Height);
+        Check(pin.Location == frame.Location + (Size)screen.Location && frame == Field<Rectangle>("_selection")
+            && bar.MainBounds.Location == originalBar.Location + move, "drag moves pin, selection and toolbar together");
+        Check(Field<List<Shape>>("_shapes") is [StepShape step] && step.Center == at + move && step.Width == stepWidth,
+            "ink travels with the pin without scaling");
+        Key(Keys.Control | Keys.Z);
+        Check(Field<List<Shape>>("_shapes").Count == 0 && Field<Rectangle>("_selection") == frame,
+            "undo after move changes the drawing without moving the pin");
+        Key(Keys.Control | Keys.Y);
+        Check(Field<List<Shape>>("_shapes") is [StepShape redo] && redo.Center == at + move, "redo at new position");
+        var barOnly = new Size(21, 12);
+        var toolbarAt = bar.MainBounds.Location;
+        Drag(bar.DragHandle.Location + new Size(8, 8), barOnly);
+        Check(bar.MainBounds.Location == toolbarAt + barOnly && Field<Rectangle>("_selection") == frame
+            && pin.Location == frame.Location + (Size)screen.Location, "toolbar can be positioned independently");
+        var follow = new Size(-28, -15);
+        var vacated = new Point(frame.Right - 7, frame.Top + frame.Height / 2);
+        Drag(at + move, follow);
+        frame.Offset(follow.Width, follow.Height);
+        Check(bar.MainBounds.Location == toolbarAt + barOnly + follow && Field<Rectangle>("_selection") == frame
+            && pin.Location == frame.Location + (Size)screen.Location,
+            "dragging over existing ink moves the pin and preserves the user-positioned toolbar offset");
+        Check(!editor.Region!.IsVisible(vacated) && WindowFromPoint(editor.PointToScreen(vacated)) != editor.Handle,
+            "the old pin position does not intercept clicks after moving");
+        Key(Keys.Control | Keys.C);
+        Check(copied == 1 && pin.Image == old && editor.Visible, "copy does not apply or close");
+        var savedAs = false;
+        editor.SaveImageAs = (_, _, _, _) => savedAs = true;
+        Key(Keys.Control | Keys.S);
+        Check(savedAs && editor.Visible && pin.Image == old, "close after saving a screenshot leaves pin editing open");
+        editor.ContextMenuStrip!.Items[1].PerformClick();
+        Check(newPins == 1 && editor.Visible && pin.Image == old, "pin as new retains original and current edits");
+        var finish = bar.ItemBounds("finish").Location + new Size(8, 8);
+        Check(WindowFromPoint(editor.PointToScreen(finish)) == editor.Handle, "the check is clickable after dragging");
+        MouseAt(editor, "OnMouseDown", finish);
+        Application.DoEvents();
+        Check(pin.Location == frame.Location + (Size)screen.Location && pin.Region == null,
+            "finish leaves the original pin at the dragged location");
         Check(editor.IsDisposed && pin.Visible && pin.Image != old && pin.Image.Size == new Size(480, 300)
             && pin.Size == new Size(576, 360), "apply back at source resolution and keep display scale");
+        Check(pin.Image.GetPixel(100, 75) != beforePoint && pin.Image.GetPixel(10, 10).ToArgb() == Color.SteelBlue.ToArgb(),
+            "annotations map back to source coordinates without pin controls");
+        Check(pin.Image.GetPixel(30, 40).A == 83, "untouched pixels keep their source alpha");
         Check(before != null && !before.SequenceEqual(pin.HistoryPng!), "edit persists in pin history");
         var edited = pin.Image;
         Edit();
-        Application.OpenForms.OfType<PluginImagePreview>().Single().Close();
-        Check(pin.Image == edited, "cancel keeps last saved edit");
+        editor = Editor();
+        Key(Keys.Escape);
+        Check(editor.IsDisposed && pin.Image == edited, "Escape keeps last saved edit");
         Edit();
-        var cropViewer = Application.OpenForms.OfType<PluginImagePreview>().Single();
-        var cropTools = cropViewer.Controls.OfType<ToolStrip>().Single();
-        cropTools.Items["crop"]!.PerformClick();
-        cropViewer.Controls.OfType<CropToolbar>().Single().Selection!.SetSize(new Size(240, 160));
-        cropTools.Items["pin"]!.PerformClick();
+        editor = Editor();
+        MouseAt(editor, "OnMouseDown", new Point(frame.Right - 1, frame.Bottom - 1));
+        MouseAt(editor, "OnMouseUp", new Point(frame.Right - 1 + 50, frame.Bottom - 1 + 50));
+        Check(Field<Rectangle>("_selection") == frame, "selection cannot escape the pin");
+        MouseAt(editor, "OnMouseDown", frame.Location + new Size(1, 1));
+        MouseAt(editor, "OnMouseUp", frame.Location + new Size(289, 169));
+        Check(Field<Rectangle>("_selection").Size == new Size(288, 192), "dragging F1 handles crops the pin");
+        Key(Keys.Enter);
         Application.DoEvents();
         Check(pin.Image.Size == new Size(240, 160) && pin.Size == new Size(288, 192)
-            && cropViewer.IsDisposed && PinForm.OpenCount == 1, "crop updates source and scaled window in place");
+            && editor.IsDisposed && PinForm.OpenCount == 1 && pin.Location == frame.Location + (Size)screen.Location + new Size(288, 168),
+            "crop stays where the selection was completed");
         pin.Close();
         Check(PinForm.RestoreLast(settings, host), "edited pin restored from history");
         Application.DoEvents();
@@ -139,10 +281,24 @@ internal static partial class Program
         var item = restored.ContextMenuStrip!.Items.Cast<ToolStripItem>().Single(i => i.Text == UiText.T("标注贴图"));
         item.PerformClick();
         Application.DoEvents();
-        var restoredViewer = Application.OpenForms.OfType<PluginImagePreview>().Single();
-        Check(restoredViewer.Visible, "restored pin can open the same viewer from menu");
+        var restoredViewer = Editor();
+        Check(restoredViewer.Visible, "restored pin opens F1 from menu");
         restored.Close();
-        Check(restoredViewer.IsDisposed, "closing pin releases the viewer");
+        Check(restoredViewer.IsDisposed, "closing pin releases the editor");
+
+        using var longPin = new PinForm(new Bitmap(320, 6000), center, settings: settings, previewHost: host);
+        longPin.Image.SetPixel(150, 5990, Color.Orange);
+        longPin.Show();
+        typeof(PinForm).GetMethod("Reset", CaptureMembers)!.Invoke(longPin, null);
+        typeof(PinForm).GetMethod("EditPin", CaptureMembers)!.Invoke(longPin, null);
+        Application.DoEvents();
+        editor = Editor();
+        var fitted = Field<Rectangle>("_selection");
+        Check(fitted.Width < longPin.Width && fitted.Height <= area.Height, "panned long pin fits entirely in the editor");
+        Check(TrayContext.TryPinActiveCapture(editor), "F3 confirms the active pin editor");
+        Check(longPin.Image.Size == new Size(320, 6000) && longPin.Image.GetPixel(150, 5990).ToArgb() == Color.Orange.ToArgb(),
+            "a fitted preview retains off-screen source pixels");
+        longPin.Close();
     }
 
     private static void CheckSelectionRatios()

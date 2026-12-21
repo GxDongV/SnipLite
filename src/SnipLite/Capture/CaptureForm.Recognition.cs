@@ -15,6 +15,29 @@ internal sealed partial class CaptureForm
     private string? _qrText;
     private bool _qrStatusVisible;
 
+    private void RefreshTextMarker()
+    {
+        if (!_bar.MarkingText || !_hasSelection || _finished)
+        {
+            _bar.TextMarker.Cancel();
+            return;
+        }
+        var crop = Crop;
+        Bitmap SnapshotSource()
+        {
+            // A live editor can change underneath us. Recognize one frame per explicit selection of the mode.
+            if (_recordingLive)
+            {
+                lock (_liveGate)
+                    if (_liveSource is not null) return (Bitmap)_liveSource.Clone();
+            }
+            if (_pinSource != null) return _pinSource.Clone(SourceCrop(crop), System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            return _screenshot.Clone(crop, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        }
+        _ = _bar.TextMarker.EnsureAsync(crop, _settings.OcrModel, SnapshotSource,
+            () => { UpdateCursor(); Invalidate(); });
+    }
+
     private async Task RecognizeSelectionAsync(bool ocr)
     {
         if (!_hasSelection || _recognitionBusy || _ocrMode || _finished) return;
@@ -34,6 +57,7 @@ internal sealed partial class CaptureForm
         _showMagnifier = false;
         UpdateCrosshair();
         _bar.OcrMode = ocr;
+        if (ocr) _bar.TextMarker.Cancel();
         _bar.OcrCopyVisible = false;
         _bar.ResultCopied = false;
         _bar.SetStatus(() => ocr ? UiText.T("正在识别文字…  Esc 返回标注") : UiText.T("正在识别二维码 / 条码…  Esc 取消"));
@@ -43,10 +67,12 @@ internal sealed partial class CaptureForm
         {
             if (ocr)
             {
-                var document = await Services.RecognizeTextAsync(image, _settings.OcrModel, cancellation.Token);
+                var document = _pinSource == null
+                    ? await Services.RecognizeTextAsync(image, _settings.OcrModel, cancellation.Token)
+                    : await Services.ReadImageTextAsync(image, _settings.OcrModel, cancellation.Token);
                 if (IsDisposed || version != _recognitionVersion) return;
                 _recognitionBusy = false;
-                _ocrDocument = document;
+                _ocrDocument = document.MapTo(image.Size, crop.Size);
                 _bar.OcrCopyVisible = document.Characters.Count > 0;
                 _bar.SetStatus(() => document.Characters.Count == 0
                     ? UiText.T("未识别到文字，按 Esc 返回后调整选区")
@@ -96,6 +122,7 @@ internal sealed partial class CaptureForm
         _ocrDocument = null;
         _ocrAnchor = _ocrEnd = -1;
         _bar.OcrMode = false;
+        RefreshTextMarker();
         _bar.OcrCopyVisible = false;
         _bar.ResultCopied = false;
         _bar.Status = "";

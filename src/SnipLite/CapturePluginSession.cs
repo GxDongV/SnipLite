@@ -54,6 +54,8 @@ internal sealed partial class CaptureForm
             ReleaseLiveSource();
         }
         _recordingLive = live;
+        _bar.TextMarker.Clear();
+        RefreshTextMarker();
         if (live)
         {
             _liveEditorTimer = new System.Windows.Forms.Timer { Interval = 80 };

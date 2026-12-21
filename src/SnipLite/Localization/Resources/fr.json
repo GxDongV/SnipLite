@@ -1,4 +1,11 @@
 {
+  "capture.closeAfterSave": "Fermer automatiquement la fenêtre de capture après l’enregistrement",
+  "plugins.imageTools": "Utiliser dans d’autres outils",
+  "plugins.imageToolsHint": "Les extensions sélectionnées apparaissent dans l’éditeur d’images épinglées et la visionneuse. Seules les extensions de traitement et d’exportation d’images activées sont proposées.",
+  "pin.finish": "Terminer et mettre à jour l’image épinglée",
+  "marker.text": "Surligner le texte",
+  "marker.recognizing": "Reconnaissance du texte…",
+  "marker.unavailable": "Impossible de surligner le texte. Utilisez le pinceau ou le rectangle.",
   "ocr.model.download": "Obtenir le modèle…",
   "ocr.model.import": "Importer un paquet…",
   "ocr.model.info": "Téléchargez environ 25 Mio depuis GitHub Releases ou importez un paquet hors ligne. Le modèle sera activé après vérification. La reconnaissance reste locale.",

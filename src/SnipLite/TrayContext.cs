@@ -299,6 +299,7 @@ internal sealed class TrayContext : ApplicationContext
         }
         _history.Trim(_settings.HistoryImageLimit);
         PinForm.TrimHistory(_settings.PinHistoryLimit);
+        _pluginHost.RefreshImageButtons(_plugins);
         PinForm.ApplySettingsToAll(); _overlay?.Invalidate(); ApplyHotkeys();
     }
 
@@ -464,6 +465,7 @@ internal sealed class TrayContext : ApplicationContext
     private void PasteFromClipboard()
     {
         if (TryPinActiveCapture(_overlay)) return;
+        if (Form.ActiveForm is CaptureForm { Owner: PinForm, ContainsFocus: true } editor && TryPinActiveCapture(editor)) return;
         EnsureHistory();
         if (PinForm.RestoreHidden()) return;
         var sequence = GetClipboardSequenceNumber();

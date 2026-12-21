@@ -107,6 +107,7 @@ internal static partial class Program
         foreach (var (tool, y) in new[] { ("pen", 180), ("marker", 305) })
         {
             type.GetMethod("Command", CaptureMembers)!.Invoke(form, [tool]);
+            if (tool == "marker") type.GetMethod("Command", CaptureMembers)!.Invoke(form, ["modebrush"]);
             Mouse("OnMouseDown", 160, y);
             Paint(crop);
             foreach (var p in new[] { new Point(210, y + 15), new Point(260, y + 34), new Point(313, y - 10) })

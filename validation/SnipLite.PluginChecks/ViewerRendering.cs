@@ -112,6 +112,7 @@ internal static partial class Program
         foreach (var tool in new[] { "pen", "marker" })
         {
             tools.Items[tool]!.PerformClick();
+            if (tool == "marker") form.GetType().GetMethod("EditCommand", CaptureMembers)!.Invoke(form, ["modebrush"]);
             Mouse("OnMouseDown", 120, 95);
             Paint(view.ClientRectangle);
             CompareDrag(155, 160);

@@ -1,4 +1,11 @@
 {
+  "capture.closeAfterSave": "Automatically close the capture window after saving",
+  "plugins.imageTools": "Use in other tools",
+  "plugins.imageToolsHint": "Selected plugins appear in the pin editor and image viewer. Only enabled image processing and export plugins are listed.",
+  "pin.finish": "Finish editing and update the original pin",
+  "marker.text": "Highlight text",
+  "marker.recognizing": "Recognizing text…",
+  "marker.unavailable": "Cannot highlight text. Try the brush or rectangle.",
   "ocr.model.download": "Get enhanced model…",
   "ocr.model.import": "Import package…",
   "ocr.model.info": "Download about 25 MiB from GitHub Releases or import an offline package. The model is enabled after verification. OCR runs locally.",

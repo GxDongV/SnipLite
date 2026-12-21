@@ -9,11 +9,16 @@ internal static partial class Program
     {
         LanguageService.Configure("zh-CN");
         var defaults = new AppSettings();
+        Check(defaults.CloseCaptureAfterSave && AppSettings.Reset().CloseCaptureAfterSave, "close on save defaults to on");
         Check(defaults.AfterSelection == SnipCompletion.CopyAndEdit && defaults.CopyCaptureHotkey == Keys.None,
             "preserve normal default and avoid registering a new shortcut");
         var file = Path.Combine(Path.GetTempPath(), $"snip-settings-{Guid.NewGuid():N}.json");
         try
         {
+            File.WriteAllText(file, "{}");
+            Check(AppSettings.LoadFrom(file).CloseCaptureAfterSave, "older profiles default to closing after save");
+            new AppSettings { CloseCaptureAfterSave = false, AutoBackup = false }.SaveTo(file);
+            Check(!AppSettings.LoadFrom(file).CloseCaptureAfterSave, "explicit keep-open choice survives reload");
             foreach (var copy in new[] { false, true })
             foreach (var exit in new[] { false, true })
             {
@@ -43,6 +48,7 @@ internal static partial class Program
         finally { File.Delete(file); }
 
         var screen = Screen.PrimaryScreen!.Bounds;
+        CheckCaptureExit(screen);
         foreach (var mode in new[] { CaptureMode.Snip, CaptureMode.QuickCopy })
         foreach (var choice in Enum.GetValues<SnipCompletion>())
         {
@@ -91,10 +97,76 @@ internal static partial class Program
             bmp.Save(Path.Combine(AppContext.BaseDirectory, name + ".png"));
         }
         Preview(2, 1, "behavior");
+        Check(Descendants(form).OfType<FluentToggle>().Single(t => t.Text == "保存后自动关闭截图窗口").Checked,
+            "capture behavior shows close after save enabled");
         var field = Descendants(form).OfType<FluentButton>().Single(b => b.DropDown && b.AccessibleName == "截屏框选后");
         Check(field.Text == "复制并继续编辑", "default action shown");
         Preview(5, 0, "shortcuts");
         Check(Descendants(form).Any(c => c.Text == HotkeyDefinitions.QuickCopyLabel ||
             c.AccessibleName == HotkeyDefinitions.QuickCopyLabel), "quick capture hotkey shown");
+    }
+
+    private static void CheckCaptureExit(Rectangle screen)
+    {
+        var region = new Rectangle(screen.Left + 80, screen.Top + 80, 280, 160);
+        var settings = new AppSettings { DetectWindows = false, DetectElements = false, IgnoreInjectedCopy = false,
+            ShowCrosshair = false, AutoMagnifier = false, AfterSelection = SnipCompletion.Edit, DisplayLanguage = "zh-CN" };
+        static void Key(CaptureForm form, Keys key) => typeof(CaptureForm).GetMethod("ProcessCmdKey", CaptureMembers)!
+            .Invoke(form, [Message.Create(form.Handle, 0, 0, 0), key]);
+
+        const uint rightDown = 0x204, rightUp = 0x205;
+        foreach (var point in new[] { 140 | (120 << 16), 20 | (20 << 16) })
+        {
+            using var form = new CaptureForm(screen, CaptureMode.Snip, settings, region);
+            form.Show();
+            Application.DoEvents();
+            var handle = form.Handle;
+            SendLanguageListMessage(handle, rightDown, 2, point);
+            Application.DoEvents();
+            Check(!form.IsDisposed && form.Visible && form.Capture, "overlay owns the pointer until right button up");
+            SendLanguageListMessage(handle, rightUp, 0, point + 5);
+            Application.DoEvents();
+            Check(form.IsDisposed, "right release cancels inside and outside the selection");
+        }
+
+        settings.ExitCaptureOnDeactivate = true;
+        foreach (var close in new[] { true, false })
+        {
+            settings.CloseCaptureAfterSave = close;
+            using var form = new CaptureForm(screen, CaptureMode.Snip, settings, region);
+            form.Show();
+            Application.DoEvents();
+            var saved = 0;
+            form.SavedAs += (image, bounds) =>
+            {
+                Check(!form.IsDisposed && image.Size == region.Size && bounds == region, "save records history before close");
+                saved++;
+            };
+            form.SaveImageAs = (_, _, _, _) =>
+            {
+                typeof(CaptureForm).GetMethod("OnDeactivate", CaptureMembers)!.Invoke(form, [EventArgs.Empty]);
+                Application.DoEvents();
+                return false;
+            };
+            Key(form, Keys.Control | Keys.S);
+            Check(form.Visible && saved == 0, "cancelled dialog preserves editor");
+            form.SaveImageAs = (_, _, _, _) => true;
+            typeof(CaptureForm).GetMethod("InvokeToolbarItem", CaptureMembers)!.Invoke(form, ["save"]);
+            Check(form.IsDisposed == close && saved == 1, "toolbar save honors the close preference");
+
+            using var quick = new CaptureForm(screen, CaptureMode.Snip, settings, region);
+            quick.Show();
+            Application.DoEvents();
+            var attempts = 0;
+            quick.OutputRequested += result =>
+            {
+                result.Image.Dispose();
+                return ++attempts == 2;
+            };
+            Key(quick, Keys.Control | Keys.Shift | Keys.S);
+            Check(quick.Visible && attempts == 1, "failed quick save keeps selection");
+            Key(quick, Keys.Control | Keys.Shift | Keys.S);
+            Check(quick.IsDisposed == close && attempts == 2, "quick save honors the close preference");
+        }
     }
 }

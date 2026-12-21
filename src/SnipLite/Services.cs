@@ -19,6 +19,36 @@ internal static partial class Services
         }
     }
 
+    // Adjacent tiles overlap so a line crossing a boundary can be read in full.
+    // Each glyph belongs to the tile containing its center in the non-overlapping core.
+    internal static async Task<OcrDocument> ReadImageTextAsync(Bitmap image, OcrModelKind model, CancellationToken token)
+    {
+        const int stride = 3072;
+        const int overlap = 128;
+        if (image.Height <= 4096) return await RecognizeTextAsync(image, model, token);
+        var characters = new List<RecognizedCharacter>();
+        for (var y = 0; y < image.Height; y += stride)
+        {
+            token.ThrowIfCancellationRequested();
+            var top = Math.Max(0, y - overlap);
+            var bottom = Math.Min(image.Height, y + stride + overlap);
+            using var tile = image.Clone(new Rectangle(0, top, image.Width, bottom - top), PixelFormat.Format32bppArgb);
+            var part = await RecognizeTextAsync(tile, model, token);
+            var first = true;
+            foreach (var character in part.Characters)
+            {
+                var bounds = character.Bounds;
+                bounds.Offset(0, top);
+                var center = bounds.Y + bounds.Height / 2;
+                if (center < y || center >= y + stride) continue;
+                var prefix = first && characters.Count > 0 ? Environment.NewLine : character.Prefix;
+                characters.Add(character with { Bounds = bounds, Prefix = prefix });
+                first = false;
+            }
+        }
+        return OcrDocument.FromCharacters(characters);
+    }
+
     public static string? DecodeQr(Bitmap bitmap)
     {
         try

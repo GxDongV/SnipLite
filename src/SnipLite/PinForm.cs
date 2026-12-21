@@ -331,7 +331,7 @@ internal sealed partial class PinForm : Form
     }
     private void UpdateShadow()
     {
-        if (_resizing || !_settings.PinShadow || !Visible) { _shadow?.Hide(); return; }
+        if (_resizing || _editor != null || !_settings.PinShadow || !Visible) { _shadow?.Hide(); return; }
         _shadow ??= new PinShadowWindow();
         if (!_shadow.Visible) _shadow.Show(this);
         var scale = DeviceDpi / 96f;
@@ -351,7 +351,7 @@ internal sealed partial class PinForm : Form
         if (visible.Width <= 0 || visible.Height <= 0) return;
         if (_resizing)
         {
-            // Avoid allocating a new high-quality cache at every intermediate grip position.
+            // Avoid allocating a new high-quality cache at every intermediate edge position.
             graphics.InterpolationMode = _settings.PinSmoothScaling ? InterpolationMode.Bilinear : InterpolationMode.NearestNeighbor;
             graphics.PixelOffsetMode = PixelOffsetMode.Half;
             ZoomImageViewport.DrawVisible(graphics, _image, new Rectangle(-_offset.X, -_offset.Y, _scaledSize.Width, _scaledSize.Height), visible);
@@ -607,8 +607,10 @@ internal sealed partial class PinForm : Form
 
     private void RefreshDragCursor(Keys key)
     {
-        if (!Capture && _hotControl == PinControl.None && key is Keys.ControlKey or Keys.ShiftKey or Keys.Menu or Keys.Space)
-            UpdateTextCursor(PointToClient(Cursor.Position));
+        if (Capture || key is not (Keys.ControlKey or Keys.ShiftKey or Keys.Menu or Keys.Space)) return;
+        var pointer = PointToClient(Cursor.Position);
+        UpdatePinHover(pointer);
+        if (_hotControl == PinControl.None) UpdateTextCursor(pointer);
     }
     private void Reset()
     {
@@ -740,7 +742,7 @@ internal sealed partial class PinForm : Form
                 document = await Services.RecognizeTextAsync(snapshot, _settings.OcrModel, cancellation.Token);
             if (_resourcesReleased || IsDisposed || cancellation.IsCancellationRequested) return;
             _ocrDocument = document;
-            if (!_dragging) UpdateTextCursor(PointToClient(Cursor.Position));
+            if (!Capture && _hotControl == PinControl.None) UpdateTextCursor(PointToClient(Cursor.Position));
             if (_copyAllAfterOcr) CopyText(document.Text);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }

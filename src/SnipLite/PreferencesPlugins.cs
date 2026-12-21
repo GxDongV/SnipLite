@@ -40,6 +40,21 @@ internal sealed partial class PreferencesForm
         if (buttons.Length == 0) HintText("启用插件后，可在这里控制插件按钮的显示。");
         foreach (var (id, label, icon) in buttons)
             ToolbarSwitch(preview, id, label, icon);
+
+        Section("在其他功能中使用", () => { });
+        HintText("选中的插件会显示在贴图编辑和图片查看器中。这里只列出已启用的图片处理和导出插件。");
+        Value(nameof(_s.ImageToolbarPlugins));
+        foreach (var command in commands.Where(c => c.ExecuteOnImage != null))
+        {
+            var id = command.Id;
+            Check(command.Title.Get(Localization.LanguageService.CurrentLanguage), _s.ImageToolbarPlugins.Contains(id),
+                enabled => Change(() =>
+                {
+                    var selected = new HashSet<string>(_s.ImageToolbarPlugins, StringComparer.Ordinal);
+                    if (enabled) selected.Add(id); else selected.Remove(id);
+                    _s.ImageToolbarPlugins = selected;
+                }), "plugin", command.Icon);
+        }
     }
 
     private void ToolbarSwitch(ToolbarLayoutPreview preview, string id, string title, Image? pluginIcon = null) =>

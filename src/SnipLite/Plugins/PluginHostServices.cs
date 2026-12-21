@@ -76,9 +76,36 @@ internal sealed class PluginHostServices(AppSettings settings, Action<PluginImag
 
     internal event Action? ScreenshotRequested;
 
-    internal PluginImagePreview CreatePreview(PluginImage image, string? fileName = null, Action<Bitmap>? applyPin = null)
+    private PluginManager? _manager;
+    internal IReadOnlyList<(string Id, string Title, Image? Icon)> ImageButtons { get; private set; } = [];
+    internal event Action? ImageButtonsChanged;
+
+    internal void RefreshImageButtons(PluginManager manager)
     {
-        var preview = new PluginImagePreview(image, settings, publish, this, fileName, applyPin: applyPin);
+        _manager = manager;
+        var next = manager.Commands
+            .Where(c => c.ExecuteOnImage != null && settings.ImageToolbarPlugins.Contains(c.Id))
+            .Select(c => (c.Id, c.Title.Get(Language), c.Icon)).ToArray();
+        if (ImageButtons.SequenceEqual(next)) return;
+        ImageButtons = next;
+        ImageButtonsChanged?.Invoke();
+    }
+
+    internal Task ExecuteImageCommandAsync(string id, Func<PluginImage> snapshot) =>
+        _manager != null && settings.ImageToolbarPlugins.Contains(id)
+            ? _manager.ExecuteAsync(id, snapshot: snapshot) : Task.CompletedTask;
+
+    internal void PublishPinEdit(CaptureResult result)
+    {
+        using var image = new PluginImage(result.Image, result.Bounds);
+        if (result.Action == CaptureAction.QuickSave)
+            Services.SaveCaptureFile(image.Image, settings, settings.QuickSaveDirectory);
+        else publish(image, result.Action == CaptureAction.Pin);
+    }
+
+    internal PluginImagePreview CreatePreview(PluginImage image, string? fileName = null)
+    {
+        var preview = new PluginImagePreview(image, settings, publish, this, fileName);
         preview.ScreenshotRequested += () => ScreenshotRequested?.Invoke();
         return preview;
     }

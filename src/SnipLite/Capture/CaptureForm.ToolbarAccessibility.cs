@@ -28,6 +28,7 @@ internal sealed partial class CaptureForm
             "undo" => UiText.T("撤销（Ctrl+Z）"),
             "redo" => UiText.T("重做（Ctrl+Y）"),
             "fill" => UiText.T("填充"),
+            "pin" when _pinSource != null => UiText.T("更新原贴图（Ctrl+T）"),
             _ => AnnotationBar.Hint(id, _ocrMode)
         };
     }

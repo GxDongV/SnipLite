@@ -15,10 +15,15 @@ internal sealed partial class PluginImagePreview
             return;
         }
         if (shape is StepShape step) { Bar.LoadStep(step, 1); return; }
-        Bar.ActiveWidth = shape.Width;
+        if (shape is not MarkerShape { TextRuns: not null }) Bar.ActiveWidth = shape.Width;
         if (shape is ArrowShape arrow) Bar.ArrowStyle = arrow.Style;
         if (shape is MosaicShape mosaic) { Bar.MosaicBlock = mosaic.Block; Bar.MosaicRectangle = mosaic.Rectangular; }
-        if (shape is MarkerShape marker) { Bar.MarkerOpacity = marker.Opacity; Bar.MarkerRectangle = marker.Rectangular; }
+        if (shape is MarkerShape marker)
+        {
+            Bar.MarkerOpacity = marker.Opacity;
+            Bar.MarkerMode = marker.Mode;
+            RefreshTextMarker();
+        }
         if (shape is EraserShape eraser) Bar.EraserRectangle = eraser.Rectangular;
     }
 
@@ -30,6 +35,7 @@ internal sealed partial class PluginImagePreview
         if (Bar.Tool == ToolKind.Marker) _markerColor = Bar.Color;
         else _penColor = Bar.Color;
         Bar.Tool = tool == Bar.Tool ? ToolKind.None : tool;
+        RefreshTextMarker();
         Bar.Color = Bar.Tool == ToolKind.Marker ? _markerColor : _penColor;
         _viewport.Focus();
         RefreshEditor();
@@ -70,7 +76,10 @@ internal sealed partial class PluginImagePreview
             case "undo": Restore(_undo, _redo); return;
             case "redo": Restore(_redo, _undo); return;
             case "pin": Publish(true); return;
-            case "close": ExitRecognition(); RefreshEditor(); return;
+            case "close":
+                if (Bar.MarkingText && Bar.Status.Length == 0) SetTool(ToolKind.None);
+                else { ExitRecognition(); RefreshEditor(); }
+                return;
             case "translate":
                 if (Bar.TranslationMode) { ExitRecognition(); RefreshEditor(); }
                 else _ = TranslateImageAsync();
@@ -98,11 +107,9 @@ internal sealed partial class PluginImagePreview
                 AnnotationOptions.ShowWidthPicker(_toolbar, Bar, id, null,
                     value => Change(shape => shape.Width = value), _viewport);
                 return;
-            case "moderect": case "modebrush":
-                var rect = id == "moderect";
-                if (Bar.Tool == ToolKind.Marker) Bar.MarkerRectangle = rect;
-                if (Bar.Tool == ToolKind.Mosaic) Bar.MosaicRectangle = rect;
-                if (Bar.Tool == ToolKind.Eraser) Bar.EraserRectangle = rect;
+            case "moderect": case "modebrush": case "modetext":
+                Bar.SetAreaMode(id);
+                RefreshTextMarker();
                 _selected = null;
                 RefreshEditor();
                 return;

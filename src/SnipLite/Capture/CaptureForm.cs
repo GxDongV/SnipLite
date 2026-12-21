@@ -116,7 +116,7 @@ internal sealed partial class CaptureForm : Form
 
     private Shape? _current;
     private readonly StrokeSampler _strokeSampler = new();
-    private bool PreviewStroke => !_recordingLive && StrokeSampler.Supports(_current);
+    private bool PreviewStroke => !_recordingLive && (StrokeSampler.Supports(_current) || _current is MarkerShape { TextRuns: not null });
     private Point _anchor;
     private Point _cursor;
     private Rectangle _selection;
@@ -124,6 +124,8 @@ internal sealed partial class CaptureForm : Form
     private bool _sizeBadgePressed;
     private bool _sizeEditorOpen;
     private bool _colorPickerOpen;
+    private bool _saveDialogOpen;
+    private bool _cancelOnRightRelease;
     private enum RegionGesture { Idle, PressedTarget, PressedOutside, Drawing }
     private RegionGesture _regionGesture;
     private bool IsPickingRegion => _regionGesture != RegionGesture.Idle;
@@ -145,7 +147,7 @@ internal sealed partial class CaptureForm : Form
     private MagnifierFrame? _magnifierFrame;
     private Point? _magnifierPresentedPoint;
     private bool _magnifierFramePending;
-    private bool MagnifierVisible => _showMagnifier || _dragMode >= 3 || _settings.AutoMagnifier && !_hasSelection;
+    private bool MagnifierVisible => _pinSource == null && (_showMagnifier || _dragMode >= 3 || _settings.AutoMagnifier && !_hasSelection);
     private bool DrawingRectangleOrEllipse => _dragMode == 1 && _current is BoxShape;
 
     public event Func<CaptureResult, bool>? OutputRequested;
@@ -157,15 +159,16 @@ internal sealed partial class CaptureForm : Form
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public IReadOnlyList<(string Id, string Title, Image? Icon)> PluginButtons { get; set; } = Array.Empty<(string, string, Image?)>();
 
-    public CaptureForm(Rectangle virtualScreen, CaptureMode mode, AppSettings settings, Rectangle? preset = null, bool showFrozenCursor = true, Size selectionRatio = default)
+    public CaptureForm(Rectangle virtualScreen, CaptureMode mode, AppSettings settings, Rectangle? preset = null, bool showFrozenCursor = true, Size selectionRatio = default, Bitmap? pinSource = null)
     {
         _virtual = virtualScreen;
+        _pinSource = pinSource;
         var initialPointer = Win32.CursorPosition();
         _initialSizeViewport = LocalTarget(Screen.FromPoint(initialPointer).Bounds);
         if (_initialSizeViewport.IsEmpty) _initialSizeViewport = new Rectangle(Point.Empty, _virtual.Size);
         _snipCompletion = mode switch
         {
-            CaptureMode.Snip => settings.AfterSelection,
+            CaptureMode.Snip when pinSource == null => settings.AfterSelection,
             CaptureMode.QuickCopy => SnipCompletion.CopyAndExit,
             _ => SnipCompletion.Edit
         };
@@ -179,8 +182,8 @@ internal sealed partial class CaptureForm : Form
         _magnifierZoom = settings.MagnifierZoom;
         _preset = preset;
         SelectionRatio = selectionRatio;
-        if (settings.DetectWindows || settings.DetectElements) _targets = new DesktopTargets();
-        if (settings.DetectElements)
+        if (pinSource == null && (settings.DetectWindows || settings.DetectElements)) _targets = new DesktopTargets();
+        if (pinSource == null && settings.DetectElements)
         {
             var automation = _automation = new NativeUiAutomation();
             if (preset is null && _targets!.NativeAt(initialPointer, false) is { Window: var window, WindowBounds: var bounds }
@@ -191,9 +194,10 @@ internal sealed partial class CaptureForm : Form
             }
         }
 
-        var captureCursor = !_pluginRegionOnly && settings.CaptureCursor && !settings.DisableCursorCapture;
-        _screenshot = ScreenCapture.Capture(_virtual,
-            includeCursor: captureCursor && showFrozenCursor);
+        var captureCursor = pinSource == null && !_pluginRegionOnly && settings.CaptureCursor && !settings.DisableCursorCapture;
+        _screenshot = pinSource == null
+            ? ScreenCapture.Capture(_virtual, includeCursor: captureCursor && showFrozenCursor)
+            : new Bitmap(preset!.Value.Width, preset.Value.Height, PixelFormat.Format32bppPArgb);
         if (captureCursor && !showFrozenCursor) _outputCursor = Win32.CaptureCursor();
 
         FormBorderStyle = FormBorderStyle.None;
@@ -206,6 +210,7 @@ internal sealed partial class CaptureForm : Form
         KeyPreview = true;
         _ = new StepNumberEditor(this, _bar, () => _selectedAnnotation as StepShape, SaveUndo, InvalidateAnnotations);
         Text = "SnipLite";
+        if (pinSource != null) InitializePinFrame(preset!.Value);
 
         _badgeFont = new Font("Consolas", 10f, FontStyle.Bold);
         _targetTimer.Tick += (_, _) =>
@@ -255,12 +260,12 @@ internal sealed partial class CaptureForm : Form
             _selection = Rectangle.Intersect(preset, new Rectangle(Point.Empty, _virtual.Size));
             _hasSelection = _selection.Width > 0 && _selection.Height > 0;
         }
-        if (_settings.BlockLeftWindows || _settings.BlockRightWindows || _settings.IgnoreInjectedCopy)
+        if (_pinSource == null && (_settings.BlockLeftWindows || _settings.BlockRightWindows || _settings.IgnoreInjectedCopy))
             _keyboardHook = new CaptureKeyboardHook(Handle, _settings);
 
         Activate();
         _cursor = CursorToLocal();
-        if (_settings.ShowCrosshair) _crosshair = new CaptureCrosshair(this, _virtual, _settings.Accent);
+        if (_pinSource == null && _settings.ShowCrosshair) _crosshair = new CaptureCrosshair(this, _virtual, _settings.Accent);
         UpdateCursor();
         if (!_hasSelection)
         {
@@ -274,7 +279,7 @@ internal sealed partial class CaptureForm : Form
             UpdateTarget();
             if (_initialAutomationWarmup is { IsCompleted: false } warmup) _ = UpdateTargetAfterWarmup(warmup);
         }
-        _targetTimer.Start();
+        if (_pinSource == null) _targetTimer.Start();
         QueueMagnifierFrame();
         Invalidate();
         base.OnShown(e);
@@ -294,6 +299,7 @@ internal sealed partial class CaptureForm : Form
         Localization.LanguageService.Changed -= RefreshInterfaceLanguage;
         _recognitionVersion++;
         CancelRecognition();
+        _bar.TextMarker.Clear();
         _translation?.Close();
         _targetTimer.Stop(); _targetTimer.Dispose();
         _captureFrames.Dispose();
@@ -321,6 +327,11 @@ internal sealed partial class CaptureForm : Form
         _liveEditorTimer = null;
         ReleaseLiveSource();
         _outputCursor?.Dispose();
+        if (_pinSource != null && ContextMenuStrip is { } pinMenu)
+        {
+            ContextMenuStrip = null;
+            SnipMenu.DisposeAfterClose(pinMenu);
+        }
         _screenshot.Dispose();
         _annotationLayer?.Dispose();
         _badgeFont.Dispose();
@@ -381,7 +392,13 @@ internal sealed partial class CaptureForm : Form
         var g = e.Graphics;
         var dirty = Rectangle.Intersect(e.ClipRectangle, new Rectangle(Point.Empty, _virtual.Size));
         if (dirty.Width <= 0 || dirty.Height <= 0) return;
-        if (_recordingLive) DrawPluginFrame(g, e.ClipRectangle);
+        if (_pinSource != null)
+        {
+            using var background = new SolidBrush(AppTheme.Current.Card);
+            g.FillRectangle(background, dirty);
+            g.DrawImageUnscaled(_screenshot, _pinFrame.Location);
+        }
+        else if (_recordingLive) DrawPluginFrame(g, e.ClipRectangle);
         else
         {
             var state = g.Save();
@@ -408,7 +425,7 @@ internal sealed partial class CaptureForm : Form
         }
 
         var opening = VisibleRegion;
-        if (!_recordingLive) using (var dim = new SolidBrush(Color.FromArgb(Math.Clamp(_settings.MaskOpacity, 0, 200), Color.FromArgb(_settings.CaptureMaskColor))))
+        if (_pinSource == null && !_recordingLive) using (var dim = new SolidBrush(Color.FromArgb(Math.Clamp(_settings.MaskOpacity, 0, 200), Color.FromArgb(_settings.CaptureMaskColor))))
         {
             if (!opening.IsEmpty)
             {
@@ -475,7 +492,7 @@ internal sealed partial class CaptureForm : Form
                 _bar.CanUndo = CanRestore(_undo);
                 _bar.CanRedo = CanRestore(_redo);
                 _bar.EnterAction = _translationCapture || _ocrCapture || _qrCaptureOnly || _ocrMode || _recognitionBusy
-                    ? CaptureAction.None : _settings.ToolbarEnterAction;
+                    ? CaptureAction.None : _pinSource != null ? CaptureAction.Pin : _settings.ToolbarEnterAction;
                 if (_toolbarDrag is not { Started: true }) LayoutCaptureToolbar();
                 UpdateToolbarTransition(_bar.Visible);
                 if (_barVisible)
@@ -525,6 +542,7 @@ internal sealed partial class CaptureForm : Form
             DrawMagnifier(g, magnifier);
 
         DrawSelectionBadge(g);
+        if (_pinSource != null) UpdatePinRegion();
         if (_hasSelection) _bar.SizePreview.Draw(g, this, _bar, _selection, Ui);
     }
 
@@ -590,9 +608,22 @@ internal sealed partial class CaptureForm : Form
 
         if (handles)
         {
+            using var brush = new SolidBrush(Color.FromArgb(_settings.CaptureAnchorColor | unchecked((int)0xFF000000)));
+            if (_pinSource != null)
+            {
+                // Keep the entire border inside the square included in the pin's window region.
+                using var border = new SolidBrush(_settings.Accent);
+                foreach (var anchor in Anchors(r))
+                {
+                    var bounds = SelectionHandleBounds(anchor);
+                    g.FillRectangle(border, bounds);
+                    g.FillRectangle(brush, Rectangle.Inflate(bounds, -1, -1));
+                }
+                return;
+            }
+
             var state = g.Save();
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using var brush = new SolidBrush(Color.FromArgb(_settings.CaptureAnchorColor | unchecked((int)0xFF000000)));
             using var halo = new Pen(Color.FromArgb(150, Color.Black), Math.Max(3, 3 * Ui));
             using var edge = new Pen(_settings.Accent, Math.Max(1, 1.5f * Ui));
             foreach (var p in Anchors(r))
@@ -617,6 +648,7 @@ internal sealed partial class CaptureForm : Form
         if (_settings.HideOnePixelHint && dimensions.Width <= 1 && dimensions.Height <= 1)
             return (Rectangle.Empty, "", 0);
 
+        if (_pinSource != null && !r.IsEmpty) dimensions = SourceCrop(r).Size;
         var label = $"{dimensions.Width} × {dimensions.Height}";
         var size = g.MeasureString(label, _badgeFont);
         var padding = (int)Math.Ceiling(6 * Ui);
@@ -756,8 +788,11 @@ internal sealed partial class CaptureForm : Form
         FocusToolbarItem(null);
         if (e.Button == MouseButtons.Right)
         {
-            Capture = false;
-            Cancel();
+            if (_pinSource != null) return;
+            // Keep the overlay under the pointer until Windows has delivered the release.
+            // Closing on button-down sends the matching button-up to the application below.
+            Capture = true;
+            _cancelOnRightRelease = true;
             return;
         }
         if (e.Button == MouseButtons.Middle && _hasSelection) { ExecuteAction(_settings.MiddleClickAction, _settings.MiddleClickExit); return; }
@@ -846,12 +881,20 @@ internal sealed partial class CaptureForm : Form
 
                 _activeText = null;
                 _anchor = p;
-                _current = _bar.StartShape(p, Ui);
+                if (_bar.MarkingText)
+                {
+                    var draft = _bar.TextMarker.Begin(p, 4 * Ui, _bar);
+                    if (draft is null) return;
+                    _current = draft;
+                    Cursor = Cursors.IBeam;
+                    InvalidateMarker(draft.TextBounds);
+                }
+                else _current = _bar.StartShape(p, Ui);
                 _dragMode = 1;
                 if (StrokeSampler.Supports(_current)) _strokeSampler.Begin(PointToScreen(e.Location));
                 Capture = true;
                 if (!PreviewStroke) InvalidateAnnotations();
-                else if (_current is MarkerShape marker)
+                else if (_current is MarkerShape { Mode: MarkerMode.Brush } marker)
                 {
                     var radius = (int)Math.Ceiling(marker.Width / 2) + 2;
                     Invalidate(Rectangle.Inflate(new Rectangle(p, new Size(1, 1)), radius, radius));
@@ -863,6 +906,11 @@ internal sealed partial class CaptureForm : Form
             if (_selection.Contains(p))
             {
                 _dragMode = 2;
+                if (_pinSource != null)
+                {
+                    _pinDragStart = _pinFrame;
+                    _pinToolbarStart = _bar.MainBounds.Location;
+                }
                 _dragStartSelection = _selection;
                 _dragStartCursor = p;
                 Capture = true;
@@ -870,7 +918,7 @@ internal sealed partial class CaptureForm : Form
             }
         }
 
-        if (_pluginPanel is not null) return;
+        if (_pluginPanel is not null || _pinSource != null) return;
         _anchor = p;
         _dragStartSelection = _selection;
         if (_hasSelection)
@@ -965,6 +1013,11 @@ internal sealed partial class CaptureForm : Form
 
         if (_current != null && _dragMode == 1)
         {
+            if (_current is MarkerShape { TextRuns: not null } marker)
+            {
+                InvalidateMarker(_bar.TextMarker.Extend(marker, _cursor));
+                return;
+            }
             if (StrokeSampler.Supports(_current))
             {
                 var damage = _strokeSampler.Append(_current, this, location, Clamp, finish: false);
@@ -990,9 +1043,15 @@ internal sealed partial class CaptureForm : Form
             var dx = _cursor.X - _dragStartCursor.X;
             var dy = _cursor.Y - _dragStartCursor.Y;
 
+            if (_pinSource != null)
+            {
+                MoveEditingPin(dx, dy);
+                return;
+            }
+            var limit = SelectionLimits;
             _selection = new Rectangle(
-                Math.Clamp(_dragStartSelection.X + dx, 0, Math.Max(0, _virtual.Width - _dragStartSelection.Width)),
-                Math.Clamp(_dragStartSelection.Y + dy, 0, Math.Max(0, _virtual.Height - _dragStartSelection.Height)),
+                Math.Clamp(_dragStartSelection.X + dx, limit.Left, limit.Right - _dragStartSelection.Width),
+                Math.Clamp(_dragStartSelection.Y + dy, limit.Top, limit.Bottom - _dragStartSelection.Height),
                 _dragStartSelection.Width,
                 _dragStartSelection.Height);
 
@@ -1018,6 +1077,14 @@ internal sealed partial class CaptureForm : Form
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
+        if (e.Button == MouseButtons.Right && _pinSource == null)
+        {
+            if (!_cancelOnRightRelease) return;
+            _cancelOnRightRelease = false;
+            Capture = false;
+            Cancel();
+            return;
+        }
         if (_toolbarDrag is not null && e.Button == MouseButtons.Left)
         {
             _cursor = Clamp(e.Location);
@@ -1064,7 +1131,9 @@ internal sealed partial class CaptureForm : Form
         }
         if (_current != null && _dragMode == 1 && e.Button == MouseButtons.Left)
         {
-            if (StrokeSampler.Supports(_current))
+            if (_current is MarkerShape { TextRuns: not null } marker)
+                _bar.TextMarker.Extend(marker, Clamp(e.Location));
+            else if (StrokeSampler.Supports(_current))
                 _strokeSampler.Append(_current, this, e.Location, Clamp, finish: true);
             else _current.DragTo(AnnotationDragPoint(Clamp(e.Location), (ModifierKeys & Keys.Shift) != 0));
             if (!_current.IsEmpty)
@@ -1113,9 +1182,10 @@ internal sealed partial class CaptureForm : Form
         if (_dragMode >= 2 && e.Button == MouseButtons.Left)
         {
             MovePointer(e.Location);
+            var movedPin = _pinSource != null && _dragMode == 2;
             _dragMode = 0;
             Capture = false;
-            if (_selection == _dragStartSelection)
+            if (movedPin || _selection == _dragStartSelection)
             {
                 UpdateCrosshair();
                 QueueMagnifierFrame();
@@ -1153,6 +1223,7 @@ internal sealed partial class CaptureForm : Form
         UpdateCrosshair();
         QueueMagnifierFrame();
         Invalidate();
+        RefreshTextMarker();
         if (TranslationVisible) { RefreshTranslationSelection(); return; }
         if (!_hasSelection) return;
         if (_translationCapture) _ = TranslateSelectionAsync();
@@ -1169,15 +1240,18 @@ internal sealed partial class CaptureForm : Form
             _toolTip.Hide(this);
             var region = VisibleRegion;
             var size = region.IsEmpty ? CaptureRegionForm.DefaultRegionSize(_initialSizeViewport.Size) : region.Size;
-            using var dialog = new CaptureRegionForm(_settings, size, _virtual.Size, SelectionRatio) { TopMost = TopMost };
+            if (_pinSource != null) size = SourceCrop(region).Size;
+            using var dialog = new CaptureRegionForm(_settings, size, _pinSource?.Size ?? _virtual.Size, SelectionRatio) { TopMost = TopMost };
             if (dialog.ShowDialog(this) != DialogResult.OK || _finished || IsDisposed) return;
 
             size = dialog.RegionSize;
+            if (_pinSource != null) size = PinDisplaySize(size);
             var origin = !region.IsEmpty ? region.Location : new Point(
                 _initialSizeViewport.Left + (_initialSizeViewport.Width - size.Width) / 2,
                 _initialSizeViewport.Top + (_initialSizeViewport.Height - size.Height) / 2);
-            var bounds = new Rectangle(Math.Clamp(origin.X, 0, _virtual.Width - size.Width),
-                Math.Clamp(origin.Y, 0, _virtual.Height - size.Height), size.Width, size.Height);
+            var limit = SelectionLimits;
+            var bounds = new Rectangle(Math.Clamp(origin.X, limit.Left, limit.Right - size.Width),
+                Math.Clamp(origin.Y, limit.Top, limit.Bottom - size.Height), size.Width, size.Height);
             if (_hasSelection && _selection == bounds)
             {
                 // Locking or unlocking an already matching size needs no OCR or translation refresh.
@@ -1211,6 +1285,7 @@ internal sealed partial class CaptureForm : Form
     {
         base.OnMouseCaptureChanged(e);
         if (Capture) return;
+        _cancelOnRightRelease = false;
         if (_toolbarDrag is not null) EndToolbarDrag(cancel: true);
         if (_annotationDrag is not null) FinishAnnotationDrag(cancel: true);
         if (_sizeBadgePressed)
@@ -1229,6 +1304,7 @@ internal sealed partial class CaptureForm : Form
 
     private void CancelSelectionDrag()
     {
+        if (_pinSource != null && _dragMode == 2) MoveEditingPin(0, 0);
         _regionGesture = RegionGesture.Idle;
         _dragMode = 0;
         _selection = _dragStartSelection;
@@ -1242,6 +1318,7 @@ internal sealed partial class CaptureForm : Form
 
     protected override void OnMouseDoubleClick(MouseEventArgs e)
     {
+        if (e.Button != MouseButtons.Left) return;
         if (_ocrMode || _recognitionBusy) return;
         if (_bar.Tool == ToolKind.Text || _activeText is not null) return;
         if (!_hasSelection || _ime != null) return;
@@ -1256,7 +1333,8 @@ internal sealed partial class CaptureForm : Form
         // Same for the dimmed desktop outside the selection.
         if (!_selection.Contains(p) || HitAnchor(p) >= 0) return;
 
-        ExecuteAction(_settings.DoubleClickAction, _settings.DoubleClickExit);
+        if (_pinSource != null) TryPinSelection();
+        else ExecuteAction(_settings.DoubleClickAction, _settings.DoubleClickExit);
     }
 
     protected override bool ProcessCmdKey(ref Message m, Keys keyData)
@@ -1354,11 +1432,11 @@ internal sealed partial class CaptureForm : Form
             if (SelectedAnnotation is not null) SelectAnnotation(null);
             else if (_bar.Tool != ToolKind.None)
             {
-                _bar.Tool = ToolKind.None;
+                ActivateTool(ToolKind.None);
             }
             else
             {
-                if (!_settings.ConfirmEscape || MessageBox.Show(this, UiText.T("退出当前截图？"), UiText.T("取消截图"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) Cancel();
+                if (_pinSource != null || !_settings.ConfirmEscape || MessageBox.Show(this, UiText.T("退出当前截图？"), UiText.T("取消截图"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) Cancel();
                 return true;
             }
 
@@ -1370,10 +1448,11 @@ internal sealed partial class CaptureForm : Form
         {
             if (_translationCapture) { if (!TranslationVisible) _ = TranslateSelectionAsync(); return true; }
             if (_ocrCapture || _qrCaptureOnly) { _ = RecognizeSelectionAsync(ocr: _ocrCapture); return true; }
-            ExecuteAction(_settings.EnterAction, _settings.EnterExit);
+            if (_pinSource != null) TryPinSelection();
+            else ExecuteAction(_settings.EnterAction, _settings.EnterExit);
             return true;
         }
-        if (keyData == (Keys.Control | Keys.Shift | Keys.S)) { ExecuteAction(CaptureAction.QuickSave, false); return true; }
+        if (keyData == (Keys.Control | Keys.Shift | Keys.S)) { ExecuteAction(CaptureAction.QuickSave, CloseAfterSave); return true; }
 
         // Ctrl+T remains an in-capture alias for the pin action.
         if (keyData == (Keys.Control | Keys.T))
@@ -1409,7 +1488,7 @@ internal sealed partial class CaptureForm : Form
         if (keyData == (Keys.Control | Keys.A))
         {
             if (_pluginPanel is not null) return true;
-            var fullScreen = new Rectangle(Point.Empty, _virtual.Size);
+            var fullScreen = SelectionLimits;
             if (_selection == fullScreen) return true;
             var firstSelection = !_hasSelection;
             if (_hasSelection) SaveSelectionUndo(_selection);
@@ -1425,6 +1504,7 @@ internal sealed partial class CaptureForm : Form
             UpdateCrosshair();
             QueueMagnifierFrame();
             RefreshTranslationSelection();
+            RefreshTextMarker();
             InvalidateAnnotations();
             return true;
         }
@@ -1442,6 +1522,11 @@ internal sealed partial class CaptureForm : Form
         if ((keyData & Keys.KeyCode) == Keys.C && (keyData & Keys.Control) == 0)
         {
             var point = MagnifierVisible ? Clamp(CursorToLocal()) : _cursor;
+            if (_pinSource != null)
+            {
+                if (!_pinFrame.Contains(point)) return true;
+                point -= (Size)_pinFrame.Location;
+            }
             var color = _screenshot.GetPixel(point.X, point.Y);
             try { Clipboard.SetText(ColorValue(color)); Toast.Show(UiText.T("颜色已复制：") + ColorValue(color)); }
             catch { Toast.Error(UiText.T("复制颜色失败，请重试")); }
@@ -1473,7 +1558,7 @@ internal sealed partial class CaptureForm : Form
             QueueMagnifierFrame();
             return;
         }
-        if (e.KeyCode == Keys.Menu && !TranslationVisible)
+        if (_pinSource == null && e.KeyCode == Keys.Menu && !TranslationVisible)
         {
             _showMagnifier = true;
             UpdateCrosshair();
@@ -1519,6 +1604,7 @@ internal sealed partial class CaptureForm : Form
         if (_bar.Tool == ToolKind.Marker && tool != ToolKind.Marker) { _markerColor = _bar.Color; _bar.Color = _drawingColor; }
         if (tool == ToolKind.Marker && _bar.Tool != ToolKind.Marker) { _drawingColor = _bar.Color; _bar.Color = _markerColor; }
         _bar.Tool = tool;
+        RefreshTextMarker();
         Invalidate();
     }
 
@@ -1537,6 +1623,13 @@ internal sealed partial class CaptureForm : Form
         {
             var bounds = new Rectangle(_selection.X + _virtual.X, _selection.Y + _virtual.Y, _selection.Width, _selection.Height);
             if (_dockedCommandActive) return;
+            if (_pinSource != null)
+            {
+                CommitText();
+                if (_pinPlugins != null)
+                    await _pinPlugins.ExecuteImageCommandAsync(id, () => new(RenderComposite(Crop), bounds));
+                return;
+            }
             Cancel();
             PluginRequested?.Invoke(id, bounds);
             return;
@@ -1606,10 +1699,11 @@ internal sealed partial class CaptureForm : Form
                 });
                 return;
             case "arrowstyle": ShowArrowPicker(); return;
-            case "modebrush": case "modeline": case "moderect":
-                if (_bar.Tool == ToolKind.Marker) _bar.MarkerRectangle = id == "moderect";
-                if (_bar.Tool == ToolKind.Mosaic) _bar.MosaicRectangle = id == "moderect";
-                if (_bar.Tool == ToolKind.Eraser) _bar.EraserRectangle = id == "moderect";
+            case "modebrush": case "modeline": case "moderect": case "modetext":
+                _selectedAnnotation = null;
+                _bar.SetAreaMode(id);
+                if (_recordingLive && _bar.MarkingText) _bar.TextMarker.Clear();
+                RefreshTextMarker();
                 Invalidate(); return;
             case "opacity": case "strength":
                 _slider = id;
@@ -1642,6 +1736,7 @@ internal sealed partial class CaptureForm : Form
             case "copy": Copy(); return;
             case "close": Cancel(); return;
 
+            case "finish" when _pinSource != null:
             case "pin":
                 TryPinSelection();
                 return;
@@ -1669,7 +1764,7 @@ internal sealed partial class CaptureForm : Form
         && (_pluginPanel is null || state.Selection == _selection);
 
     private EditState Snapshot(Rectangle? selection = null) =>
-        EditState.Capture(selection ?? _selection, _shapes, _bar.Steps.Next, SelectionRatio);
+        EditState.Capture(selection ?? _selection, _shapes, _bar.Steps.Next, SelectionRatio, _pinFrame.Location);
     private void SaveUndo() => SaveSelectionUndo(_selection);
     private void SaveSelectionUndo(Rectangle selection)
     {
@@ -1682,16 +1777,33 @@ internal sealed partial class CaptureForm : Form
     private void RestoreEdit(EditState state)
     {
         ClearQrResult();
-        var changed = _selection != state.Selection;
-        _selection = state.Selection;
+        var selection = state.Selection;
+        if (_pinSource != null && state.PinOrigin != _pinFrame.Location)
+        {
+            selection.Offset(_pinFrame.X - state.PinOrigin.X, _pinFrame.Y - state.PinOrigin.Y);
+            TranslatePinShapes(state.Shapes, new Rectangle(state.PinOrigin, _pinFrame.Size), _pinFrame);
+        }
+        var changed = _selection != selection;
+        _selection = selection;
         SelectionRatio = state.SelectionRatio;
-        if (changed) RefreshTranslationSelection();
+        if (changed)
+        {
+            RefreshTranslationSelection();
+            RefreshTextMarker();
+        }
         _bar.Steps.Next = state.NextStep;
         _shapes.Clear(); _shapes.AddRange(state.Shapes); _activeText = null;
         _selectedAnnotation = null;
         InvalidateAnnotations();
     }
     private void InvalidateAnnotations() { _annotationDirty = true; Invalidate(); }
+
+    private void InvalidateMarker(RectangleF bounds)
+    {
+        if (bounds.IsEmpty) return;
+        if (!PreviewStroke) _annotationDirty = true;
+        Invalidate(Rectangle.Intersect(Crop, Rectangle.Inflate(Rectangle.Round(bounds), 2, 2)));
+    }
 
     private Bitmap GetAnnotationLayer(Rectangle crop)
     {
@@ -1709,7 +1821,7 @@ internal sealed partial class CaptureForm : Form
         _annotationCrop = crop;
         _annotationBounds = bounds;
         AnnotationRenderer.RenderLayer(_annotationLayer, bounds, _liveSource ?? _screenshot,
-            _shapes.Where(shape => !ReferenceEquals(shape, _editingText)), current, _liveSource is null ? Point.Empty : crop.Location);
+            _shapes.Where(shape => !ReferenceEquals(shape, _editingText)), current, _liveSource is null ? _pinFrame.Location : crop.Location);
         _annotationDirty = false;
         return _annotationLayer;
     }
@@ -2273,10 +2385,10 @@ internal sealed partial class CaptureForm : Form
     {
         _crosshair?.Hide();
         base.OnDeactivate(e);
-        if (_dockedCommandActive || !_settings.ExitCaptureOnDeactivate || _finished || _sizeEditorOpen || _colorPickerOpen) return;
+        if (_pinSource != null || _dockedCommandActive || !_settings.ExitCaptureOnDeactivate || _finished || _sizeEditorOpen || _colorPickerOpen || _saveDialogOpen) return;
         BeginInvoke(() =>
         {
-            if (!IsDisposed && !_sizeEditorOpen && !_colorPickerOpen && !ContainsFocus && !OwnedForms.Any(form => form.Visible) &&
+            if (!IsDisposed && !_sizeEditorOpen && !_colorPickerOpen && !_saveDialogOpen && !ContainsFocus && !OwnedForms.Any(form => form.Visible) &&
                 !_optionMenus.Any(menu => menu.Visible) && IsCompanionWindowActive?.Invoke() != true) Cancel();
         });
     }
@@ -2328,6 +2440,7 @@ internal sealed partial class CaptureForm : Form
             var binding = HotkeyDefinitions.Format(_settings.PinHotkey);
             hint = _settings.PinHotkey is Keys.None or (Keys.Control | Keys.T) ? UiText.T("贴图（Ctrl+T）") : Localization.LanguageService.Format("贴图（{0} / Ctrl+T）", binding);
         }
+        if (_pinSource != null && ToolbarHitTest(_cursor) == "pin") hint = UiText.T("更新原贴图（Ctrl+T）");
         if (ToolbarHitTest(_cursor) is { } action && _bar.EnterActionLabel(action) is { } enterLabel)
             hint = $"{enterLabel} · Enter";
         if (TranslationVisible && ToolbarHitTest(_cursor) == "translate") hint = UiText.T("关闭截图翻译（Esc）");
@@ -2406,7 +2519,7 @@ internal sealed partial class CaptureForm : Form
     {
         var dx = _cursor.X - _dragStartCursor.X;
         var dy = _cursor.Y - _dragStartCursor.Y;
-        _selection = AspectRatios.Resize(new Rectangle(Point.Empty, _virtual.Size), _dragStartSelection,
+        _selection = AspectRatios.Resize(SelectionLimits, _dragStartSelection,
             anchor, dx, dy, SelectionRatio, _settings.KeepSelectionAspectRatio || (ModifierKeys & Keys.Shift) != 0);
     }
 
@@ -2488,6 +2601,11 @@ internal sealed partial class CaptureForm : Form
                 return;
             }
             if (SetAnnotationCursor(_cursor)) return;
+            if (_bar.MarkingText && _selection.Contains(_cursor))
+            {
+                Cursor = _bar.TextMarker.CursorAt(_cursor, 4 * Ui);
+                return;
+            }
             var hitText = HitText(_cursor);
             if (_ime is not null || (_bar.Tool == ToolKind.Text || _activeText is not null) && hitText is not null
                 || _bar.Tool == ToolKind.Text && _selection.Contains(_cursor))

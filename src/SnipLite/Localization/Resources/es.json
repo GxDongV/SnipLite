@@ -1,4 +1,11 @@
 {
+  "capture.closeAfterSave": "Cerrar automáticamente la ventana de captura al guardar",
+  "plugins.imageTools": "Usar en otras herramientas",
+  "plugins.imageToolsHint": "Los complementos seleccionados aparecen en el editor de imágenes fijadas y en el visor. Solo se muestran los complementos activos de procesamiento y exportación de imágenes.",
+  "pin.finish": "Finalizar y actualizar la imagen fijada",
+  "marker.text": "Resaltar texto",
+  "marker.recognizing": "Reconociendo texto…",
+  "marker.unavailable": "No se puede resaltar el texto. Usa el pincel o el rectángulo.",
   "ocr.model.download": "Obtener modelo…",
   "ocr.model.import": "Importar paquete…",
   "ocr.model.info": "Descarga unos 25 MiB desde GitHub Releases o importa un paquete local. El modelo se activará tras la verificación. El reconocimiento se realiza en el dispositivo.",

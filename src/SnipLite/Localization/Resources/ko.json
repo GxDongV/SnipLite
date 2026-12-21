@@ -1,4 +1,11 @@
 {
+  "capture.closeAfterSave": "저장 후 캡처 창 자동으로 닫기",
+  "plugins.imageTools": "다른 도구에서 사용",
+  "plugins.imageToolsHint": "선택한 플러그인은 고정 이미지 편집기와 이미지 뷰어에 표시됩니다. 활성화된 이미지 처리 및 내보내기 플러그인만 나열됩니다.",
+  "pin.finish": "편집을 완료하고 원래 고정 이미지 업데이트",
+  "marker.text": "텍스트 강조",
+  "marker.recognizing": "텍스트 인식 중…",
+  "marker.unavailable": "텍스트를 강조할 수 없습니다. 브러시나 사각형을 사용하세요.",
   "ocr.model.download": "고급 모델 받기…",
   "ocr.model.import": "패키지 가져오기…",
   "ocr.model.info": "GitHub Releases에서 약 25 MiB를 다운로드하거나 오프라인 패키지를 가져오세요. 확인 후 자동으로 활성화되며 OCR은 기기에서 실행됩니다.",

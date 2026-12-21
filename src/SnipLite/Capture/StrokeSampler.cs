@@ -24,7 +24,7 @@ internal sealed class StrokeSampler
     private int _time;
     private bool _matched;
 
-    internal static bool Supports(Shape? shape) => shape is PenShape or MarkerShape { Rectangular: false };
+    internal static bool Supports(Shape? shape) => shape is PenShape or MarkerShape { Mode: MarkerMode.Brush };
 
     internal void Begin(Point screen) => Reset(screen, GetMessageTime());
 

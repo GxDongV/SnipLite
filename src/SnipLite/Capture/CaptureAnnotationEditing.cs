@@ -21,6 +21,7 @@ internal sealed partial class CaptureForm
         for (var i = _shapes.Count - 1; i >= 0; i--)
         {
             var shape = _shapes[i];
+            if (_bar.MarkingText && shape is not MarkerShape { TextRuns: not null }) continue;
             if (AnnotationGeometry.Tool(shape) == _bar.Tool && AnnotationGeometry.Hit(shape, point, 4 * Ui))
                 return shape;
         }
@@ -108,7 +109,7 @@ internal sealed partial class CaptureForm
         }
 
         var hit = HitAnnotation(point);
-        if (hit is null && _selectedAnnotation is { } current && _selection.Contains(point))
+        if (hit is null && _selectedAnnotation is { } current && !_bar.MarkingText && _selection.Contains(point))
         {
             using var graphics = CreateGraphics();
             if (AnnotationFrame(AnnotationGeometry.Bounds(current, graphics)).Contains(point))
@@ -222,9 +223,10 @@ internal sealed partial class CaptureForm
             if (shape is StepShape step) _bar.LoadStep(step, Ui);
             else if (shape is MarkerShape marker)
             {
-                _bar.MarkerWidth = shape.Width / Ui;
+                if (marker.TextRuns is null) _bar.MarkerWidth = shape.Width / Ui;
                 _bar.MarkerOpacity = marker.Opacity;
-                _bar.MarkerRectangle = marker.Rectangular;
+                _bar.MarkerMode = marker.Mode;
+                RefreshTextMarker();
             }
             else if (shape is StrokeAreaShape area)
             {
@@ -305,7 +307,7 @@ internal sealed partial class CaptureForm
                 Cursor = shape is ArrowShape ? Cursors.Cross : AnnotationGeometry.ResizeCursor(handle);
                 return true;
             }
-            if (!bounds.IsEmpty && _selection.Contains(point) && AnnotationFrame(bounds, text: _bar.Tool == ToolKind.Text).Contains(point)
+            if (!_bar.MarkingText && !bounds.IsEmpty && _selection.Contains(point) && AnnotationFrame(bounds, text: _bar.Tool == ToolKind.Text).Contains(point)
                 && (_bar.Tool != ToolKind.Text || !bounds.Contains(point)))
             {
                 Cursor = Cursors.SizeAll;

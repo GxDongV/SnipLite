@@ -1,4 +1,11 @@
 {
+  "capture.closeAfterSave": "Aufnahmefenster nach dem Speichern automatisch schließen",
+  "plugins.imageTools": "In anderen Werkzeugen verwenden",
+  "plugins.imageToolsHint": "Ausgewählte Plugins erscheinen im Editor für angeheftete Bilder und im Bildbetrachter. Nur aktivierte Plugins für Bildbearbeitung und Export werden aufgeführt.",
+  "pin.finish": "Bearbeitung abschließen und angeheftetes Bild aktualisieren",
+  "marker.text": "Text markieren",
+  "marker.recognizing": "Text wird erkannt…",
+  "marker.unavailable": "Textmarkierung nicht möglich. Verwende den Pinsel oder das Rechteck.",
   "ocr.model.download": "Modell laden…",
   "ocr.model.import": "Paket importieren…",
   "ocr.model.info": "Etwa 25 MiB von GitHub Releases laden oder ein Offlinepaket importieren. Das Modell wird nach der Prüfung aktiviert. Die Texterkennung läuft lokal.",

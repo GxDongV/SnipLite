@@ -22,7 +22,8 @@ internal sealed class PluginRecord(string directory, bool bundled = false)
         ? UiText.T("已加载") : UiText.T("已停用");
 }
 
-internal sealed record RegisteredPluginCommand(string Id, PluginText Title, Func<CancellationToken, Task> Execute, Image? Icon, Func<IScreenshotPluginSession, CancellationToken, Task>? ExecuteInScreenshot = null, bool AllowScreenshotsWhileRunning = false);
+internal sealed record RegisteredPluginCommand(string Id, PluginText Title, Func<CancellationToken, Task> Execute, Image? Icon, Func<IScreenshotPluginSession, CancellationToken, Task>? ExecuteInScreenshot = null, bool AllowScreenshotsWhileRunning = false,
+    Func<PluginImage, CancellationToken, Task>? ExecuteOnImage = null);
 
 internal sealed class PluginManager : IDisposable
 {
@@ -495,11 +496,11 @@ internal sealed class PluginManager : IDisposable
         finally { overlay.FormClosed -= CancelPlugin; }
     }
 
-    public async Task ExecuteAsync(string id, IScreenshotPluginSession? screenshot = null)
+    public async Task ExecuteAsync(string id, IScreenshotPluginSession? screenshot = null, Func<PluginImage>? snapshot = null)
     {
         if (_disposed || IsRunning || (screenshot is null && !_canStart())) return;
         var command = _commands.Find(c => c.Id == id);
-        if (command is null || !IsEnabled(id)) return;
+        if (command is null || !IsEnabled(id) || snapshot != null && command.ExecuteOnImage == null) return;
         using var execution = new CancellationTokenSource();
         _execution = execution;
         _runningCommand = id;
@@ -507,7 +508,13 @@ internal sealed class PluginManager : IDisposable
         _idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
-            if (screenshot is not null && command.ExecuteInScreenshot is { } docked)
+            if (snapshot != null)
+            {
+                // Snapshot only after admission. Never fall back to selecting a live screen region.
+                using var image = snapshot();
+                await command.ExecuteOnImage!(image, execution.Token);
+            }
+            else if (screenshot is not null && command.ExecuteInScreenshot is { } docked)
                 await docked(screenshot, execution.Token);
             else if (screenshot is null)
                 await command.Execute(execution.Token);
@@ -562,11 +569,13 @@ internal sealed class PluginManager : IDisposable
             return pluginId + "/" + id;
         }
 
-        public IDisposable RegisterCommand(PluginCommand command)
+        public IDisposable RegisterCommand(PluginCommand command) => Register(command, null);
+
+        private IDisposable Register(PluginCommand command, Func<PluginImage, CancellationToken, Task>? executeOnImage)
         {
             var id = FullId(command.Id);
             if (manager._commands.Any(c => c.Id.Equals(id, StringComparison.OrdinalIgnoreCase))) throw new ArgumentException("Duplicate command: " + id);
-            var entry = new RegisteredPluginCommand(id, command.Title, command.ExecuteAsync, icon, command.ExecuteInScreenshotAsync, command.AllowScreenshotsWhileRunning);
+            var entry = new RegisteredPluginCommand(id, command.Title, command.ExecuteAsync, icon, command.ExecuteInScreenshotAsync, command.AllowScreenshotsWhileRunning, executeOnImage);
             manager._commands.Add(entry);
             var token = new Registration(() => manager._commands.Remove(entry));
             _registrations.Add(token); return token;
@@ -592,16 +601,21 @@ internal sealed class PluginManager : IDisposable
             }
         }
 
-        public IDisposable RegisterImageProcessor(IImageProcessor processor)
-        {
-            var command = RegisterCommand(new(processor.Id, processor.Title, async token =>
+        private IDisposable RegisterImageCommand(string id, PluginText title, Func<PluginImage, CancellationToken, Task> execute)
+            => Register(new(id, title, async token =>
             {
                 using var input = await Host.SelectImageAsync(token);
-                if (input is null) return;
+                if (input != null) await execute(input, token);
+            }), execute);
+
+        public IDisposable RegisterImageProcessor(IImageProcessor processor)
+        {
+            var command = RegisterImageCommand(processor.Id, processor.Title, async (input, token) =>
+            {
                 var output = await processor.ProcessAsync(input, Host, token);
                 if (ReferenceEquals(input.Image, output?.Image)) throw new InvalidOperationException("A processor must return a new image.");
                 await PresentResultAsync(output, token);
-            }));
+            });
             var entry = (FullId(processor.Id), processor); manager._processors.Add(entry);
             var registration = new Registration(() => { command.Dispose(); manager._processors.Remove(entry); });
             _registrations.Add(registration); return registration;
@@ -609,11 +623,8 @@ internal sealed class PluginManager : IDisposable
 
         public IDisposable RegisterOutputProvider(IOutputProvider provider)
         {
-            var command = RegisterCommand(new(provider.Id, provider.Title, async token =>
-            {
-                using var input = await Host.SelectImageAsync(token);
-                if (input is not null) await provider.ExportAsync(input, Host, token);
-            }));
+            var command = RegisterImageCommand(provider.Id, provider.Title,
+                (input, token) => provider.ExportAsync(input, Host, token));
             var entry = (FullId(provider.Id), provider); manager._outputs.Add(entry);
             var registration = new Registration(() => { command.Dispose(); manager._outputs.Remove(entry); });
             _registrations.Add(registration); return registration;

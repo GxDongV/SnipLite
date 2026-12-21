@@ -424,25 +424,34 @@ internal sealed class EraserShape : StrokeAreaShape
     }
 }
 
+internal enum MarkerMode { Brush, Rectangle, Text }
+
 internal sealed class MarkerShape : StrokeAreaShape
 {
     public MarkerShape() { Rectangular = false; }
     public int Opacity = 50;
+    // Replace the entire array when editing. Undo snapshots share immutable runs, never the OCR document.
+    internal RectangleF[]? TextRuns { get; set; }
+    internal RectangleF TextBounds => TextRuns is { Length: > 0 } runs ? runs.Aggregate(RectangleF.Union) : RectangleF.Empty;
+    internal MarkerMode Mode => TextRuns != null ? MarkerMode.Text : Rectangular ? MarkerMode.Rectangle : MarkerMode.Brush;
+    public override bool IsEmpty => TextRuns is { } runs ? runs.Length == 0 : base.IsEmpty;
+
     internal static Color Ink(Color color, int opacity) =>
         System.Drawing.Color.FromArgb((int)Math.Round(255 * Math.Clamp(opacity, 1, 100) / 100d), color);
     public override void Render(Graphics g, Bitmap screen)
     {
         var color = Ink(Color, Opacity);
-        using var path = AreaPath();
+        using var path = TextRuns is null ? AreaPath() : new GraphicsPath(FillMode.Winding);
+        if (TextRuns is { Length: > 0 }) path.AddRectangles(TextRuns);
         using var brush = new SolidBrush(color);
         g.FillPath(brush, path);
     }
 }
 
-internal sealed record EditState(Rectangle Selection, List<Shape> Shapes, int NextStep, Size SelectionRatio = default)
+internal sealed record EditState(Rectangle Selection, List<Shape> Shapes, int NextStep, Size SelectionRatio = default, Point PinOrigin = default)
 {
-    internal static EditState Capture(Rectangle selection, IEnumerable<Shape> shapes, int nextStep, Size selectionRatio = default) =>
-        new(selection, shapes.Select(shape => shape.Clone()).ToList(), nextStep, selectionRatio);
+    internal static EditState Capture(Rectangle selection, IEnumerable<Shape> shapes, int nextStep, Size selectionRatio = default, Point pinOrigin = default) =>
+        new(selection, shapes.Select(shape => shape.Clone()).ToList(), nextStep, selectionRatio, pinOrigin);
 }
 
 internal static class AnnotationRenderer

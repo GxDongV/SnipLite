@@ -39,7 +39,9 @@ internal sealed partial class CaptureForm
         _bar.Status = "";
         _showMagnifier = false;
         UpdateCrosshair();
-        var work = _translation.StartAsync(() => _screenshot.Clone(crop, System.Drawing.Imaging.PixelFormat.Format32bppArgb),
+        var previewCrop = crop;
+        previewCrop.Offset(-_pinFrame.X, -_pinFrame.Y);
+        var work = _translation.StartAsync(() => _screenshot.Clone(previewCrop, System.Drawing.Imaging.PixelFormat.Format32bppArgb),
             (image, token) => Services.RecognizeTextAsync(image, _settings.OcrModel, token), delayMs);
         Invalidate();
         await work;

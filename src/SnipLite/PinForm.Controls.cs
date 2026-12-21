@@ -1,6 +1,4 @@
 using System.Drawing.Drawing2D;
-using SnipLite.Plugin.Abstractions;
-using SnipLite.Plugins;
 
 namespace SnipLite;
 
@@ -12,7 +10,8 @@ internal sealed partial class PinForm
     private Rectangle _resizeStart;
     private Point _resizeOrigin;
     private float _resizeScale;
-    private PluginImagePreview? _editor;
+    private CaptureForm? _editor;
+    private Point _resizeDirection;
 
     private int Px(int value) => (int)Math.Round(value * DeviceDpi / 96f);
     private Rectangle EditBounds
@@ -20,35 +19,48 @@ internal sealed partial class PinForm
         get
         {
             if (_previewHost == null) return Rectangle.Empty;
-            var side = Math.Min(Px(26), Math.Min(ClientSize.Width, ClientSize.Height) - Px(6));
-            return side < 15 ? Rectangle.Empty : new Rectangle(Px(3), Px(3), side, side);
+            var inset = Px(6);
+            var side = Math.Min(Px(26), Math.Min(ClientSize.Width, ClientSize.Height) - 2 * inset);
+            return side < 15 ? Rectangle.Empty : new Rectangle(inset, inset, side, side);
         }
     }
-    private Rectangle GripBounds
+    // -1 and +1 identify the moving side. Leave the middle available for moving even tiny pins.
+    private Point ResizeDirection(Point point)
     {
-        get
+        if (!ClientRectangle.Contains(point)) return Point.Empty;
+        int Axis(int position, int length, int hit)
         {
-            var side = Math.Min(Px(19), Math.Min(ClientSize.Width, ClientSize.Height) / 2);
-            return new Rectangle(ClientSize.Width - side, ClientSize.Height - side, side, side);
+            var band = Math.Min(hit, length / 3);
+            return position < band ? -1 : position >= length - band ? 1 : 0;
         }
+        var x = Axis(point.X, ClientSize.Width, Px(6));
+        var y = Axis(point.Y, ClientSize.Height, Px(6));
+        if (x != 0 || y != 0)
+            return new Point(Axis(point.X, ClientSize.Width, Px(12)), Axis(point.Y, ClientSize.Height, Px(12)));
+        return Point.Empty;
     }
 
-    private PinControl ControlAt(Point point) => GripBounds.Contains(point) ? PinControl.Resize
-        : EditBounds.Contains(point) ? PinControl.Edit : PinControl.None;
+    private static Cursor EdgeCursor(Point direction) => direction switch
+    {
+        { X: 0 } => Cursors.SizeNS,
+        { Y: 0 } => Cursors.SizeWE,
+        _ => direction.X == direction.Y ? Cursors.SizeNWSE : Cursors.SizeNESW
+    };
 
     private void UpdatePinHover(Point point)
     {
         var visible = ClientRectangle.Contains(point) && !_mouseThrough;
-        var hot = visible ? ControlAt(point) : PinControl.None;
+        var direction = visible && GetKeyState((int)Keys.Space) >= 0 ? ResizeDirection(point) : Point.Empty;
+        var hot = !direction.IsEmpty ? PinControl.Resize :
+            visible && EditBounds.Contains(point) ? PinControl.Edit : PinControl.None;
         if (_controlsVisible != visible || hot != _hotControl)
         {
             _controlsVisible = visible;
             _hotControl = hot;
             Invalidate(EditBounds);
-            Invalidate(GripBounds);
             if (_zoomBadgeTimer.Enabled) Invalidate();
         }
-        if (hot == PinControl.Resize) Cursor = Cursors.SizeNWSE;
+        if (hot == PinControl.Resize) Cursor = EdgeCursor(direction);
         if (hot == PinControl.Edit) Cursor = Cursors.Hand;
     }
 
@@ -66,29 +78,18 @@ internal sealed partial class PinForm
 
     private void DrawPinControls(Graphics graphics)
     {
-        if (!_controlsVisible && !_resizing) return;
+        if (!_controlsVisible || _resizing) return;
         var scale = DeviceDpi / 96f;
         var state = graphics.Save();
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         var theme = AppTheme.Current;
         var edit = EditBounds;
-        if (!edit.IsEmpty && !_resizing)
+        if (!edit.IsEmpty)
         {
             var hover = _hotControl == PinControl.Edit;
             FluentDrawing.Surface(graphics, edit, scale * 6, hover ? theme.Accent : theme.Card, theme.Border);
             if (_editPressed) edit.Inflate(-2, -2);
             FluentIcons.DrawToolbarIcon(graphics, "pen", edit, Math.Min(scale, edit.Width / 26f), hover ? theme.OnAccent : theme.Text);
-        }
-        var grip = GripBounds;
-        var ink = _resizing || _hotControl == PinControl.Resize ? theme.Accent : Color.White;
-        using var edge = new Pen(Color.FromArgb(145, 0, 0, 0), 2.35f * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-        using var line = new Pen(ink, 1.2f * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-        float x = grip.Right - 3 * scale, y = grip.Bottom - 3 * scale;
-        for (int i = 1; i <= 3; i++)
-        {
-            var length = i * grip.Width * .22f;
-            graphics.DrawLine(edge, x - length, y, x, y - length);
-            graphics.DrawLine(line, x - length, y, x, y - length);
         }
         graphics.Restore(state);
     }
@@ -100,6 +101,7 @@ internal sealed partial class PinForm
         if (_hotControl == PinControl.None) return false;
         _resizing = _hotControl == PinControl.Resize;
         _editPressed = !_resizing;
+        _resizeDirection = ResizeDirection(point);
         _resizeStart = Bounds;
         _resizeOrigin = ImageOrigin;
         _resizeScale = _scale;
@@ -111,20 +113,31 @@ internal sealed partial class PinForm
 
     private void ResizePin(Point cursor)
     {
-        int dx = cursor.X - _grab.X, dy = cursor.Y - _grab.Y;
+        var dx = (cursor.X - _grab.X) * _resizeDirection.X;
+        var dy = (cursor.Y - _grab.Y) * _resizeDirection.Y;
         var screen = Screen.FromRectangle(_resizeStart);
         var limit = ViewLimit(screen.WorkingArea);
         // Once one axis fills the desktop the other axis still controls magnification.
         var width = _resizeStart.Width;
         var height = _resizeStart.Height;
-        var delta = width == limit.Width && height < limit.Height ? dy / (double)height
+        var delta = _resizeDirection.Y == 0 ? dx / (double)width
+            : _resizeDirection.X == 0 ? dy / (double)height
+            : width == limit.Width && height < limit.Height ? dy / (double)height
             : height == limit.Height && width < limit.Width ? dx / (double)width
             : (dx * (double)width + dy * (double)height) / ((double)width * width + (double)height * height);
         var min = Math.Min(_resizeScale, Math.Min(MinZoom, FitScale(screen.WorkingArea)));
         var scale = Math.Clamp((float)(_resizeScale * (1 + delta)), min, MaxZoom);
-        var ratio = scale / _resizeScale;
-        var origin = new Point(_resizeStart.X - (int)Math.Round((_resizeStart.X - _resizeOrigin.X) * ratio),
-            _resizeStart.Y - (int)Math.Round((_resizeStart.Y - _resizeOrigin.Y) * ratio));
+        // Anchor the opposite corner or the midpoint of the opposite edge, including any pan.
+        var initial = ScaledSize(_resizeScale);
+        var next = ScaledSize(scale);
+        static int Origin(int start, int length, int direction, int image, int before, int after)
+        {
+            var anchor = start + length * (1 - direction) / 2d;
+            return (int)Math.Round(anchor - (anchor - image) * after / before);
+        }
+        var origin = new Point(
+            Origin(_resizeStart.X, width, _resizeDirection.X, _resizeOrigin.X, initial.Width, next.Width),
+            Origin(_resizeStart.Y, height, _resizeDirection.Y, _resizeOrigin.Y, initial.Height, next.Height));
         _thumbnail = false;
         _scale = scale;
         ApplyLayout(screen, origin);
@@ -133,15 +146,57 @@ internal sealed partial class PinForm
     private void EditPin()
     {
         if (_previewHost == null) return;
-        if (_editor is { IsDisposed: false }) { _editor.RestoreAndActivate(); return; }
-        var editor = _previewHost.CreatePreview(new PluginImage(_image, Bounds), UiText.T("标注贴图"), ApplyPinEdits);
+        if (_editor is { IsDisposed: false }) { _editor.Activate(); return; }
+        var area = CurrentScreen.WorkingArea;
+        var size = ScaledSize(Math.Min(_scale, FitScale(area)));
+        var frame = new Rectangle(
+            Math.Clamp(Left + (Width - size.Width) / 2, area.Left, area.Right - size.Width),
+            Math.Clamp(Top + (Height - size.Height) / 2, area.Top, area.Bottom - size.Height), size.Width, size.Height);
+        CaptureForm editor;
+        try
+        {
+            editor = new CaptureForm(SystemInformation.VirtualScreen, CaptureMode.Snip, _settings, frame,
+                showFrozenCursor: false, pinSource: _image);
+            editor.BindPinPlugins(_previewHost);
+        }
+        catch (Exception error) { Program.Report(error); return; }
         _editor = editor;
-        editor.Disposed += (_, _) => _editor = null;
+        // The editor displays the pin until it closes. Don't leave the old window underneath a moved or fitted image.
+        Region = new Region(Rectangle.Empty);
+        _shadow?.Hide();
+        editor.Disposed += (_, _) =>
+        {
+            _editor = null;
+            if (_resourcesReleased || IsDisposed || Disposing) return;
+            Region = null;
+            UpdateShadow();
+            Invalidate();
+        };
+        editor.OutputRequested += result =>
+        {
+            try
+            {
+                if (result.Action == CaptureAction.Pin && !result.CreateNewPin) ApplyPinEdits(result.Image, result.Bounds);
+                else _previewHost.PublishPinEdit(result);
+                return true;
+            }
+            catch (Exception error)
+            {
+                Toast.Error(UiText.T("截图输出失败：") + error.Message);
+                return false;
+            }
+        };
         try { editor.Show(this); }
-        catch { editor.Dispose(); throw; }
+        catch (Exception error) { editor.Dispose(); Program.Report(error); }
     }
 
-    private void ApplyPinEdits(Bitmap result)
+    internal void MoveDuringEdit(Point delta)
+    {
+        _location.Offset(delta);
+        Location = _location;
+    }
+
+    private void ApplyPinEdits(Bitmap result, Rectangle bounds)
     {
         HistoryEntry? history = null;
         try
@@ -157,6 +212,7 @@ internal sealed partial class PinForm
         }
         _ocrCancellation?.Cancel();
         _ocrCancellation = null;
+        _copyAllAfterOcr = false;
         _ocrDocument = null;
         _textAnchor = _textEnd = -1;
         _scaledCache?.Dispose();
@@ -169,12 +225,13 @@ internal sealed partial class PinForm
         {
             // A crop creates a new origin, so discard any pan into the old long image.
             _offset = Point.Empty;
-            var screen = CurrentScreen;
+            var screen = Screen.FromRectangle(bounds);
             var area = screen.WorkingArea;
             var size = ScaledSize(_scale);
-            var origin = new Point(Math.Clamp(_location.X, area.Left, Math.Max(area.Left, area.Right - size.Width)),
-                Math.Clamp(_location.Y, area.Top, Math.Max(area.Top, area.Bottom - size.Height)));
+            var origin = new Point(Math.Clamp(bounds.X, area.Left, Math.Max(area.Left, area.Right - size.Width)),
+                Math.Clamp(bounds.Y, area.Top, Math.Max(area.Top, area.Bottom - size.Height)));
             ApplyLayout(screen, origin);
+            if (_historyEntry != null) _historyEntry.Location = _location;
         }
         Invalidate();
         if (_settings.PinAutoOcr) _ = RecognizeText(copyAll: false);

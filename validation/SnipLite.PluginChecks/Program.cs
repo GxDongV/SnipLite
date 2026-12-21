@@ -118,6 +118,12 @@ internal static partial class Program
                 Console.WriteLine($"PASS: {_checks} screen capture color checks.");
                 return 0;
             }
+            if (args.Contains("--image-plugins"))
+            {
+                Plugins().GetAwaiter().GetResult();
+                Console.WriteLine($"PASS: {_checks} plugin and image toolbar checks.");
+                return 0;
+            }
             if (args.Contains("--plugin-lifecycle"))
             {
                 BundledPlugin();
@@ -236,6 +242,12 @@ internal static partial class Program
             {
                 HotkeyDialog();
                 Console.WriteLine($"PASS: {_checks} hotkey dialog checks.");
+                return 0;
+            }
+            if (args.Contains("--text-marker"))
+            {
+                TextMarkerChecks();
+                Console.WriteLine($"PASS: {_checks} text marker checks.");
                 return 0;
             }
             if (args.Contains("--stroke-sampling"))
@@ -5123,6 +5135,7 @@ internal static partial class Program
         {
             Toast.Notifications = false;
             settings.SoundOnSave = false;
+            settings.CloseCaptureAfterSave = false; // Keep editing after Ctrl+Shift+S to exercise retry via Enter.
             settings.AutoSave = true;
             settings.SaveDirectory = Path.Combine(folder.FullName, "blocked");
             File.WriteAllText(settings.SaveDirectory, "file in place of directory");
@@ -5189,6 +5202,8 @@ internal static partial class Program
         Check(buttons[0].State.HasFlag(AccessibleStates.Selected), "the accessible action uses the same command path");
 
         Key(Keys.H);
+        Check(((AnnotationBar)typeof(CaptureForm).GetField("_bar", flags)!.GetValue(form)!).MarkingText,
+            "H opens the marker in text mode");
         var marker = new MarkerShape { Opacity = 30 };
         var shapes = (List<Shape>)typeof(CaptureForm).GetField("_shapes", flags)!.GetValue(form)!;
         shapes.Add(marker);
@@ -6142,6 +6157,7 @@ internal static partial class Program
                 Check(manager.Records[0].Icon is null, "existing iconless plugin remains compatible");
                 manager.SetEnabled(manager.Records[0], true);
             }
+            ImagePluginToolbars(plugins, preferences, temporary);
             using (var manager = new PluginManager(host, () => true, preferences))
             {
                 manager.Discover(plugins);
@@ -6152,6 +6168,10 @@ internal static partial class Program
                 await manager.ExecuteAsync("checks.fixture/process");
                 await manager.ExecuteAsync("checks.fixture/export");
                 Check(host.Previews == 2 && host.Messages.Contains("fixture-export:64"), "capture processor and output adapters execute");
+                await manager.ExecuteAsync("checks.fixture/export", snapshot: () => new(new Bitmap(177, 90)));
+                Check(host.Messages.Contains("fixture-export:177"), "export uses supplied image without asking for a screen region");
+                await manager.ExecuteAsync("checks.fixture/capture", snapshot: () => throw new InvalidOperationException());
+                Check(host.Previews == 2, "a capture provider cannot be dispatched on a static image");
                 manager.SetHotkey("checks.fixture/ping", Keys.Control | Keys.Alt | Keys.F10);
                 Check(manager.Hotkey("checks.fixture/ping") == (Keys.Control | Keys.Alt | Keys.F10), "shortcut persists");
                 var hold = manager.ExecuteAsync("checks.fixture/hold");

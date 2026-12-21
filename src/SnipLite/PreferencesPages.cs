@@ -320,6 +320,7 @@ internal sealed partial class PreferencesForm
             ["仅编辑", "复制并继续编辑", "复制并退出截屏"],
             [SnipCompletion.Edit, SnipCompletion.CopyAndEdit, SnipCompletion.CopyAndExit]);
         HintText("快速截屏始终在框选后复制并退出，不受此设置影响。");
+        Flag("保存后自动关闭截图窗口", nameof(_s.CloseCaptureAfterSave));
         Flag("自动检测窗口", nameof(_s.DetectWindows)); Flag("隐藏 1×1 提示", nameof(_s.HideOnePixelHint));
         Flag("自动检测界面元素", nameof(_s.DetectElements));
         HintText("鼠标指向元素时，向上滚动选择父元素，向下滚动选择子元素。");

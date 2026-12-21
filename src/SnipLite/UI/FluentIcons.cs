@@ -133,6 +133,21 @@ internal static class FluentIcons
 
     internal static void DrawToolbarIcon(Graphics g, string id, Rectangle button, float scale, Color color, Image? plugin = null)
     {
+        if (id == "modetext" && plugin is null)
+        {
+            var state = g.Save();
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TranslateTransform(button.Left + button.Width / 2f, button.Top + button.Height / 2f);
+            g.ScaleTransform(scale, scale);
+            using var pen = new Pen(color, 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            g.DrawLine(pen, 0, -6, 0, 2);
+            g.DrawLine(pen, -3, -7, 3, -7);
+            g.DrawLine(pen, -3, 2, 3, 2);
+            pen.Width = 3;
+            g.DrawLine(pen, -6.5f, 6.5f, 6.5f, 6.5f);
+            g.Restore(state);
+            return;
+        }
         if (id == "modebrush" && plugin is null)
         {
             // The atlas tile has a flat top. Keep the whole stroke inside a 16-unit circle.
@@ -388,7 +403,7 @@ internal static class FluentIcons
         HotkeyDefinitions.QuickCopyLabel => "copy-exit",
         "截图音效文件" => "sound",
         "复制到剪贴板时播放音效" or "忽略其他程序模拟的复制命令" or "贴图：同时复制 Windows Bitmap 格式" => "clipboard",
-        "保存截图时播放音效" or "自动保存" or "另存为…" or "快速保存" => "save",
+        "保存截图时播放音效" or "保存后自动关闭截图窗口" or "自动保存" or "另存为…" or "快速保存" => "save",
         "自动保存保留规则" => "retention",
         "复制图片时同时复制 PNG 文件" => "image-file",
         "禁用鼠标滚轮功能" or "使用鼠标滚轮缩放" => "mouse",

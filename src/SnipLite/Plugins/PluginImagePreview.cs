@@ -8,7 +8,6 @@ internal sealed partial class PluginImagePreview : FluentWindow
 {
     private readonly string _previewTitle = PluginUi.Text("Image preview", "图像预览", "影像預覽");
     private readonly PluginImage _input;
-    private readonly Action<Bitmap>? _applyPin;
     private readonly AppSettings _settings;
     private readonly ITranslationProvider? _translationProvider;
     private readonly ZoomImageViewport _viewport = new() { Dock = DockStyle.Fill };
@@ -35,17 +34,15 @@ internal sealed partial class PluginImagePreview : FluentWindow
     private Bitmap Current => _cropped ?? _input.Image;
 
     public PluginImagePreview(PluginImage input, AppSettings settings, Action<PluginImage, bool> publish,
-        IPluginHost host, string? fileName = null, ITranslationProvider? translationProvider = null, Action<Bitmap>? applyPin = null)
+        IPluginHost host, string? fileName = null, ITranslationProvider? translationProvider = null)
     {
         _input = input;
-        _applyPin = applyPin;
         _settings = settings;
         _translationProvider = translationProvider;
         _publish = publish;
         if (fileName is not null) _previewTitle = fileName;
         Bar.Accent = settings.Accent;
         Bar.Typography = InterfaceTypography.FromSettings(settings);
-        Bar.ButtonOrder = settings.ToolbarButtonOrder;
         _tools.OverflowButton.AccessibleName = _tools.OverflowButton.ToolTipText =
             PluginUi.Text("More", "更多", "更多");
         _retained = new Rectangle(Point.Empty, input.Image.Size);
@@ -91,22 +88,27 @@ internal sealed partial class PluginImagePreview : FluentWindow
         AddButton("image-reset", PluginUi.Text("Restore original", "恢复原图", "還原原圖"),
             () => ApplyEdit(new Rectangle(Point.Empty, input.Image.Size), []));
 
-        var pinLabel = _applyPin == null ? AnnotationBar.Hint("pin", false) : UiText.T("更新原贴图（Ctrl+T）");
-        var previousGroup = -1;
-        foreach (var id in Bar.OrderedButtons())
+        var fixedCount = _tools.Items.Count;
+        var desktop = host as PluginHostServices;
+        void BuildCommands()
         {
-            if (id is "copy" or "save" or "close") continue;
-            var group = AnnotationBar.ButtonGroup(id);
-            if (_tools.Items.Count > 0 && group != previousGroup) _tools.Items.Add(new ToolStripSeparator());
-            var label = id switch
+            Bar.PluginButtons = desktop?.ImageButtons ?? [];
+            Bar.ButtonOrder = settings.ToolbarButtonOrder;
+            var previousGroup = -1;
+            foreach (var id in Bar.OrderedButtons())
             {
-                "translate" => UiText.T("图片翻译"),
-                "pin" => pinLabel,
-                _ => AnnotationBar.Hint(id, false)
-            };
-            AddButton(id, label, () => EditCommand(id));
-            previousGroup = group;
+                if (id is "copy" or "save" or "close") continue;
+                var group = AnnotationBar.ButtonGroup(id);
+                if (group != previousGroup) _tools.Items.Add(new ToolStripSeparator());
+                var plugin = Bar.PluginButtons.FirstOrDefault(button => button.Id == id);
+                if (plugin.Id != null && desktop != null)
+                    AddButton(id, plugin.Title, () => _ = desktop.ExecuteImageCommandAsync(id, () => new(Composite(), _input.SourceBounds)));
+                else
+                    AddButton(id, id == "translate" ? UiText.T("图片翻译") : AnnotationBar.Hint(id, false), () => EditCommand(id));
+                previousGroup = group;
+            }
         }
+        BuildCommands();
 
         _cropScroll.Tick += (_, _) => ScrollCrop();
         _cropPanel.Changed += _viewport.Invalidate;
@@ -115,10 +117,7 @@ internal sealed partial class PluginImagePreview : FluentWindow
         _cropPanel.Cancel += ToggleCrop;
 
         _imageMenu = SnipMenu.Create(settings.CreateInterfaceFont());
-        if (_applyPin != null)
-            _imageMenu.Items.Add(SnipMenu.Item(pinLabel, () => RunAction(() => Publish(true)), iconId: "pin"));
-        var newPin = _applyPin == null ? PluginUi.Text("Pin", "贴图", "釘選") : UiText.T("另贴一张");
-        _imageMenu.Items.Add(SnipMenu.Item(newPin, () => RunAction(() => Publish(true, createNew: true)), iconId: "pin"));
+        _imageMenu.Items.Add(SnipMenu.Item(PluginUi.Text("Pin", "贴图", "釘選"), () => RunAction(() => Publish(true)), iconId: "pin"));
         _imageMenu.Items.Add(SnipMenu.Item(cropLabel, () => RunAction(ToggleCrop), iconId: "crop"));
         _toolbar.Command += id => RunAction(() => EditCommand(id));
         _viewport.BeginEdit = BeginEdit;
@@ -146,18 +145,31 @@ internal sealed partial class PluginImagePreview : FluentWindow
         _viewport.SetImage(Current);
         ApplyDpiLayout(InitialWorkArea);
 
+        if (desktop != null)
+        {
+            void RefreshCommands()
+            {
+                _tools.SuspendLayout();
+                try
+                {
+                    while (_tools.Items.Count > fixedCount)
+                    {
+                        var item = _tools.Items[fixedCount];
+                        _tools.Items.RemoveAt(fixedCount);
+                        item.Dispose();
+                    }
+                    BuildCommands();
+                    RefreshEditor();
+                }
+                finally { _tools.ResumeLayout(); }
+            }
+            desktop.ImageButtonsChanged += RefreshCommands;
+            Disposed += (_, _) => desktop.ImageButtonsChanged -= RefreshCommands;
+        }
     }
 
-    private void Publish(bool pin, bool createNew = false)
+    private void Publish(bool pin)
     {
-        // The original pin owns the source. Transfer the composite without copying it again.
-        if (pin && !createNew && _applyPin != null)
-        {
-            var result = Composite();
-            Close();
-            _applyPin(result);
-            return;
-        }
         using var image = new PluginImage(Composite(), _input.SourceBounds);
         _publish(image, pin);
     }
@@ -297,6 +309,7 @@ internal sealed partial class PluginImagePreview : FluentWindow
             _cropped?.Dispose();
             _cropped = next;
             _viewport.SetImage(Current);
+            RefreshTextMarker();
         }
         EndCrop(applied: true);
         UpdateDocument();
@@ -373,6 +386,7 @@ internal sealed partial class PluginImagePreview : FluentWindow
             _cropScroll.Dispose();
             _translation?.Close();
             _recognition?.Cancel();
+            Bar.TextMarker.Clear();
             CloseText();
             _measure.Dispose();
             _overlay?.Dispose();
@@ -434,7 +448,8 @@ internal sealed partial class PluginImagePreview : FluentWindow
             FluentDrawing.ToolbarButton(e.Graphics, bounds, scale, Checked, Selected && Enabled, Pressed);
             var color = !Enabled ? theme.Disabled : theme.HighContrast && (Selected || Checked)
                 ? theme.OnAccent : Checked ? AppTheme.SelectedIcon(bar.Accent) : theme.Text;
-            FluentIcons.DrawToolbarIcon(e.Graphics, icon, bounds, scale, color);
+            var plugin = bar.PluginButtons.FirstOrDefault(button => button.Id == icon);
+            FluentIcons.DrawToolbarIcon(e.Graphics, plugin.Id != null ? "plugin" : icon, bounds, scale, color, plugin.Icon);
         }
     }
 
