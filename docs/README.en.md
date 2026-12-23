@@ -100,6 +100,8 @@ Join the [SnipLite QQ group (1136072662)](https://qm.qq.com/q/BTsJrR0pl) to shar
 
 Report bugs or suggest features on [GitHub Issues](https://github.com/GxDongV/SnipLite/issues). Include the SnipLite and Windows versions, display scaling, steps to reproduce and relevant logs. Crop screenshots to the affected area.
 
+If installation fails, select **Show setup log in folder** in the wizard or look in `%TEMP%` for a `Setup Log *.txt` file from the time of the failure. Check that it mentions SnipLite. For v0.4.5 and earlier, run the installer with `/LOG` to generate a log. Close the installer to finish writing the log. Remove usernames, private paths and sensitive command-line arguments before sharing it publicly.
+
 ## License and acknowledgments
 
 From v0.4.0, the app and bundled Scroll Capture source use [MPL-2.0](../LICENSE). The plugin SDK, examples and project code released through v0.3.40 retain the [MIT License](../LICENSE-MIT). See [license scope](../NOTICE) and [brand guidelines](../TRADEMARK.md).

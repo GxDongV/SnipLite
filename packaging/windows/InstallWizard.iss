@@ -11,7 +11,7 @@ var
   Meter: TNewProgressBar;
   DownloadProgress: TOutputProgressWizardPage;
   RuntimeButton, Browse: TNewButton;
-  LicenseLink: TNewLinkLabel;
+  LicenseLink, LogLink: TNewLinkLabel;
   Desktop, Startup: TNewCheckBox;
   Folder: TNewEdit;
   English, Busy, CancelDownload, Downloading, RestartPending, AdminStartup: Boolean;
@@ -63,7 +63,10 @@ begin
   if Root = '' then Root := ExpandConstant('{commonpf64}\dotnet');
 #endif
   Root := AddBackslash(Root);
-  if not FileExists(Root + 'dotnet.exe') then exit;
+  if not FileExists(Root + 'dotnet.exe') then begin
+    Log('Windows Desktop x64: dotnet.exe not found');
+    exit;
+  end;
   Core := LatestPatch(Root + 'shared\Microsoft.NETCore.App','coreclr.dll',2147483647);
   { A newer core can serve an older desktop patch. Never infer a desktop
     version from the core alone, or count a preview as a stable release. }
@@ -81,14 +84,32 @@ begin
   Result := L('启动 SnipLite','Launch SnipLite');
 end;
 
-function OwnsRunEntry: Boolean;
-var Command: String;
+function OwnsRunEntry(const InstallDir: String): Boolean;
+var Command: String; Found: Boolean;
 begin
-  Result := RegQueryStringValue(HKCU, RunKey, 'SnipLite', Command) and
-    (CompareText(Command, '"' + ExpandConstant('{app}\SnipLite.exe') + '"') = 0);
+#ifdef InstallerTest
+  Command := ExpandConstant('{param:TESTRUN|}');
+  Found := Command <> '';
+  Command := '"' + Command + '"';
+#else
+  Found := RegQueryStringValue(HKCU, RunKey, 'SnipLite', Command);
+#endif
+  if not Found then begin
+    Result := False;
+    Log('Startup Run entry: absent');
+    exit;
+  end;
+  Result := (InstallDir <> '') and
+    (CompareText(Command, '"' + AddBackslash(InstallDir) + 'SnipLite.exe"') = 0);
+  if Result then Log('Startup Run entry: matches install folder')
+  else Log('Startup Run entry: different command');
 end;
 
 function HasStartupTask: Boolean;
+#ifdef InstallerTest
+begin
+  Result := ExpandConstant('{param:TESTADMIN|0}') = '1';
+#else
 var Service, Task: Variant;
 begin
   Result := False;
@@ -100,6 +121,7 @@ begin
   except
     Result := False;
   end;
+#endif
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -110,14 +132,18 @@ begin
   if AdminStartup and not Startup.Checked then begin
     if not ShellExec('runas', ExpandConstant('{app}\SnipLite.exe'), '--startup-admin:off', ExpandConstant('{app}'),
         SW_SHOWNORMAL, ewWaitUntilTerminated, Code) or (Code <> 0) then begin
+      Log('Failed to disable administrator startup: ' + IntToStr(Code));
       MsgBox(L('未关闭管理员开机启动，请在首选项中重试。','Could not disable administrator startup. Retry in Preferences.'),mbError,MB_OK);
       exit;
     end;
   end;
   if Startup.Checked and not AdminStartup then begin
-    if not RegWriteStringValue(HKCU, RunKey, 'SnipLite', '"' + ExpandConstant('{app}\SnipLite.exe') + '"') then
+    if not RegWriteStringValue(HKCU, RunKey, 'SnipLite', '"' + ExpandConstant('{app}\SnipLite.exe') + '"') then begin
+      Log('Failed to write startup Run entry');
       MsgBox(L('未能设置开机启动，请在首选项中重试。','Could not enable startup. Try again in Preferences.'),mbError,MB_OK);
-  end else if not Startup.Checked and OwnsRunEntry then RegDeleteValue(HKCU,RunKey,'SnipLite');
+    end;
+  end else if not Startup.Checked and OwnsRunEntry(ExpandConstant('{app}')) then
+    if not RegDeleteValue(HKCU,RunKey,'SnipLite') then Log('Failed to remove startup Run entry');
 #endif
 end;
 
@@ -143,6 +169,7 @@ begin
   Desktop.Visible := Options;
   Startup.Visible := Options;
   LicenseLink.Visible := Options;
+  LogLink.Caption := '<a href="log">' + L('定位安装日志','Show setup log in folder') + '</a>';
   WizardForm.NextButton.Enabled := not Busy and not RestartPending and (Patch >= 0);
   if First then begin
     Step.Caption := L('运行环境','Runtime');
@@ -206,6 +233,16 @@ begin
     MsgBox(L('无法打开浏览器，请访问','Could not open the browser. Visit') + #13#10 + LicenseURL, mbInformation, MB_OK);
 end;
 
+procedure LocateLog(Sender: TObject; const Link: String; LinkType: TSysLinkType);
+var Path: String; Code: Integer;
+begin
+  Path := ExpandConstant('{log}');
+  { Setup still has the log open for writing. Select it without opening a partial copy. }
+  if not ExecAsOriginalUser(ExpandConstant('{win}\explorer.exe'), '/select,"' + Path + '"', '',
+      SW_SHOWNORMAL, ewNoWait, Code) then
+    MsgBox(L('请手动打开安装日志','Open the setup log manually') + #13#10 + Path, mbInformation, MB_OK);
+end;
+
 function ReportDownload(const Url, FileName: String; const Done, Total: Int64): Boolean;
 var Percent: Integer;
 begin
@@ -217,7 +254,7 @@ begin
     Meter.Position := Percent;
     Status.Caption := L('正在下载','Downloading') + '   ' + IntToStr(Percent) + '%    ·    ' +
       IntToStr(Done div 1048576) + ' / 57.24 MiB';
-    Log('Runtime download ' + IntToStr(Percent) + '%');
+    if (Percent mod 10) = 0 then Log('Runtime download ' + IntToStr(Percent) + '%');
     Status.Update;
   end;
   { Let Inno process cancel and paint messages while the transfer runs. }
@@ -253,10 +290,12 @@ begin
       Path := ExpandConstant('{tmp}\{#RuntimeExe}');
       Meter.Position := 0;
 #ifdef Offline
+      Log('Extracting bundled runtime');
       Status.Caption := L('正在解压运行时…','Extracting runtime…');
       Status.Update;
       if not FileExists(Path) then ExtractTemporaryFile('{#RuntimeExe}');
 #else
+      Log('Downloading runtime from Microsoft');
       Downloading := True;
       { SetProgress only processes input while this page is active. Keep
         the runtime panel in front and enable just the cancel action. }
@@ -312,6 +351,7 @@ begin
       Log('Desktop runtime verified.');
     except
       Error := GetExceptionMessage;
+      Log('Runtime setup stopped: ' + Error);
     end;
   finally
     Busy := False;
@@ -327,7 +367,6 @@ begin
       Status.Caption := L('安装未完成。','Installation incomplete.');
       SuppressibleMsgBox(Error, mbError, MB_OK, IDOK);
     end;
-    Log('Runtime setup stopped: ' + Status.Caption);
   end else WizardForm.NextButton.OnClick(WizardForm.NextButton);
 end;
 
@@ -351,8 +390,16 @@ end;
 procedure InitializeWizard;
 var X, W: Integer;
 begin
+  Log('SnipLite {#AppVersion}: initializing wizard');
+#ifdef Offline
+  Log('Runtime source: bundled');
+#else
+  Log('Runtime source: online');
+#endif
   Patch := InstalledPatch;
+  if Patch < 0 then Log('Missing .NET 10 Desktop Runtime x64');
   AdminStartup := HasStartupTask;
+  if AdminStartup then Log('Administrator startup task enabled');
   DownloadProgress := CreateOutputProgressPage('SnipLite', '.NET 10');
   Surface := TPanel.Create(WizardForm);
   Surface.Parent := WizardForm;
@@ -400,7 +447,10 @@ begin
   Startup := TNewCheckBox.Create(WizardForm);
   Startup.Parent := Surface;
   Startup.SetBounds(X,ScaleY(180),W,ScaleY(22));
-  Startup.Checked := AdminStartup or OwnsRunEntry;
+  { The app constant is unavailable until Setup has committed the directory. }
+  Startup.Checked := AdminStartup or OwnsRunEntry(Folder.Text);
+  if Startup.Checked then Log('Startup selected by default')
+  else Log('Startup unselected by default');
 
   LicenseLink := TNewLinkLabel.Create(WizardForm);
   LicenseLink.Parent := Surface;
@@ -408,6 +458,18 @@ begin
   LicenseLink.SetBounds(X, ScaleY(220), W, ScaleY(24));
   LicenseLink.UseVisualStyle := True;
   LicenseLink.OnLinkClick := @ViewLicense;
+
+  LogLink := TNewLinkLabel.Create(WizardForm);
+  LogLink.Parent := Surface;
+  LogLink.AutoSize := False;
+  LogLink.SetBounds(X, ScaleY(252), W, ScaleY(24));
+  LogLink.UseVisualStyle := True;
+  LogLink.Visible := ExpandConstant('{log}') <> '';
+  LogLink.OnLinkClick := @LocateLog;
+#ifdef InstallerTest
+  if not LogLink.Visible or (LogLink.Top + LogLink.Height > Surface.Height) then
+    RaiseException('Setup log link is missing or clipped');
+#endif
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -474,4 +536,5 @@ begin
   if CheckForMutexes('Global\SnipLite.SingleInstance') then
     Result := L('请从托盘退出正在运行的 SnipLite，再重试安装。','Quit SnipLite from the system tray and retry.');
 #endif
+  if Result <> '' then Log('Installation blocked: ' + Result);
 end;

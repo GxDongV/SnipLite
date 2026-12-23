@@ -36,6 +36,7 @@ SolidCompression=yes
 WizardStyle=modern
 WizardSizePercent=100,100
 SetupMutex=SnipLite.Setup
+SetupLogging=yes
 CloseApplications=yes
 RestartApplications=no
 
