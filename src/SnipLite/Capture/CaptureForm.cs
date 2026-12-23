@@ -41,6 +41,7 @@ internal sealed partial class CaptureForm : Form
     internal Rectangle? SelectedPluginRegion { get; private set; }
     private readonly AppSettings _settings;
     private readonly Font _badgeFont;
+    private readonly Font _magnifierFont;
     private readonly AnnotationBar _bar = new() { AllowDrag = true };
     private readonly List<Shape> _shapes = new();
     private readonly Stack<EditState> _undo = new();
@@ -213,6 +214,8 @@ internal sealed partial class CaptureForm : Form
         if (pinSource != null) InitializePinFrame(preset!.Value);
 
         _badgeFont = new Font("Consolas", 10f, FontStyle.Bold);
+        // The magnifier includes localized text. Consolas may render CJK glyphs as boxes in GDI.
+        _magnifierFont = InterfaceTypography.Default.CreateFont();
         _targetTimer.Tick += (_, _) =>
         {
             if (_finished || !Visible) return;
@@ -335,6 +338,7 @@ internal sealed partial class CaptureForm : Form
         _screenshot.Dispose();
         _annotationLayer?.Dispose();
         _badgeFont.Dispose();
+        _magnifierFont.Dispose();
         Cursor = Cursors.Cross;
         _textCursor?.Dispose(); _textCursor = null;
     }
@@ -769,7 +773,7 @@ internal sealed partial class CaptureForm : Form
         var swatch = new Rectangle(label.X + pad, label.Y + pad, pad * 2, pad * 2);
         FluentDrawing.Surface(g, swatch, 3 * Ui, sample, palette.Border);
         var textBounds = Rectangle.FromLTRB(swatch.Right + pad, label.Top + pad, label.Right - pad, label.Bottom - pad);
-        TextRenderer.DrawText(g, info, _badgeFont, textBounds, palette.Text, MagnifierTextFlags);
+        TextRenderer.DrawText(g, info, _magnifierFont, textBounds, palette.Text, MagnifierTextFlags);
     }
 
     private static IEnumerable<Point> Anchors(Rectangle r) => AnnotationGeometry.Anchors(r);
@@ -2662,7 +2666,7 @@ internal sealed partial class CaptureForm : Form
         }
         var pad = MagnifierPad;
         var textWidth = Math.Max(1, Math.Min(Px(360), screen.Width) - pad * 5);
-        var text = TextRenderer.MeasureText(info, _badgeFont, new Size(textWidth, int.MaxValue), MagnifierTextFlags);
+        var text = TextRenderer.MeasureText(info, _magnifierFont, new Size(textWidth, int.MaxValue), MagnifierTextFlags);
         var panelHeight = Math.Min(Math.Max(pad * 2, text.Height) + pad * 2, screen.Height);
         var between = Px(5);
         var maximumLens = Math.Min(screen.Width, screen.Height - panelHeight - between);

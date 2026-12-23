@@ -15,7 +15,7 @@
     <ApplicationIcon>../../logo/SnipLite.ico</ApplicationIcon>
     <AssemblyName>SnipLite</AssemblyName>
     <RootNamespace>SnipLite</RootNamespace>
-    <Version>0.4.6</Version>
+    <Version>0.4.7</Version>
     <DefineConstants Condition="'$(SnipLiteLauncher)' == 'true'">$(DefineConstants);SNIPLITE_LAUNCHER</DefineConstants>
     <Description>A Windows screenshot and pinning tool with local OCR and barcode recognition.</Description>
     <PackageLicenseExpression>MPL-2.0</PackageLicenseExpression>

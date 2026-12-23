@@ -112,7 +112,8 @@ internal static partial class Program
         var point = new Point(200, 200);
         var frame = (CaptureForm.MagnifierFrame)type.GetMethod("MagnifierLayout", CaptureMembers)!.Invoke(capture, [point])!;
         var cell = frame.Cell;
-        void Draw() => type.GetMethod("DrawMagnifier", CaptureMembers)!.Invoke(capture, [graphics, frame]);
+        var draw = type.GetMethod("DrawMagnifier", CaptureMembers)!;
+        void Draw() => draw.Invoke(capture, [graphics, frame]);
         int Pixel(int x, int y) => image.GetPixel(cell.X + x, cell.Y + y).ToArgb();
         int original = sample.ToArgb();
         Draw();
@@ -148,5 +149,18 @@ internal static partial class Program
             Check(Pixel(x, y) == original, "overlapping guides preserve every pixel of the sample");
         using var preview = image.Clone(frame.Lens, image.PixelFormat);
         preview.Save(Path.Combine(AppContext.BaseDirectory, "magnifier-guides.png"));
+
+        // Missing Chinese glyphs can render as identical boxes even when the resource text is correct.
+        Bitmap Readout(string info)
+        {
+            graphics.Clear(sample);
+            draw.Invoke(capture, [graphics, frame with { Info = info }]);
+            return image.Clone(frame.Label, image.PixelFormat);
+        }
+        using var first = Readout("屏");
+        using var second = Readout("幕");
+        Check(Enumerable.Range(0, first.Height).Any(y => Enumerable.Range(0, first.Width)
+            .Any(x => first.GetPixel(x, y) != second.GetPixel(x, y))),
+            "the magnifier draws distinct Chinese characters for the screen coordinates");
     }
 }
