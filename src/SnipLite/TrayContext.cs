@@ -24,6 +24,7 @@ internal sealed class TrayContext : ApplicationContext
     private CaptureForm? _overlay;
     private PreferencesForm? _prefs;
     private bool _editingHotkey;
+    private int _keyRevision;
     private Dictionary<string, Keys>? _sentBindings;
     private uint? _lastPasteSequence;
 
@@ -98,11 +99,18 @@ internal sealed class TrayContext : ApplicationContext
                 ArmSleep();
                 return;
             case "errors":
+                if (message.Sequence != _keyRevision) return;
                 _settings.HotkeyErrors.Clear();
                 foreach (var pair in message.Errors!) _settings.HotkeyErrors[pair.Key] = pair.Value;
-                _settings.RegisteredMouseThroughHotkey = _settings.HotkeysEnabled && !_editingHotkey &&
+                _settings.RegisteredHotkeyCount = (_sentBindings?.Count ?? 0) - _settings.HotkeyErrors.Count;
+                _settings.RegisteredMouseThroughHotkey = _settings.HotkeysEnabled &&
                     !_settings.HotkeyErrors.ContainsKey(nameof(AppSettings.MouseThroughHotkey))
                     ? _settings.MouseThroughHotkey : Keys.None;
+                _prefs?.RefreshHotkeyRows();
+                return;
+            case "recordKey":
+                if (_editingHotkey && int.TryParse(message.Value, out var binding))
+                    _prefs?.RecordHotkey((Keys)binding);
                 return;
         }
 
@@ -126,6 +134,10 @@ internal sealed class TrayContext : ApplicationContext
                 if (menu.Visible) Win32.SetForegroundWindow(menu.Handle);
                 break;
             case "image": OpenImage(message.Value!); break;
+            case "hotkeySettings":
+                ShowPreferences(PreferencesForm.ControlTab);
+                _prefs?.ShowHotkeyConflicts();
+                break;
             case "prefs":
                 int.TryParse(message.Value, out var tab);
                 ShowPreferences(Math.Clamp(tab, 0, PreferencesForm.HistoryTab));
@@ -280,6 +292,7 @@ internal sealed class TrayContext : ApplicationContext
         _prefs.Applied += ApplySettings;
         _prefs.HotkeyAvailable = (_keyProbe ??= new HotkeyHost()).CanRegister;
         _prefs.HotkeyEditing += SetHotkeyEditing;
+        _prefs.RecheckHotkeys += () => _link.Send(new("recheckKeys"));
         _prefs.FormClosed += (_, _) => { _prefs = null; SetHotkeyEditing(false); };
         _prefs.Disposed += (_, _) => ScheduleCleanup();
         _prefs.Show();
@@ -305,19 +318,25 @@ internal sealed class TrayContext : ApplicationContext
 
     private void SetHotkeyEditing(bool editing)
     {
+        if (_editingHotkey == editing) return;
         _editingHotkey = editing;
-        _sentBindings = null;
-        ApplyHotkeys();
+        _link.Send(new("recording", editing ? "on" : "off"));
     }
 
     private void ApplyHotkeys()
     {
-        var keys = _editingHotkey ? [] : HotkeyDefinitions.GlobalBindings(_settings);
-        if (!_editingHotkey && _settings.HotkeysEnabled) _plugins.AddHotkeysTo(keys);
+        var keys = HotkeyDefinitions.GlobalBindings(_settings);
+        if (_settings.HotkeysEnabled) _plugins.AddHotkeysTo(keys);
         if (HotkeyDefinitions.SameBindings(_sentBindings, keys)) return;
+        foreach (var id in _settings.HotkeyErrors.Keys.ToArray())
+            if (_sentBindings == null || !keys.TryGetValue(id, out var binding) || _sentBindings.GetValueOrDefault(id) != binding)
+                _settings.HotkeyErrors.Remove(id);
         // CoreLink may still be serializing the previous snapshot. Never mutate it.
         _sentBindings = keys;
-        _link.Send(new("keys", Bindings: keys));
+        _settings.RegisteredHotkeyCount = null;
+        var titles = _plugins.Commands.Where(c => keys.ContainsKey(c.Id))
+            .ToDictionary(c => c.Id, c => c.Title.Get(Localization.LanguageService.CurrentLanguage));
+        _link.Send(new("keys", Sequence: ++_keyRevision, Bindings: keys, Titles: titles.Count > 0 ? titles : null));
     }
 
     internal static string TrayTip(AppSettings settings)

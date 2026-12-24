@@ -9,6 +9,9 @@ internal sealed partial class PreferencesForm
     private string[] _pluginHotkeyIds = [];
     private bool IsHotkeysPage => _selected == ControlTab && _subPages[ControlTab] == 0;
     public event Action<bool>? HotkeyEditing;
+    internal event Action? RecheckHotkeys;
+    private HotkeyBox? _recordingBox;
+    private bool _focusConflict;
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public Func<Keys, bool>? HotkeyAvailable { get; set; }
 
@@ -500,6 +503,29 @@ internal sealed partial class PreferencesForm
             Set(nameof(_s.HotkeysEnabled), value);
             RefreshHotkeyRows();
         });
+        var recheck = new FluentButton();
+        StyleButton(recheck, "重新检测");
+        var summary = (Label)MakeStatic("");
+        void UpdateSummary()
+        {
+            recheck.Enabled = _s.HotkeysEnabled && _s.RegisteredHotkeyCount.HasValue;
+            var count = _s.HotkeysEnabled ? _s.HotkeyErrors.Count : 0;
+            summary.AccessibleRole = count > 0 ? AccessibleRole.Alert : AccessibleRole.StaticText;
+            summary.ForeColor = count > 0 ? AppTheme.Current.ErrorText : Ink;
+            summary.Text = !_s.HotkeysEnabled ? UiText.T("全局快捷键已关闭") :
+                count > 0 ? Localization.LanguageService.Format("{0} 个快捷键不可用", count) :
+                _s.RegisteredHotkeyCount is int registered ? Localization.LanguageService.Format("已注册 {0} 个快捷键", registered) :
+                UiText.T("正在检测…");
+        }
+        recheck.Click += (_, _) =>
+        {
+            recheck.Enabled = false;
+            summary.Text = UiText.T("正在检测…");
+            RecheckHotkeys?.Invoke();
+        };
+        _hotkeyRowUpdates.Add(UpdateSummary);
+        UpdateSummary();
+        SettingRow("快捷键状态", "keyboard", null, recheck, summary);
         HintText("截屏按「截屏 → 行为」中的设置执行。快速截屏直接复制并退出。");
         foreach (var (label, name, read) in HotkeyDefinitions.Items)
         {
@@ -526,26 +552,70 @@ internal sealed partial class PreferencesForm
     {
         var current = new HotkeyKeycaps();
         var errorText = (Label)MakeStatic("");
-        errorText.ForeColor = Muted;
+        errorText.AccessibleRole = AccessibleRole.Alert;
+        errorText.ForeColor = AppTheme.Current.ErrorText;
+        errorText.Font = _hintFont;
+        errorText.UseMnemonic = false;
+        errorText.Padding = new Padding(Px(18), 0, 0, 0);
+        errorText.Paint += (_, e) =>
+        {
+            if (errorText.Text.Length == 0) return;
+            var side = Math.Min(Px(13), errorText.ClientSize.Height);
+            if (side < 4) return;
+            var x = side / 2f;
+            var y = errorText.ClientSize.Height / 2f;
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var pen = new Pen(errorText.ForeColor, Math.Max(1, _ui));
+            var radius = x - pen.Width;
+            e.Graphics.DrawEllipse(pen, x - radius, y - radius, radius * 2, radius * 2);
+            // Keep the dot clear of the ring regardless of the selected UI font.
+            using var ink = new SolidBrush(errorText.ForeColor);
+            var stroke = side * .13f;
+            e.Graphics.FillRectangle(ink, x - stroke / 2, y - side * .26f, stroke, side * .30f);
+            e.Graphics.FillEllipse(ink, x - stroke / 2, y + side * .13f, stroke, stroke);
+        };
+        var change = new FluentButton();
+        StyleButton(change, "更改");
         void UpdateBinding()
         {
             current.SetBinding(read());
-            errorText.Text = _s.HotkeyErrors.TryGetValue(id, out var error) ? UiText.T(error) : "";
-            errorText.Visible = errorText.Text.Length > 0;
+            var error = _s.HotkeysEnabled ? _s.HotkeyErrors.GetValueOrDefault(id) : null;
+            errorText.Text = error == GlobalHotkeys.Occupied ? UiText.T("已被占用，请更换快捷键") : error ?? "";
+            errorText.Visible = error != null;
+            change.AccessibleName = $"{UiText.T("更改")} {UiText.T(label)} {current.Text}";
+            change.AccessibleDescription = current.AccessibleDescription = errorText.Text;
+            if (error != null && _focusConflict && change.CanFocus)
+            {
+                _focusConflict = false;
+                change.Focus();
+                _page.ScrollControlIntoView(change.Parent!);
+            }
         }
         _hotkeyRowUpdates.Add(UpdateBinding);
         UpdateBinding();
 
-        var change = new FluentButton();
-        StyleButton(change, "更改");
         change.Click += (_, _) => EditHotkey(id, UiText.T(label), read(), save);
         SettingRow(label, iconId, icon, change, current, errorText);
     }
 
-    private void RefreshHotkeyRows()
+    internal void ShowHotkeyConflicts()
     {
+        if (!IsHotkeysPage) SelectSubPage(ControlTab, 0);
+        _focusConflict = true;
+        RefreshHotkeyRows();
+    }
+
+    internal void RefreshHotkeyRows()
+    {
+        if (IsDisposed || Disposing || !IsHotkeysPage) return;
         foreach (var update in _hotkeyRowUpdates) update();
+        if (_s.RegisteredHotkeyCount.HasValue) _focusConflict = false;
         ReflowPage();
+    }
+
+    internal void RecordHotkey(Keys binding)
+    {
+        if (_recordingBox is { Focused: true } box) box.Record(binding);
     }
 
     private bool IsHotkeyInUse(string id, Keys binding) =>
@@ -578,7 +648,7 @@ internal sealed partial class PreferencesForm
                 AutoSize = true, MaximumSize = new Size(width, 0), Font = _hintFont, ForeColor = Muted,
                 Text = prompt, UseMnemonic = false, Margin = new Padding(0, Px(8), 0, Px(18)), AccessibleRole = AccessibleRole.StaticText
             };
-            var box = new HotkeyBox
+            var box = _recordingBox = new HotkeyBox
             {
                 Binding = binding, Size = new Size(width, Math.Max(Px(54), Font.Height + Px(22))),
                 Margin = Padding.Empty, AccessibleDescription = prompt
@@ -647,6 +717,7 @@ internal sealed partial class PreferencesForm
         }
         finally
         {
+            _recordingBox = null;
             HotkeyEditing?.Invoke(false);
             RefreshHotkeyRows();
         }

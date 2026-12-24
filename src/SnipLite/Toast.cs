@@ -9,12 +9,14 @@ internal sealed class Toast : Form
     private readonly System.Windows.Forms.Timer _timer;
     private readonly Label _label;
     private readonly bool _error;
+    private readonly Action? _openSettings;
 
     public static bool Notifications { get; set; } = true;
 
-    private Toast(string text, int milliseconds, bool error)
+    private Toast(string text, int milliseconds, bool error, Action? openSettings = null)
     {
         _error = error;
+        _openSettings = openSettings;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         TopMost = true;
@@ -37,6 +39,33 @@ internal sealed class Toast : Form
             AutoEllipsis = true
         };
         Controls.Add(_label);
+        if (openSettings != null)
+        {
+            _label.UseMnemonic = false;
+            _label.AccessibleRole = AccessibleRole.Alert;
+            _label.TextAlign = ContentAlignment.TopLeft;
+            var scale = DeviceDpi / 96f;
+            int Px(int n) => (int)Math.Round(n * scale);
+            FluentButton ActionButton(string title)
+            {
+                var button = new FluentButton { Text = UiText.T(title), Height = Math.Max(Px(30), Font.Height + Px(8)) };
+                button.Width = TextRenderer.MeasureText(button.Text, Font).Width + Px(28);
+                Controls.Add(button);
+                return button;
+            }
+            var open = ActionButton("前往设置");
+            var dismiss = ActionButton("知道了");
+            open.Click += (_, _) => { Close(); openSettings(); };
+            dismiss.Click += (_, _) => Close();
+            var area = Screen.FromPoint(Win32.CursorPosition()).WorkingArea;
+            var width = Math.Min(area.Width - 48, Math.Max(Px(380), open.Width + dismiss.Width + Px(44)));
+            var textWidth = width - _label.Left - Px(14);
+            var height = Math.Min(area.Height / 2, FluentSettingsLayout.TextHeight(_label, textWidth));
+            _label.Size = new Size(textWidth, height);
+            dismiss.Location = new Point(width - dismiss.Width - Px(14), _label.Bottom + Px(12));
+            open.Location = new Point(dismiss.Left - Px(8) - open.Width, dismiss.Top);
+            ClientSize = new Size(width, dismiss.Bottom + Px(12));
+        }
 
         _timer = new System.Windows.Forms.Timer { Interval = milliseconds };
         _timer.Tick += (_, _) => Close();
@@ -48,6 +77,11 @@ internal sealed class Toast : Form
     {
         BackColor = AppTheme.Current.Window;
         _label.ForeColor = AppTheme.Current.Text;
+        foreach (var button in Controls.OfType<FluentButton>())
+        {
+            button.BackColor = AppTheme.Current.Field;
+            button.ForeColor = AppTheme.Current.Text;
+        }
         Invalidate();
         AppTheme.ApplyWindow(this);
     }
@@ -100,7 +134,7 @@ internal sealed class Toast : Form
         FluentDrawing.Surface(g, ClientRectangle, 12, palette.Card, palette.Border);
         g.SmoothingMode = SmoothingMode.AntiAlias;
 
-        var icon = new Rectangle(14, (Height - 28) / 2, 28, 28);
+        var icon = new Rectangle(14, _openSettings == null ? (Height - 28) / 2 : 10, 28, 28);
         var color = _error ? Color.FromArgb(210, 72, 72) : AppTheme.AdaptAccent(palette.Accent);
         using var iconFill = new SolidBrush(Color.FromArgb(28, color));
         using var iconPen = new Pen(color, 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
@@ -142,6 +176,16 @@ internal sealed class Toast : Form
     {
         if (!Notifications) return;
         ShowCore(text, 4000, error: true);
+    }
+
+    internal static Toast? HotkeyWarning(string text, Action openSettings)
+    {
+        if (!Notifications) return null;
+        if (_current is { _openSettings: not null } current && current._label.Text == text) return current;
+        _current?.Close();
+        _current = new Toast(text, 12000, true, openSettings);
+        _current.Show();
+        return _current;
     }
 
     private static void ShowCore(string text, int milliseconds, bool error)

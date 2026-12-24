@@ -51,7 +51,7 @@ internal static partial class Program
                         }
                         Check(box.Focused && !confirm.Enabled, "input initially focused, unchanged binding cannot be saved");
                         Snapshot("initial");
-                        Key(Keys.F3);
+                        owner.RecordHotkey(Keys.F3);
                         Check(!confirm.Enabled && Descendants(dialog).OfType<Label>().Any(l =>
                             l.AccessibleRole == AccessibleRole.Alert && l.ForeColor == AppTheme.Current.ErrorText),
                             "conflict is an alert and blocks saving");

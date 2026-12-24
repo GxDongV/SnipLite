@@ -18,6 +18,7 @@ internal static partial class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args is ["--worker-probe", var mode, var pipeName]) return WorkerProbe(mode, pipeName);
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2); Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false); AppTheme.Refresh();
         if (args.Length is 2 or 3 && args[0] == "--recorder-package")
@@ -236,6 +237,12 @@ internal static partial class Program
             {
                 IssueFlow();
                 Console.WriteLine($"PASS: {_checks} issue flow checks.");
+                return 0;
+            }
+            if (args.Contains("--hotkey-conflicts"))
+            {
+                HotkeyConflicts();
+                Console.WriteLine($"PASS: {_checks} global hotkey checks.");
                 return 0;
             }
             if (args.Contains("--hotkey-dialog"))
@@ -1644,11 +1651,14 @@ internal static partial class Program
         Check(position.Y < 0 && page.AutoScrollPosition == position, "returning to a category restores its scroll position");
         Check(page.Controls.OfType<FluentSettingRow>().SelectMany(row => row.Controls.OfType<HotkeyKeycaps>())
             .Any(caps => caps.AccessibleName == "F1"), "the shortcut list uses accessible, shared keycaps");
-        var change = page.Controls.OfType<FluentSettingRow>().SelectMany(row => row.Controls.OfType<FluentButton>()).First();
+        FluentButton CaptureEditor() => page.Controls.OfType<FluentSettingRow>()
+            .Single(row => row.Controls.OfType<HotkeyKeycaps>().Any(caps => caps.AccessibleName == "F1"))
+            .Controls.OfType<FluentButton>().Single();
+        var change = CaptureEditor();
         Check(change.Focus(), "a shortcut editor button can receive keyboard focus");
         form.SelectSubPage(0, 0);
         form.SelectSubPage(PreferencesForm.ControlTab, 0);
-        var restored = page.Controls.OfType<FluentSettingRow>().SelectMany(row => row.Controls.OfType<FluentButton>()).First();
+        var restored = CaptureEditor();
         Check(restored.Focused, "switching away from page content and back restores the previously focused control");
     }
 

@@ -8,7 +8,7 @@ namespace SnipLite;
 // listener and global hotkeys. No plugin assembly or editor is initialized here.
 internal sealed class ResidentContext : ApplicationContext
 {
-    private readonly HotkeyHost _hotkeys = new();
+    private readonly GlobalHotkeys _hotkeys;
     private readonly ResidentTrayIcon _icon = new();
     private readonly ThemeMonitor _theme = new();
     private readonly LanguageMonitor _language;
@@ -19,14 +19,20 @@ internal sealed class ResidentContext : ApplicationContext
     private CoreLink? _link;
     private SessionHistory? _history;
     private Process? _worker;
+    private Process? _stoppingWorker;
     private bool _closing, _quitting;
     private int _sequence;
-    private Dictionary<string, Keys> _bindings = new();
-    private readonly Dictionary<string, string> _errors = new();
+    private readonly HashSet<(string Command, Keys Binding)> _notified = new();
+    private Dictionary<string, string>? _pluginTitles;
+    private int _keyRevision;
+    private bool _recording;
+    private Toast? _notice;
 
     public ResidentContext(AppSettings settings, string[] args, string? imagePath)
     {
         _settings = settings;
+        _hotkeys = new GlobalHotkeys(HotkeyPressed);
+        _hotkeys.Rechecked += ReportHotkeys;
         _language = new LanguageMonitor(RefreshIcon);
         _language.Start();
         AppTheme.Changed += RefreshIcon;
@@ -47,7 +53,8 @@ internal sealed class ResidentContext : ApplicationContext
 
         var ui = SynchronizationContext.Current!;
         _ = ImageOpen.ListenAsync(path => ui.Post(_ => Dispatch("image", path), null), _lifetime.Token);
-        ApplyBindings(HotkeyDefinitions.GlobalBindings(settings));
+        _hotkeys.Apply(HotkeyDefinitions.GlobalBindings(settings));
+        ReportHotkeys();
         if (imagePath != null) Dispatch("image", imagePath);
         if (args.Contains("--capture")) Dispatch(nameof(AppSettings.CaptureHotkey));
         if (args.Contains("--scroll-capture")) Dispatch(Plugins.BundledScrollPlugin.CaptureCommand);
@@ -68,25 +75,47 @@ internal sealed class ResidentContext : ApplicationContext
         _icon.Update(TrayIcons.Create(_settings), TrayContext.TrayTip(_settings));
     }
 
-    private void ApplyBindings(Dictionary<string, Keys> keys)
+    private void HotkeyPressed(string id, Keys binding)
     {
-        if (HotkeyDefinitions.SameBindings(_bindings, keys)) return;
-        _bindings = keys;
-        _hotkeys.UnregisterAll();
-        _errors.Clear();
-        foreach (var (id, binding) in keys)
+        // While recording, deliver already registered combinations to the editor
+        // without giving up their ownership or invoking the corresponding action.
+        if (_recording && _link != null) _link.Send(new("recordKey", ((int)binding).ToString()));
+        else Dispatch(id);
+    }
+
+    private void ReportHotkeys()
+    {
+        _link?.Send(new("errors", Sequence: _keyRevision, Errors: new(_hotkeys.Errors)));
+        if (_notice is { IsDisposed: true }) _notice = null;
+        var lines = new List<string>();
+        var notify = false;
+        foreach (var (id, error) in _hotkeys.Errors)
         {
-            if (_hotkeys.TryRegister(binding, id, () => Dispatch(id), out var error)) continue;
-            _errors[id] = error.NativeErrorCode == HotkeyHost.ErrorHotkeyAlreadyRegistered
-                ? "已被其他程序占用" : error.Message;
+            var binding = _hotkeys.Requested[id];
+            notify |= _notified.Add((id, binding));
             var title = HotkeyDefinitions.Items.FirstOrDefault(item => item.Name == id).Label;
-            Toast.Error($"{(title is null ? id : UiText.T(title))} {HotkeyDefinitions.Format(binding)} · {UiText.T(_errors[id])}");
+            var name = title is null ? _pluginTitles?.GetValueOrDefault(id) ?? id : UiText.T(title);
+            var reason = error == GlobalHotkeys.Occupied ? UiText.T("已被占用，请更换快捷键") : error;
+            lines.Add($"{name}  {HotkeyDefinitions.Format(binding)} · {reason}");
         }
+        if (lines.Count == 0 || !Toast.Notifications) _notice?.Close();
+        else if (notify || _notice != null)
+            _notice = Toast.HotkeyWarning(string.Join(Environment.NewLine, lines), () => Dispatch("hotkeySettings"));
     }
 
     private void Dispatch(string command, string? value = null)
     {
         if (_quitting) return;
+        if (_stoppingWorker != null)
+        {
+            if (!_stoppingWorker.HasExited)
+            {
+                Toast.Error(UiText.T("功能进程连接超时，请重试。"));
+                return;
+            }
+            _stoppingWorker.Dispose();
+            _stoppingWorker = null;
+        }
         _commands.Enqueue(new(command, value, ++_sequence));
         if (_worker is null) StartWorker();
         else if (!_closing) Flush();
@@ -101,20 +130,10 @@ internal sealed class ResidentContext : ApplicationContext
 
     private async void StartWorker()
     {
-        var id = Guid.NewGuid();
         try
         {
-            using var pipe = new NamedPipeServerStream(CoreLink.PipeName(id), PipeDirection.InOut, 1,
-                PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-            var start = new ProcessStartInfo(Application.ExecutablePath) { UseShellExecute = false };
-            start.ArgumentList.Add(CoreLink.WorkerArgument);
-            start.ArgumentList.Add(id.ToString("N"));
-            start.ArgumentList.Add(Environment.ProcessId.ToString());
-            using var process = _worker = Process.Start(start) ?? throw new InvalidOperationException();
-            using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
-                await pipe.WaitForConnectionAsync(timeout.Token);
-            if (!CoreLink.GetNamedPipeClientProcessId(pipe.SafePipeHandle, out var client) || client != process.Id)
-                throw new InvalidDataException();
+            using var pipe = await ConnectWorker();
+            var process = _worker!;
             using var link = _link = new CoreLink(pipe);
             link.Send(new("begin", _history?.Name));
             Flush();
@@ -128,19 +147,25 @@ internal sealed class ResidentContext : ApplicationContext
         catch (Exception ex)
         {
             _commands.Clear();
-            Program.Report(ex);
+            Program.Report(ex, ex switch
+            {
+                TimeoutException => UiText.T("功能进程连接超时，请重试。"),
+                EndOfStreamException => UiText.T("功能进程在启动时退出，请查看日志。"),
+                _ => null
+            });
         }
         finally
         {
+            _worker?.Dispose();
             _worker = null;
             _link = null;
+            _recording = false;
+            _keyRevision = 0;
             _closing = false;
             if (_quitting) Shutdown();
             else if (_commands.Count != 0) StartWorker();
             else
             {
-                if (!_settings.HotkeysEnabled || _bindings.Count == 0)
-                    ApplyBindings(HotkeyDefinitions.GlobalBindings(_settings));
                 // Let the completed pipe and process callbacks unwind first.
                 SynchronizationContext.Current!.Post(_ =>
                 {
@@ -148,6 +173,83 @@ internal sealed class ResidentContext : ApplicationContext
                 }, null);
             }
         }
+    }
+
+    private async Task<NamedPipeServerStream> ConnectWorker()
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            var id = Guid.NewGuid();
+            var pipe = new NamedPipeServerStream(CoreLink.PipeName(id), PipeDirection.InOut, 1,
+                PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            var clock = Stopwatch.StartNew();
+            try
+            {
+                var start = new ProcessStartInfo(Application.ExecutablePath) { UseShellExecute = false };
+                start.ArgumentList.Add(CoreLink.WorkerArgument);
+                start.ArgumentList.Add(id.ToString("N"));
+                start.ArgumentList.Add(Environment.ProcessId.ToString());
+                _worker = Process.Start(start) ?? throw new InvalidOperationException();
+                AppLog.Write($"Feature start: command={_commands.Peek().Kind} pid={_worker.Id} attempt={attempt}", debug: true);
+                await WaitForWorker(pipe, _worker, TimeSpan.FromSeconds(10));
+                AppLog.Write($"Feature connected: pid={_worker.Id} elapsed={clock.ElapsedMilliseconds}ms", debug: true);
+                return pipe;
+            }
+            catch (Exception error)
+            {
+                pipe.Dispose();
+                var process = _worker;
+                AppLog.Write($"Feature startup failed: command={_commands.Peek().Kind} pid={process?.Id} attempt={attempt} " +
+                    $"elapsed={clock.ElapsedMilliseconds}ms runtime={Environment.Version}", error);
+                if (process == null) throw;
+                // No command has been sent. Only stop our own unconnected child.
+                if (!process.HasExited)
+                {
+                    try { process.Kill(); }
+                    catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+                    {
+                        if (!process.HasExited) AppLog.Write("Cannot stop unconnected feature process", ex);
+                    }
+                    if (!process.HasExited)
+                    {
+                        using var stopping = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                        try { await process.WaitForExitAsync(stopping.Token); }
+                        catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+                        {
+                            // Do not start a second child if Windows has not confirmed termination.
+                            _stoppingWorker = process;
+                            _worker = null;
+                            throw new TimeoutException($"Feature process {process.Id} did not terminate.", error);
+                        }
+                    }
+                }
+                AppLog.Write($"Feature stopped before connection: pid={process.Id} exit=0x{process.ExitCode:X8}");
+                if (attempt != 1 || _quitting || error is not (TimeoutException or EndOfStreamException)) throw;
+                process.Dispose();
+                _worker = null;
+            }
+        }
+    }
+
+    internal static async Task WaitForWorker(NamedPipeServerStream pipe, Process process, TimeSpan limit)
+    {
+        using var timeout = new CancellationTokenSource(limit);
+        try
+        {
+            var connection = pipe.WaitForConnectionAsync(timeout.Token);
+            var exit = process.WaitForExitAsync(timeout.Token);
+            await Task.WhenAny(connection, exit);
+            if (process.HasExited)
+                throw new EndOfStreamException($"Feature process {process.Id} exited before connection, code 0x{process.ExitCode:X8}.");
+            await connection;
+            if (!CoreLink.GetNamedPipeClientProcessId(pipe.SafePipeHandle, out var client) || client != process.Id)
+                throw new InvalidDataException("Unexpected feature process ID.");
+        }
+        catch (OperationCanceledException ex) when (timeout.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Feature process {process.Id} did not connect within {limit.TotalSeconds}s.", ex);
+        }
+        finally { timeout.Cancel(); }
     }
 
     private void Receive(CoreMessage message)
@@ -159,8 +261,16 @@ internal sealed class ResidentContext : ApplicationContext
                 RefreshIcon();
                 break;
             case "keys" when message.Bindings is { } keys:
-                ApplyBindings(keys);
-                _link!.Send(new("errors", Errors: new(_errors)));
+                _keyRevision = message.Sequence;
+                _pluginTitles = message.Titles;
+                _hotkeys.Apply(keys);
+                ReportHotkeys();
+                break;
+            case "recheckKeys":
+                _hotkeys.Recheck();
+                break;
+            case "recording":
+                _recording = message.Value == "on";
                 break;
             case "restored":
                 _history?.Dispose();
@@ -203,6 +313,8 @@ internal sealed class ResidentContext : ApplicationContext
         AppTheme.Changed -= RefreshIcon;
         _theme.Dispose();
         _language.Dispose();
+        _stoppingWorker?.Dispose();
+        _notice?.Close();
         _hotkeys.Dispose();
         _icon.Dispose();
         ExitThread();

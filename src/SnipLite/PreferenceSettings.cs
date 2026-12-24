@@ -157,6 +157,7 @@ internal sealed partial class AppSettings
     public MouseBinding PinThumbnailMouse { get; set; } = new(Keys.Shift, PointerGesture.LeftDoubleClick);
     public MouseBinding PinCopyTextMouse { get; set; } = new(Keys.Shift, PointerGesture.RightClick);
     [JsonIgnore] public Dictionary<string, string> HotkeyErrors { get; } = new();
+    [JsonIgnore] internal int? RegisteredHotkeyCount { get; set; }
 
     public Font CreateInterfaceFont() => new(InterfaceFont, InterfaceFontSize);
     public string FormatColor(Color color, bool? hex = null)

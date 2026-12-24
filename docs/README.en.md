@@ -62,6 +62,8 @@ Scrolling capture is built in. Install [Screen Recorder](https://github.com/GxDo
 
 Choose from eight interface languages in Preferences → General → Display language.
 
+If a hotkey is in use, select **Open settings** in the notification or go to **Preferences → Control → Global hotkeys**. Look for the exclamation mark next to the affected keys. Select **Change** to assign a different combination, or close the other app and select **Check again**. Other available hotkeys and the tray menu remain usable.
+
 ### Annotate and share
 
 After selecting a region, draw an arrow, press `N` to number steps or `T` to add text. Use the mosaic tool to obscure details. Press `Ctrl+C` to copy, `Ctrl+S` to save or `Ctrl+T` to pin.

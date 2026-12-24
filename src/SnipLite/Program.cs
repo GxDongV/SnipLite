@@ -62,7 +62,7 @@ internal static class Program
         finally { mutex.ReleaseMutex(); }
     }
 
-    internal static void Report(Exception? ex)
+    internal static void Report(Exception? ex, string? message = null)
     {
         AppLog.Write("未处理异常", ex);
         try
@@ -80,7 +80,7 @@ internal static class Program
 
         try
         {
-            Toast.Show(UiText.T("SnipLite 出错，详情见 %TEMP%\\SnipLite\\error.log"), 4000);
+            Toast.Show(message ?? UiText.T("SnipLite 出错，详情见 %TEMP%\\SnipLite\\error.log"), 4000);
         }
         catch
         {

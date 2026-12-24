@@ -8,7 +8,8 @@ using Microsoft.Win32.SafeHandles;
 namespace SnipLite;
 
 internal sealed record CoreMessage(string Kind, string? Value = null, int Sequence = 0,
-    Dictionary<string, Keys>? Bindings = null, Dictionary<string, string>? Errors = null);
+    Dictionary<string, Keys>? Bindings = null, Dictionary<string, string>? Errors = null,
+    Dictionary<string, string>? Titles = null);
 
 // Both ends run on their WinForms synchronization context. Serialize writes, even
 // when a modal dialog pumps the message loop or two hotkeys arrive during startup.

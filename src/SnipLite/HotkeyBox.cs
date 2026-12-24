@@ -152,8 +152,13 @@ internal sealed class HotkeyBox : HotkeyKeycaps
         var candidate = HotkeyDefinitions.WithWindowsKey(keyData);
         if (candidate == Keys.Enter) return base.ProcessCmdKey(ref msg, keyData);
         if (candidate == Keys.Space) return true;
-        Binding = candidate is Keys.Back or Keys.Delete ? Keys.None : candidate;
-        BindingChanged?.Invoke(Binding);
+        Record(candidate is Keys.Back or Keys.Delete ? Keys.None : candidate);
         return true;
+    }
+
+    internal void Record(Keys binding)
+    {
+        Binding = binding;
+        BindingChanged?.Invoke(binding);
     }
 }

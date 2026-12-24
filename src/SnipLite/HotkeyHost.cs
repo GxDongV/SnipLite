@@ -48,8 +48,11 @@ internal sealed class HotkeyHost : NativeWindow, IDisposable
     }
 
     public bool TryRegister(Keys binding, string command, Action handler, [NotNullWhen(false)] out Win32Exception? error)
+        => TryRegister(binding, command, handler, out _, out error);
+
+    internal bool TryRegister(Keys binding, string command, Action handler, out int id, [NotNullWhen(false)] out Win32Exception? error)
     {
-        var id = _nextId++;
+        id = _nextId++;
         if (!RegisterHotKey(Handle, id, Modifiers(binding) | MOD_NOREPEAT, (uint)(binding & Keys.KeyCode)))
         {
             var errorCode = Marshal.GetLastPInvokeError();
@@ -63,6 +66,11 @@ internal sealed class HotkeyHost : NativeWindow, IDisposable
         AppLog.Write($"Global hotkey registered: {description}", debug: true);
         error = null;
         return true;
+    }
+
+    internal void Unregister(int id)
+    {
+        if (_handlers.Remove(id)) UnregisterHotKey(Handle, id);
     }
 
     /// <summary>Drop every registration but keep the window alive, so "禁用快捷键" can be undone.</summary>
