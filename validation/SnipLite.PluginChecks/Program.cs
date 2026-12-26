@@ -67,6 +67,12 @@ internal static partial class Program
                 Console.WriteLine($"PASS: {_checks} image editor and manual finish checks.");
                 return 0;
             }
+            if (args.Contains("--settings-transfer"))
+            {
+                SettingsTransfer();
+                Console.WriteLine($"PASS: {_checks} configuration transfer checks.");
+                return 0;
+            }
             if (args.Contains("--recovery"))
             {
                 ScrollFinishRecovery();
@@ -443,6 +449,7 @@ internal static partial class Program
             ImageActions();
             ScrollFinishRecovery();
             SettingsRecovery();
+            SettingsTransfer();
             ScrollModePreference();
             ScrollTargetRecovery();
             ScrollUi();
@@ -481,6 +488,7 @@ internal static partial class Program
 
     private static void PreferencesReflow()
     {
+        InteractiveResize();
         Check(new AppSettings().InterfaceFontSize == 10, "default interface text is 10 pt (13.3 logical px)");
         var settings = new AppSettings { InterfaceFont = "Segoe UI", InterfaceFontSize = 11 };
         using var baseline = new AnnotationBar().CreateInterfaceFont();
@@ -1648,10 +1656,11 @@ internal static partial class Program
         var position = page.AutoScrollPosition;
         form.SelectTab(0);
         form.SelectTab(PreferencesForm.ControlTab);
+        page = CurrentPage(form);
         Check(position.Y < 0 && page.AutoScrollPosition == position, "returning to a category restores its scroll position");
         Check(page.Controls.OfType<FluentSettingRow>().SelectMany(row => row.Controls.OfType<HotkeyKeycaps>())
             .Any(caps => caps.AccessibleName == "F1"), "the shortcut list uses accessible, shared keycaps");
-        FluentButton CaptureEditor() => page.Controls.OfType<FluentSettingRow>()
+        FluentButton CaptureEditor() => CurrentPage(form).Controls.OfType<FluentSettingRow>()
             .Single(row => row.Controls.OfType<HotkeyKeycaps>().Any(caps => caps.AccessibleName == "F1"))
             .Controls.OfType<FluentButton>().Single();
         var change = CaptureEditor();
@@ -2079,23 +2088,41 @@ internal static partial class Program
         var chat = $"{start}<div>提问</div>{end}\n<div></div>{start}<div>回答</div>{end}";
         var data = new DataObject();
         data.SetText(chat, TextDataFormat.Html);
-        using var htmlOnly = TextImageRenderer.FromClipboard(data, settings);
+        using var htmlOnly = TextImageRenderer.FromClipboard(data, settings, out var htmlText);
+        Check(htmlText == "提问\r\n回答", "HTML-only pins keep the visible lines without markup");
         using var questions = Render("提问\n回答");
         Check(htmlOnly != null, "a clipboard with only HTML still produces a pin");
         AssertPixels(htmlOnly!, questions, questions.Height);
         data.SetText("纯文本");
-        using var formatted = TextImageRenderer.FromClipboard(data, settings);
+        using var formatted = TextImageRenderer.FromClipboard(data, settings, out var formattedText);
+        Check(formattedText == htmlText, "unrelated clipboard text cannot override the visible HTML selection");
         AssertPixels(formatted!, questions, questions.Height);
+        data.SetText("提问\n\t回答  ");
+        using var matched = TextImageRenderer.FromClipboard(data, settings, out var matchedText);
+        Check(matchedText == "提问\n\t回答  ", "matching HTML and Unicode keep source whitespace");
+        data.SetText("纯文本");
         settings.IgnoreHtml = true;
-        using var plain = TextImageRenderer.FromClipboard(data, settings);
+        using var plain = TextImageRenderer.FromClipboard(data, settings, out var plainText);
+        Check(plainText == "纯文本", "ignoring HTML also ignores it for copy all");
         using var plainExpected = Render("纯文本");
         AssertPixels(plain!, plainExpected, plainExpected.Height);
-        data.SetText(@"C:\sample.txt");
-        Check(TextImageRenderer.FromClipboard(data, settings) == null, "ignored paths do not produce text pins");
+        var legacy = JsonSerializer.Deserialize<AppSettings>("""{"IgnoreFilePaths":true}""")!;
+        foreach (var address in new[] { @"C:\sample.txt", "\"" + AppContext.BaseDirectory + "\"",
+            "\"D:\\中文 目录\\home\"\r\n\"D:\\work\\第二张.png\"", @"\\server\share\a b", "file:///D:/folder/file.txt" })
+        {
+            var copied = new DataObject();
+            copied.SetText(address, TextDataFormat.UnicodeText);
+            using var actual = TextImageRenderer.FromClipboard(copied, legacy, out var original);
+            Check(original == address, "source paths keep quotes, spaces and line endings");
+            using var reference = TextImageRenderer.Render(address, null, legacy);
+            Check(actual != null && actual.Size == reference.Size, "copied address produces a text pin even with legacy settings");
+            AssertPixels(actual!, reference, reference.Height);
+        }
         data.SetText("纯文本");
         settings.IgnoreHtml = false;
         settings.TextToImage = false;
-        Check(TextImageRenderer.FromClipboard(data, settings) == null, "respect the text conversion switch");
+        Check(TextImageRenderer.FromClipboard(data, settings, out var disabled) == null && disabled == null,
+            "respect the text conversion switch");
         settings.TextToImage = true;
         SameText("提问\n回答", $"Version:1.0\r\n<html>前<!--StartFragment-->{chat}<!--EndFragment-->后</html>",
             "nested chat wrappers add neither blank rows nor a trailing margin");
@@ -5262,6 +5289,8 @@ internal static partial class Program
 
     private static void PreferencesNavigation()
     {
+        ScrolledPageSwitch();
+        PreferencesMotionLayout();
         using var form = new PreferencesForm(new AppSettings { DisplayLanguage = "en-US" });
         form.Show();
         Application.DoEvents();

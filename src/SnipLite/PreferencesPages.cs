@@ -175,9 +175,16 @@ internal sealed partial class PreferencesForm
         AddButton(_controlX, "打开日志文件", () => OpenFile(AppLog.FilePath));
         var path = MakeText(AppSettings.FilePath, FillWidth()); path.ReadOnly = true;
         Row("配置文件", path);
+        var import = new FluentButton(); StyleButton(import, "导入配置");
+        var export = new FluentButton(); StyleButton(export, "导出配置");
+        import.AccessibleName = import.Text;
+        export.AccessibleName = export.Text;
+        import.Click += async (_, _) => await TransferConfigurationAsync(import, importing: true);
+        export.Click += async (_, _) => await TransferConfigurationAsync(export, importing: false);
+        Row("", import, export);
         var openFolder = new FluentButton(); StyleButton(openFolder, "打开所在文件夹"); openFolder.Click += (_, _) => Open(AppSettings.FilePath, true);
         var open = new FluentButton(); StyleButton(open, "打开"); open.Click += (_, _) => OpenFile(AppSettings.FilePath);
-        var change = new FluentButton(); StyleButton(change, "更改"); change.Click += (_, _) =>
+        var change = new FluentButton(); StyleButton(change, "更改位置"); change.Click += (_, _) =>
         {
             using var dialog = new SaveFileDialog { Filter = UiText.T("JSON 配置|*.json"), FileName = Path.GetFileName(AppSettings.FilePath), InitialDirectory = Path.GetDirectoryName(AppSettings.FilePath) };
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
@@ -402,7 +409,7 @@ internal sealed partial class PreferencesForm
             }));
         gesture.Width = Px(240);
         Row("贴图选字方式", gesture);
-        HintText("直接拖动选字时，按住 Ctrl 拖动可移动贴图。设置辅助键选字后，直接拖动即可移动。关闭自动识别后，可右键选择“识别文字”。");
+        HintText("直接拖动选字时，按住 Ctrl 拖动可移动贴图。设置辅助键选字后，直接拖动即可移动。关闭自动识别后，可右键选择“复制全部文字”。");
         Flag("使用鼠标滚轮缩放", nameof(_s.PinWheelZoom)); Flag("以鼠标指针为中心缩放", nameof(_s.PinZoomAtCursor));
         Flag("平滑缩放", nameof(_s.PinSmoothScaling)); Flag("缩略图接受重置操作", nameof(_s.ThumbnailAcceptReset));
         Flag("边框闪烁时使窗口半透明", nameof(_s.PinTranslucentFlash));
@@ -414,7 +421,6 @@ internal sealed partial class PreferencesForm
     private void PinConversionPage()
     {
         Flag("文字转图片", nameof(_s.TextToImage)); Flag("总是忽略 HTML 格式", nameof(_s.IgnoreHtml));
-        Flag("不把文件路径转化成贴图", nameof(_s.IgnoreFilePaths));
         Number("页边距", nameof(_s.TextImageMargin), 0, 200, "像素"); Number("图片最大宽度", nameof(_s.TextImageMaxWidth), 100, 12000, "像素");
         FontRow("字体", nameof(_s.TextImageFont), nameof(_s.TextImageFontSize));
         ColorRow("背景颜色", nameof(_s.TextImageBackground)); ColorRow("文本颜色", nameof(_s.TextImageForeground));
@@ -763,7 +769,7 @@ internal sealed partial class PreferencesForm
         MouseRow("关闭贴图", nameof(_s.PinCloseMouse));
         MouseRow("重置贴图", nameof(_s.PinResetMouse));
         MouseRow("快速缩略图", nameof(_s.PinThumbnailMouse));
-        MouseRow("复制文本", nameof(_s.PinCopyTextMouse));
+        MouseRow("复制全部文字", nameof(_s.PinCopyTextMouse));
         RefreshConflicts();
         HintText("冲突时按上方功能优先匹配；可在任意页面恢复当前分组默认值。");
 

@@ -214,6 +214,7 @@ internal sealed partial class PinForm
         _ocrCancellation = null;
         _copyAllAfterOcr = false;
         _ocrDocument = null;
+        _sourceText = null;
         _textAnchor = _textEnd = -1;
         _scaledCache?.Dispose();
         _scaledCache = null;

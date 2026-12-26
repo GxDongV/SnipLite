@@ -474,10 +474,10 @@ internal sealed class TrayContext : ApplicationContext
         }
         finally { if (ownsImage) result.Image.Dispose(); }
     }
-    private byte[]? PinImage(Bitmap image, Rectangle? bounds = null, bool stagger = false)
+    private byte[]? PinImage(Bitmap image, Rectangle? bounds = null, bool stagger = false, string? sourceText = null)
     {
         Point? point = _settings.PinAtCapturePosition && bounds is Rectangle r ? new Point(r.X + r.Width / 2, r.Y + r.Height / 2) : null;
-        var pin = new PinForm(image, point, _settings.PinOpacityPercent, _settings, _pluginHost);
+        var pin = new PinForm(image, point, _settings.PinOpacityPercent, _settings, _pluginHost, sourceText);
         if (stagger) pin.ShowBesideExisting(); else pin.Show();
         return pin.HistoryPng;
     }
@@ -494,11 +494,12 @@ internal sealed class TrayContext : ApplicationContext
             if (newClipboard)
             {
                 var image = Services.ClipboardImage();
+                string? sourceText = null;
                 if (image is null && _settings.TextToImage)
-                    image = TextImageRenderer.FromClipboard(Clipboard.GetDataObject(), _settings);
+                    image = TextImageRenderer.FromClipboard(Clipboard.GetDataObject(), _settings, out sourceText);
                 if (image is not null)
                 {
-                    PinImage(image, stagger: true);
+                    PinImage(image, stagger: true, sourceText: sourceText);
                     _lastPasteSequence = sequence;
                     return;
                 }

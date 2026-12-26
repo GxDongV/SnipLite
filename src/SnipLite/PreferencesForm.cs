@@ -46,17 +46,18 @@ internal sealed partial class PreferencesForm : FluentWindow
     private Font? _interfaceFont;
     private Font? _sectionFont;
     private Font? _hintFont;
+    private Font? _headingFont;
     private readonly Plugins.PluginManager? _plugins;
     public event Action? PluginRestartRequested;
     public event Action? AdministratorRestartReady;
     private sealed class BufferedPage : Panel
     {
-        public BufferedPage() { DoubleBuffered = true; ResizeRedraw = true; }
+        public BufferedPage() { DoubleBuffered = true; }
     }
-    private readonly Panel _page = new BufferedPage();
-    private readonly Panel _layoutHeader = new BufferedPage { Visible = false };
+    private Panel _page = null!;
+    private Panel _layoutHeader = null!;
     private readonly Button _reset = new FluentButton();
-    private readonly Dictionary<Control, Action<int>> _reflow = new();
+    private readonly Dictionary<Control, Action<int, int>> _reflow = new();
 
     private float _ui = 1f;
     private int _selected;
@@ -69,6 +70,11 @@ internal sealed partial class PreferencesForm : FluentWindow
     private int _controlX;   // x of the first control
 
     private bool _ready;
+    private bool _buildingPage;
+    private bool _resizing;
+    private readonly System.Windows.Forms.Timer _resizePause = new() { Interval = 85 };
+    private int _layoutWidth;
+    private int _footerTop;
 
     /// <summary>Raised after an option changed, so the tray can re-apply hotkeys etc.</summary>
     public event Action? Applied;
@@ -91,11 +97,8 @@ internal sealed partial class PreferencesForm : FluentWindow
         AutoScaleMode = AutoScaleMode.None;
         KeyPreview = true;
         DoubleBuffered = true;
-        ResizeRedraw = true;
+        _resizePause.Tick += (_, _) => FinishResizeLayout();
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
-
-        _page.BackColor = Page;
-        _page.AutoScroll = true;
 
         StyleButton(_reset, "恢复默认");
         _reset.Click += (_, _) => ResetAll();
@@ -107,11 +110,7 @@ internal sealed partial class PreferencesForm : FluentWindow
             button.Click += (_, _) => SelectTab(index);
             Controls.Add(_navigation[index] = button);
         }
-        _page.TabIndex = NavigationOrder.Length + 1;
-        _layoutHeader.TabIndex = NavigationOrder.Length;
         _reset.TabIndex = NavigationOrder.Length + 2;
-        Controls.Add(_page);
-        Controls.Add(_layoutHeader);
         Controls.Add(_reset);
         AppTheme.Changed += ApplyTheme;
         Localization.LanguageService.Changed += RefreshLanguage;
@@ -128,7 +127,6 @@ internal sealed partial class PreferencesForm : FluentWindow
             if (IsDisposed) return;
             Text = UiText.T("SnipLite 首选项");
             StyleButton(_reset, "恢复默认");
-            PlaceChrome();
             ShowTab(_selected);
         });
     }
@@ -144,6 +142,7 @@ internal sealed partial class PreferencesForm : FluentWindow
     {
         if (disposing)
         {
+            _resizePause.Dispose();
             if (_plugins is not null) _plugins.Changed -= RefreshPlugins;
             AppTheme.Changed -= ApplyTheme;
             Localization.LanguageService.Changed -= RefreshLanguage;
@@ -156,6 +155,7 @@ internal sealed partial class PreferencesForm : FluentWindow
                 _interfaceFont?.Dispose();
                 _sectionFont?.Dispose();
                 _hintFont?.Dispose();
+                _headingFont?.Dispose();
             }
         }
     }
@@ -168,6 +168,8 @@ internal sealed partial class PreferencesForm : FluentWindow
         Font = _interfaceFont = InterfaceTypography.FromSettings(_s).CreateSettingsFont();
         _sectionFont = new Font(Font, Font.FontFamily.IsStyleAvailable(FontStyle.Bold) ? FontStyle.Bold : FontStyle.Regular);
         _hintFont = new Font(Font.FontFamily, Math.Max(7, Font.SizeInPoints - 1.5f));
+        _headingFont?.Dispose();
+        _headingFont = new Font(Font.FontFamily, Font.Size + 10, FontStyle.Bold);
         previous?.Dispose();
         section?.Dispose();
         hint?.Dispose();
@@ -194,8 +196,6 @@ internal sealed partial class PreferencesForm : FluentWindow
 
         FluentSettingsLayout.SizeWindow(this, new Size(WinW, WinH), new Size(760, 520), initial: true);
         if (StartPosition == FormStartPosition.CenterScreen) CenterToScreen();
-        PlaceChrome();
-
         _ready = true;
         ShowTab(Math.Clamp(_startTab, 0, _tabs.Length - 1));
         ApplyTheme();
@@ -233,6 +233,13 @@ internal sealed partial class PreferencesForm : FluentWindow
         _page.Bounds = page;
 
         var footer = ClientSize.Height - Px(FooterH);
+        // With ResizeRedraw off, only the old and new footer strips need repainting.
+        if (_footerTop != footer)
+        {
+            if (_footerTop > 0) Invalidate(new Rectangle(0, _footerTop, ClientSize.Width, Px(FooterH)));
+            Invalidate(new Rectangle(0, footer, ClientSize.Width, Px(FooterH)));
+            _footerTop = footer;
+        }
         _reset.Bounds = new Rectangle(
             ClientSize.Width - Px(28) - _reset.Width,
             footer + Px(8),
@@ -240,15 +247,50 @@ internal sealed partial class PreferencesForm : FluentWindow
             Math.Max(Px(32), Font.Height + Px(8)));
     }
 
+    protected override void OnResizeBegin(EventArgs e)
+    {
+        base.OnResizeBegin(e);
+        _resizing = true;
+    }
+
+    protected override void OnResizeEnd(EventArgs e)
+    {
+        _resizing = false;
+        FinishResizeLayout();
+        base.OnResizeEnd(e);
+    }
+
+    private void FinishResizeLayout()
+    {
+        if (!_resizePause.Enabled) return;
+        _resizePause.Stop();
+        if (!_ready || _buildingPage || IsDisposed || Disposing) return;
+        // Returning to the original width only needs a scrollbar update.
+        if (_layoutWidth == ContentWidth()) _page.PerformLayout();
+        else ReflowPage();
+    }
+
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
 
-        if (!_ready || WindowState == FormWindowState.Minimized) return;
+        if (!_ready || _buildingPage || WindowState == FormWindowState.Minimized) return;
 
-        PlaceChrome();
-        ReflowPage();
-        Invalidate();
+        var widthChanged = _page.Width != PageRect().Width;
+        var defer = _resizing && WindowState == FormWindowState.Normal && (widthChanged || _resizePause.Enabled);
+        _page.SuspendLayout();
+        try
+        {
+            PlaceChrome();
+            if (defer)
+            {
+                // Keep the viewport live but let a burst of mouse moves share one row layout.
+                _resizePause.Stop();
+                _resizePause.Start();
+            }
+            else if (widthChanged || _resizePause.Enabled) ReflowPage();
+        }
+        finally { _page.ResumeLayout(performLayout: !defer); }
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
@@ -263,20 +305,33 @@ internal sealed partial class PreferencesForm : FluentWindow
 
     private void ReflowPage()
     {
+        if (_buildingPage) return;
+        _resizePause.Stop();
         // Resize existing controls in place so focus, edits, and pending updates survive.
         _page.SuspendLayout();
-        var delta = 0;
-        var width = ContentWidth();
-        foreach (Control control in _page.Controls)
+        try
         {
-            control.Top += delta;
-            if (!_reflow.TryGetValue(control, out var layout)) continue;
-            var height = control.Height;
-            layout(width);
-            delta += control.Height - height;
+            var delta = 0;
+            var width = ContentWidth();
+            foreach (Control control in _page.Controls)
+            {
+                if (!_reflow.TryGetValue(control, out var layout))
+                {
+                    if (delta != 0) control.Top += delta;
+                    continue;
+                }
+                var height = control.Height;
+                layout(width, control.Top + delta);
+                delta += control.Height - height;
+            }
+            if (delta != 0)
+                _page.AutoScrollMinSize = new Size(0, Math.Max(0, _page.AutoScrollMinSize.Height + delta));
+            _layoutWidth = width;
         }
-        _page.AutoScrollMinSize = new Size(0, Math.Max(0, _page.AutoScrollMinSize.Height + delta));
-        _page.ResumeLayout();
+        finally
+        {
+            _page.ResumeLayout();
+        }
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -300,6 +355,8 @@ internal sealed partial class PreferencesForm : FluentWindow
 
     // ----------------------------------------------------------------- paint
 
+    private Rectangle HeadingArea => new(PageRect().X, TitleBar.Height, PageRect().Width, PageTop - TitleBar.Height);
+
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
@@ -311,10 +368,13 @@ internal sealed partial class PreferencesForm : FluentWindow
         g.SmoothingMode = SmoothingMode.AntiAlias;
         using (var chrome = new SolidBrush(Chrome)) g.FillRectangle(chrome, e.ClipRectangle);
         using (var sidebar = new SolidBrush(palette.Sidebar)) g.FillRectangle(sidebar, 0, TitleBar.Height, Px(SidebarW), ClientSize.Height);
-        using var headingFont = new Font(Font.FontFamily, Font.Size + 10, FontStyle.Bold);
-        TextRenderer.DrawText(g, UiText.T(_tabs[_selected], _s.DisplayLanguage), headingFont,
-            new Rectangle(PageRect().X + Px(PagePad), TitleBar.Height + Px(12), PageRect().Width, Px(44)), Ink, TextFormatFlags.VerticalCenter);
+        if (e.ClipRectangle.IntersectsWith(HeadingArea))
+        {
+            TextRenderer.DrawText(g, UiText.T(_tabs[_selected], _s.DisplayLanguage), _headingFont,
+                new Rectangle(PageRect().X + Px(PagePad), TitleBar.Height + Px(12), PageRect().Width, Px(44)), Ink, TextFormatFlags.VerticalCenter);
+        }
 
+        if (e.ClipRectangle.Bottom < ClientSize.Height - Px(FooterH)) return;
         TextRenderer.DrawText(g, AppInfo.Version, Font, new Rectangle(Px(24), ClientSize.Height - Px(34), Px(130), Px(20)), Hint);
         var footerY = ClientSize.Height - Px(FooterH) + Px(13);
         FluentIcons.Draw(g, "check", new Rectangle(PageRect().X + Px(6), footerY, Px(17), Px(17)), palette.Accent);
@@ -386,7 +446,9 @@ internal sealed partial class PreferencesForm : FluentWindow
     {
         if (!_ready) return;
 
-        var restoreFocus = _page.ContainsFocus || _layoutHeader.ContainsFocus;
+        var oldPage = _page;
+        var oldHeader = _layoutHeader;
+        var restoreFocus = _shownPage.HasValue && (_page.ContainsFocus || _layoutHeader.ContainsFocus);
         if (_shownPage is { } previous)
         {
             var position = _page.AutoScrollPosition;
@@ -396,24 +458,56 @@ internal sealed partial class PreferencesForm : FluentWindow
         }
         _selected = index;
         _shownPage = (index, _subPages[index]);
+        // Add behind the current panels so controls acquire their real DPI, fonts and
+        // handles without moving or dismantling the visible (possibly scrolled) page.
+        _page = new BufferedPage { BackColor = Page, AutoScroll = true, TabIndex = NavigationOrder.Length + 1 };
+        _layoutHeader = new BufferedPage { Visible = false, TabIndex = NavigationOrder.Length };
+        var hasPosition = _pagePositions.TryGetValue(_shownPage.Value, out var state);
+        try
+        {
+            _buildingPage = true;
+            try
+            {
+                PlaceChrome();
+                Controls.Add(_page);
+                Controls.Add(_layoutHeader);
+                BuildSelectedPage(index);
+            }
+            finally { _buildingPage = false; }
+            ReflowPage();
+            if (hasPosition) _page.AutoScrollPosition = state.Scroll;
+            _page.BringToFront();
+            if (IsLayoutPage) _layoutHeader.BringToFront();
+        }
+        finally
+        {
+            oldPage?.Dispose();
+            oldHeader?.Dispose();
+        }
         for (var i = 0; i < _navigation.Length; i++)
         {
             _navigation[i].Text = _navigation[i].AccessibleName = UiText.T(_tabs[i], _s.DisplayLanguage);
             _navigation[i].Selected = i == index;
         }
+        _reset.Visible = index <= 5;
+        if (restoreFocus && !(hasPosition && state.Focus.Length > 0 && RestoreFocus(state.Focus)))
+        {
+            if (!_layoutHeader.SelectNextControl(null, true, true, true, false)
+                && !_page.SelectNextControl(null, true, true, true, false))
+                _navigation[index].Focus();
+        }
+        if (hasPosition && restoreFocus) _page.AutoScrollPosition = state.Scroll;
+        Invalidate(true);
+    }
+
+    private void BuildSelectedPage(int index)
+    {
         _sectionProperties.Clear();
         _hotkeyRowUpdates.Clear();
         _reflow.Clear();
-        _page.AutoScrollPosition = Point.Empty;
 
         _page.SuspendLayout();
         _layoutHeader.SuspendLayout();
-
-        while (_page.Controls.Count > 0)
-            _page.Controls[0].Dispose();
-        while (_layoutHeader.Controls.Count > 0)
-            _layoutHeader.Controls[0].Dispose();
-        PlaceChrome();
 
         _y = Px(PagePad);
         _labelX = Px(PagePad);
@@ -446,17 +540,6 @@ internal sealed partial class PreferencesForm : FluentWindow
             UiText.Apply(_layoutHeader, _s.DisplayLanguage);
             AppTheme.Apply(_layoutHeader);
         }
-        ReflowPage();
-        _reset.Visible = index <= 5;
-        var hasPosition = _pagePositions.TryGetValue(_shownPage.Value, out var state);
-        if (restoreFocus && !(hasPosition && state.Focus.Length > 0 && RestoreFocus(state.Focus)))
-        {
-            if (!_layoutHeader.SelectNextControl(null, true, true, true, false)
-                && !_page.SelectNextControl(null, true, true, true, false))
-                _navigation[index].Focus();
-        }
-        if (hasPosition) _page.AutoScrollPosition = state.Scroll;
-        Invalidate();
     }
 
     private void BuildGeneral() => SubPages(new[] { "常规", "布局", "托盘菜单" }, () => { _captions = true; GeneralPage(); }, LayoutPage, TrayMenuPage);
@@ -591,7 +674,7 @@ internal sealed partial class PreferencesForm : FluentWindow
                 TextAlign = ContentAlignment.MiddleLeft
             };
             _page.Controls.Add(heading);
-            _reflow.Add(heading, width => heading.Width = width);
+            _reflow.Add(heading, (width, top) => heading.SetBounds(heading.Left, top, width, heading.Height));
 
             _y += Math.Max(Px(CaptionH), _sectionFont!.Height + Px(4));
         }
@@ -701,9 +784,9 @@ internal sealed partial class PreferencesForm : FluentWindow
             fields[i] = (control, control.Width);
         }
         var stretch = fillFirst || controls.Length == 1 && controls[0] is (TextBoxBase or LinkLabel { AutoSize: false });
-        void Layout(int width) => FluentSettingsLayout.LayoutRow(card, title, fields, width, Px(LabelW + ControlGap), _ui, stretch);
+        void Layout(int width, int top) => FluentSettingsLayout.LayoutRow(card, title, fields, width, Px(LabelW + ControlGap), _ui, stretch, top);
         _reflow[card] = Layout;
-        Layout(ContentWidth());
+        Layout(ContentWidth(), card.Top);
         // Empty auto-sized fields gain their footprint when an asynchronous result arrives.
         foreach (var field in controls.OfType<Label>().Where(field => field.AutoSize))
             field.TextChanged += (_, _) =>
@@ -718,7 +801,7 @@ internal sealed partial class PreferencesForm : FluentWindow
     {
         var row = new FluentSettingRow { Bounds = new Rectangle(_labelX, _y, ContentWidth(), height) };
         _page.Controls.Add(row);
-        _reflow.Add(row, width => row.Width = width);
+        _reflow.Add(row, (width, top) => row.SetBounds(row.Left, top, width, row.Height));
         return row;
     }
 
@@ -795,9 +878,9 @@ internal sealed partial class PreferencesForm : FluentWindow
             BackColor = Page
         };
         _page.Controls.Add(hint);
-        void Layout(int width) => hint.Size = new Size(width, Math.Max(Px(22), FluentSettingsLayout.TextHeight(hint, width) + Px(4)));
+        void Layout(int width, int top) => hint.SetBounds(hint.Left, top, width, Math.Max(Px(22), FluentSettingsLayout.TextHeight(hint, width) + Px(4)));
         _reflow.Add(hint, Layout);
-        Layout(ContentWidth());
+        Layout(ContentWidth(), hint.Top);
         _y += hint.Height + Px(2);
     }
 

@@ -7,7 +7,7 @@ namespace SnipLite;
 internal sealed partial class PinForm : Form
 {
     private static readonly List<PinForm> Open = new();
-    private sealed record HistoryEntry(byte[] Png)
+    private sealed record HistoryEntry(byte[] Png, string? SourceText = null)
     {
         public Point Location { get; set; }
     }
@@ -17,6 +17,7 @@ internal sealed partial class PinForm : Form
     internal byte[]? HistoryPng => _historyEntry?.Png;
     private static int _group = 1;
     private Bitmap _image;
+    private string? _sourceText;
     private readonly AppSettings _settings;
     private readonly PluginHostServices? _previewHost;
     private Font? _interfaceFont;
@@ -73,9 +74,11 @@ internal sealed partial class PinForm : Form
     internal static bool HasMouseThrough => Open.Any(pin => pin._mouseThrough);
     public static int RecoverableCount => History.Count(entry => !Open.Any(pin => pin._historyEntry == entry));
 
-    public PinForm(Bitmap image, Point? screenPoint = null, int opacityPercent = 100, AppSettings? settings = null, PluginHostServices? previewHost = null)
+    public PinForm(Bitmap image, Point? screenPoint = null, int opacityPercent = 100, AppSettings? settings = null,
+        PluginHostServices? previewHost = null, string? sourceText = null)
     {
         _previewHost = previewHost;
+        _sourceText = sourceText;
         _image = image; _settings = settings ?? AppSettings.Load(); _pinGroup = _group;
         FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual;
         TopMost = true; DoubleBuffered = true; BackColor = Color.Black; KeyPreview = true; Text = UiText.T("SnipLite 贴图");
@@ -169,7 +172,7 @@ internal sealed partial class PinForm : Form
         if (pin is null) return false; ShowAll(); pin.Activate(); return true;
     }
     internal static SessionHistory.State Snapshot(CaptureHistory captures, uint? sequence) =>
-        new(captures.Entries.Where(c => c.File == null).ToArray(), History.Select(p => new SessionHistory.Pin(p.Png, p.Location)).ToArray(),
+        new(captures.Entries.Where(c => c.File == null).ToArray(), History.Select(p => new SessionHistory.Pin(p.Png, p.Location, p.SourceText)).ToArray(),
             _group, sequence);
 
     internal static void RestoreHistory(SessionHistory.State state, int limit)
@@ -177,7 +180,7 @@ internal sealed partial class PinForm : Form
         _group = state.Group;
         History.Clear();
         foreach (var pin in state.Pins.Take(limit))
-            History.Add(new(pin.Png) { Location = pin.Location });
+            History.Add(new(pin.Png, pin.SourceText) { Location = pin.Location });
     }
 
     public static void TrimHistory(int limit)
@@ -192,7 +195,8 @@ internal sealed partial class PinForm : Form
         if (entry is null) return false;
 
         var image = Services.DecodePng(new MemoryStream(entry.Png, writable: false)).Image;
-        var pin = new PinForm(image, opacityPercent: settings.PinOpacityPercent, settings: settings, previewHost: previewHost)
+        var pin = new PinForm(image, opacityPercent: settings.PinOpacityPercent, settings: settings,
+            previewHost: previewHost, sourceText: entry.SourceText)
         {
             _historyEntry = entry,
             _location = entry.Location
@@ -204,7 +208,7 @@ internal sealed partial class PinForm : Form
     private void RecordHistory()
     {
         if (_historyEntry is not null || _settings.PinHistoryLimit <= 0) return;
-        _historyEntry = new HistoryEntry(CaptureHistory.Encode(_image)) { Location = _location };
+        _historyEntry = new HistoryEntry(CaptureHistory.Encode(_image), _sourceText) { Location = _location };
         History.Insert(0, _historyEntry);
         TrimHistory(_settings.PinHistoryLimit);
     }
@@ -255,6 +259,8 @@ internal sealed partial class PinForm : Form
         Open.Remove(this); _flashTimer.Dispose(); _zoomBadgeTimer.Dispose(); _shadow?.Close(); _shadow?.Dispose();
         _shadow = null;
         if (_historyEntry is not null) _historyEntry.Location = _location;
+        _historyEntry = null;
+        _sourceText = null;
         var menu = ContextMenuStrip; ContextMenuStrip = null;
         if (menu is not null) SnipMenu.DisposeAfterClose(menu);
         Font = Control.DefaultFont;
@@ -416,7 +422,7 @@ internal sealed partial class PinForm : Form
         if (Gesture(_settings.PinCloseMouse, gesture)) { Close(); return true; }
         if (Gesture(_settings.PinResetMouse, gesture)) { Reset(); return true; }
         if (Gesture(_settings.PinThumbnailMouse, gesture)) { ToggleThumbnail(); return true; }
-        if (Gesture(_settings.PinCopyTextMouse, gesture)) { _ = RecognizeText(); return true; }
+        if (Gesture(_settings.PinCopyTextMouse, gesture)) { CopyAllText(); return true; }
         return false;
     }
     protected override void OnMouseDown(MouseEventArgs e)
@@ -691,10 +697,19 @@ internal sealed partial class PinForm : Form
         }
     }
 
+    internal Action<string> WriteClipboardText = Clipboard.SetText;
+
+    private void CopyAllText()
+    {
+        if (_resourcesReleased) return;
+        if (_sourceText is { } original) CopyText(original);
+        else _ = RecognizeText(copyAll: true);
+    }
+
     private void CopyText(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) { Toast.Show(UiText.T("没有识别到文字")); return; }
-        try { Clipboard.SetText(text); Toast.Show(UiText.T("文字已复制")); }
+        try { WriteClipboardText(text); Toast.Show(UiText.T("文字已复制")); }
         catch { Toast.Error(UiText.T("复制失败，请重试")); }
     }
 
@@ -723,7 +738,7 @@ internal sealed partial class PinForm : Form
         UpdateTextCursor(PointToClient(Cursor.Position));
     }
 
-    private async Task RecognizeText(bool copyAll = true)
+    private async Task RecognizeText(bool copyAll)
     {
         if (_resourcesReleased) return;
         if (_ocrDocument is { } cached)
@@ -772,8 +787,10 @@ internal sealed partial class PinForm : Form
         var menu = SnipMenu.Create(_settings.CreateInterfaceFont());
         ToolStripMenuItem Item(string text, Action action, string key = "") => SnipMenu.Item(text, action, _settings.PinMenuShortcuts ? key : "");
         if (_previewHost != null) menu.Items.Add(SnipMenu.Item(UiText.T("标注贴图"), EditPin, iconId: "pen"));
-        menu.Items.Add(Item("复制图像", Copy, "Ctrl+C")); menu.Items.Add(Item("另存为…", SaveAs, "Ctrl+S"));
-        menu.Items.Add(Item("识别文字", () => _ = RecognizeText())); menu.Items.Add(Item("识别二维码", ScanQr));
+        menu.Items.Add(Item("复制图像", Copy, "Ctrl+C"));
+        menu.Items.Add(Item("复制全部文字", CopyAllText));
+        menu.Items.Add(Item("另存为…", SaveAs, "Ctrl+S"));
+        menu.Items.Add(Item("识别二维码", ScanQr));
         menu.Items.Add(new ToolStripSeparator()); menu.Items.Add(Item("原始大小", Reset, "Ctrl+0"));
         menu.Items.Add(Item("快速缩略图", ToggleThumbnail)); menu.Items.Add(Item("鼠标穿透开关", ToggleMouseThrough));
         var groups = SnipMenu.Item("移动到分组");

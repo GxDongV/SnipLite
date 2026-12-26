@@ -52,7 +52,36 @@ internal static partial class Program
         });
         var area = Screen.PrimaryScreen!.WorkingArea;
         var center = new Point(area.Left + area.Width / 2, area.Top + area.Height / 2);
-        using var pin = new PinForm(new Bitmap(480, 300), center, settings: settings, previewHost: host);
+        const string original = "\t\"D:\\中文 目录\\image.png\"\r\n  第二行  ";
+        using (var initial = new PinForm(new Bitmap(480, 300), center, settings: settings, previewHost: host, sourceText: original))
+        {
+            initial.Show();
+            initial.Close();
+        }
+        using (var session = SessionHistory.Save(PinForm.Snapshot(new CaptureHistory(), 42)))
+            PinForm.RestoreHistory(session.Read(), settings.PinHistoryLimit);
+        Check(PinForm.RestoreLast(settings, host), "text pin survives worker restart");
+        using var pin = Application.OpenForms.OfType<PinForm>().Single();
+        var ocr = typeof(PinForm).GetField("_ocrDocument", CaptureMembers)!;
+        var recognized = new OcrDocument([new RecognizedWord("识别结果", new RectangleF(0, 0, 120, 24), 0)]);
+        var menu = pin.ContextMenuStrip!.Items.Cast<ToolStripItem>().ToList();
+        var copyAll = menu.Single(item => item.Text == UiText.T("复制全部文字"));
+        Check(menu[menu.IndexOf(copyAll) - 1].Text == UiText.T("复制图像"), "copy all text follows copy image");
+        string? written = null;
+        pin.WriteClipboardText = value => written = value;
+        var notifications = Toast.Notifications;
+        try
+        {
+            Toast.Notifications = false;
+            copyAll.PerformClick();
+            Check(written == original && ocr.GetValue(pin) == null, "copy the restored original without OCR");
+            written = null;
+            ocr.SetValue(pin, recognized);
+            WithModifiers(Keys.Shift, () => typeof(PinForm).GetMethod("HandleGesture", CaptureMembers)!
+                .Invoke(pin, [PointerGesture.RightClick]));
+            Check(written == original, "the copy gesture prefers the original over cached OCR");
+        }
+        finally { Toast.Notifications = notifications; }
         using (var g = Graphics.FromImage(pin.Image)) g.Clear(Color.SteelBlue);
         pin.Show();
         Application.DoEvents();
@@ -255,6 +284,20 @@ internal static partial class Program
             "annotations map back to source coordinates without pin controls");
         Check(pin.Image.GetPixel(30, 40).A == 83, "untouched pixels keep their source alpha");
         Check(before != null && !before.SequenceEqual(pin.HistoryPng!), "edit persists in pin history");
+        Check(ocr.GetValue(pin) == null && PinForm.Snapshot(new CaptureHistory(), null).Pins.Single().SourceText == null,
+            "editing discards previous OCR and original text from history");
+        try
+        {
+            Toast.Notifications = false;
+            ocr.SetValue(pin, recognized);
+            copyAll.PerformClick();
+            Check(written == recognized.Text, "copy after editing uses the current image's OCR");
+            ocr.SetValue(pin, new OcrDocument([]));
+            written = null;
+            copyAll.PerformClick();
+            Check(written == null, "empty OCR leaves clipboard unchanged");
+        }
+        finally { Toast.Notifications = notifications; }
         var edited = pin.Image;
         Edit();
         editor = Editor();

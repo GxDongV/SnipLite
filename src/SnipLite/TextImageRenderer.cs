@@ -1,27 +1,30 @@
 using System.Drawing.Text;
 using System.Globalization;
-using System.Text.RegularExpressions;
 
 namespace SnipLite;
 
 internal static class TextImageRenderer
 {
-    public static Bitmap? FromClipboard(IDataObject? data, AppSettings settings)
+    public static Bitmap? FromClipboard(IDataObject? data, AppSettings settings, out string? sourceText)
     {
+        sourceText = null;
         if (!settings.TextToImage || data is not ITypedDataObject clipboard) return null;
         clipboard.TryGetData<string>(DataFormats.UnicodeText, true, out var text);
-        if (!string.IsNullOrWhiteSpace(text) && settings.IgnoreFilePaths && IsFilePath(text)) return null;
         string? html = null;
         if (!settings.IgnoreHtml) clipboard.TryGetData(DataFormats.Html, false, out html);
         var lines = ClipboardText.Read(text ?? "", html);
         if (!lines.Any(line => line.Runs.Any(run => !string.IsNullOrWhiteSpace(run.Text)))) return null;
+        sourceText = text;
+        if (!string.IsNullOrWhiteSpace(html))
+        {
+            // Keep the original whitespace when both clipboard formats describe the same text.
+            var visible = string.Join(Environment.NewLine, lines.Select(line =>
+                line.Marker + string.Concat(line.Runs.Select(run => run.Text))));
+            if (string.IsNullOrWhiteSpace(text) || !text.Where(c => !char.IsWhiteSpace(c))
+                    .SequenceEqual(visible.Where(c => !char.IsWhiteSpace(c))))
+                sourceText = visible;
+        }
         return Render(lines, settings);
-    }
-
-    public static bool IsFilePath(string value)
-    {
-        var text = value.Trim().Trim('"');
-        return File.Exists(text) || Directory.Exists(text) || Regex.IsMatch(text, @"^(?:[a-zA-Z]:[\\/]|\\\\|file://)");
     }
 
     private readonly record struct Glyph(string Text, FontStyle Style, float Width);

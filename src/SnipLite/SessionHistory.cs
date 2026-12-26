@@ -1,4 +1,5 @@
 using System.IO.MemoryMappedFiles;
+using System.Text;
 
 namespace SnipLite;
 
@@ -14,7 +15,7 @@ internal sealed class SessionHistory : IDisposable
     public static SessionHistory Open(string name) =>
         new(name, MemoryMappedFile.OpenExisting(name, MemoryMappedFileRights.Read));
 
-    internal sealed record Pin(byte[] Png, Point Location);
+    internal sealed record Pin(byte[] Png, Point Location, string? SourceText = null);
     internal sealed record State(CaptureHistory.Entry[] Captures, Pin[] Pins, int Group, uint? Sequence);
 
     public static SessionHistory Save(State state)
@@ -22,8 +23,11 @@ internal sealed class SessionHistory : IDisposable
         var index = new Dictionary<byte[], int>();
         foreach (var image in state.Captures.Select(c => c.Png).Concat(state.Pins.Select(p => p.Png)))
             index.TryAdd(image, index.Count);
+        // Append text separately so the original image and clipboard fields stay compatible.
+        var hasText = state.Pins.Any(pin => pin.SourceText != null);
         var size = 64L + state.Captures.Length * 28L + state.Pins.Length * 12L +
             index.Keys.Sum(png => 4L + png.Length);
+        if (hasText) size += state.Pins.Sum(pin => 5L + Encoding.UTF8.GetByteCount(pin.SourceText ?? ""));
         var name = "SnipLite.History." + Guid.NewGuid().ToString("N");
         var section = MemoryMappedFile.CreateNew(name, size);
         try
@@ -52,6 +56,9 @@ internal sealed class SessionHistory : IDisposable
             output.Write(state.Group);
             output.Write(state.Sequence.HasValue);
             if (state.Sequence is { } sequence) output.Write(sequence);
+            output.Write(hasText);
+            if (hasText)
+                foreach (var pin in state.Pins) output.Write(pin.SourceText ?? "");
             return new(name, section);
         }
         catch { section.Dispose(); throw; }
@@ -74,7 +81,18 @@ internal sealed class SessionHistory : IDisposable
         var pins = new Pin[input.ReadInt32()];
         for (var i = 0; i < pins.Length; i++)
             pins[i] = new(images[input.ReadInt32()], new(input.ReadInt32(), input.ReadInt32()));
-        return new(captures, pins, input.ReadInt32(), input.ReadBoolean() ? input.ReadUInt32() : null);
+        var group = input.ReadInt32();
+        uint? sequence = input.ReadBoolean() ? input.ReadUInt32() : null;
+        // Older sections have zero-filled padding after the sequence.
+        if (input.ReadBoolean())
+        {
+            for (var i = 0; i < pins.Length; i++)
+            {
+                var text = input.ReadString();
+                if (text.Length > 0) pins[i] = pins[i] with { SourceText = text };
+            }
+        }
+        return new(captures, pins, group, sequence);
     }
 
     public void Dispose() => _section.Dispose();

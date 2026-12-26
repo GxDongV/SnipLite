@@ -86,7 +86,6 @@ internal sealed partial class PreferencesForm
         HistoryItem[] matches = [];
         var tips = new ToolTip();
         var filters = NewSettingRow(Px(ControlH + 20));
-        filters.Disposed += (_, _) => { generation++; _reloadHistory = null; tips.Dispose(); };
         var dates = new FluentDateRangePicker { Name = "historyDates" };
         var choices = new[] { "全部日期", "今天", "近 7 天", "近 20 天", "自定义" };
         var period = 0;
@@ -97,9 +96,9 @@ internal sealed partial class PreferencesForm
         var clearDates = Tool("close", "清空日期筛选", dates.ClearRange);
         clearDates.Name = "historyClearDates";
         filters.Controls.AddRange([ranges, dates, clearDates]);
-        _reflow[filters] = width =>
+        _reflow[filters] = (width, top) =>
         {
-            filters.Width = width;
+            filters.SetBounds(filters.Left, top, width, filters.Height);
             var gap = Px(8);
             var h = Px(ControlH);
             var w = Math.Min(Px(165), (width - h - 4 * gap) / 3);
@@ -120,9 +119,9 @@ internal sealed partial class PreferencesForm
         next.Text = "›";
         var pages = new Label { TextAlign = ContentAlignment.MiddleCenter };
         bar.Controls.AddRange([count, previous, pages, next, remove]);
-        _reflow[bar] = width =>
+        _reflow[bar] = (width, top) =>
         {
-            bar.Width = width;
+            bar.SetBounds(bar.Left, top, width, bar.Height);
             int h = Px(ControlH), y = Px(5);
             remove.Location = new Point(width - remove.Width, y);
             next.Bounds = new Rectangle(remove.Left - Px(10) - h, y, h, h);
@@ -134,9 +133,9 @@ internal sealed partial class PreferencesForm
         var list = new BufferedPage { Location = new Point(_labelX, _y), Height = 1 };
         _page.Controls.Add(list);
         var rowHeight = Math.Max(Px(88), Font.Height * 2 + Px(30));
-        _reflow[list] = width =>
+        _reflow[list] = (width, top) =>
         {
-            list.Width = width;
+            list.SetBounds(list.Left, top, width, list.Height);
             foreach (Control row in list.Controls) row.Width = width;
         };
         select = Choose;
@@ -153,6 +152,12 @@ internal sealed partial class PreferencesForm
         previous.Click += (_, _) => { page--; Display(); };
         next.Click += (_, _) => { page++; Display(); };
         _reloadHistory = Reload;
+        filters.Disposed += (_, _) =>
+        {
+            generation++;
+            if (_reloadHistory == Reload) _reloadHistory = null;
+            tips.Dispose();
+        };
         Reload();
 
         FluentButton ButtonFor(string text, string name)

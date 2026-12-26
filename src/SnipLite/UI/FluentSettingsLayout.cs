@@ -152,7 +152,7 @@ internal static class FluentSettingsLayout
             TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak).Height;
 
     internal static void LayoutRow(FluentSettingRow card, Label? label, (Control Control, int Width)[] fields,
-        int width, int fieldStart, float scale, bool stretchFirst)
+        int width, int fieldStart, float scale, bool stretchFirst, int? rowTop = null)
     {
         int Px(int value) => (int)Math.Round(value * scale);
         var gap = Px(12);
@@ -161,10 +161,10 @@ internal static class FluentSettingsLayout
         var top = Px(10);
         var height = Px(54);
         var stacked = label is not null && width < Px(560);
+        var labelX = Math.Min(Px(48), Math.Max(0, left - gap - 1));
+        var labelWidth = Math.Max(1, left - labelX - gap);
         if (label is not null)
         {
-            var labelX = Math.Min(Px(48), Math.Max(0, left - gap - 1));
-            var labelWidth = Math.Max(1, left - labelX - gap);
             height = Math.Max(height, TextHeight(label, labelWidth) + top * 2);
             if (stacked)
             {
@@ -173,29 +173,31 @@ internal static class FluentSettingsLayout
                 top = label.Bottom + Px(8);
                 left = Math.Min(Px(14), right - 1);
             }
-            else label.Bounds = new Rectangle(labelX, 0, labelWidth, 0);
         }
         var x = left;
         var lineHeight = 0;
         var lineStart = 0;
+        // Moving an HWND twice (first horizontally, then vertically) is expensive
+        // when every row switches columns. Apply its final bounds once per line.
+        Span<(int X, int Width)> positions = stackalloc (int, int)[fields.Length];
         for (var i = 0; i < fields.Length; i++)
         {
             var (control, preferred) = fields[i];
             if (control is Label { AutoSize: true, Text.Length: 0 })
             {
-                control.Location = new Point(x, top);
+                positions[i] = (x, control.Width);
                 continue;
             }
             var available = right - left;
             var wanted = control is Label { AutoSize: true }
-                ? TextRenderer.MeasureText(control.Text, control.Font).Width
+                ? TextRenderer.MeasureText(control.Text, control.Font).Width + control.Padding.Horizontal
                 : control.AutoSize ? control.PreferredSize.Width : preferred;
             if (stretchFirst && i == 0)
                 wanted = Math.Max(Px(100), available - fields.Skip(1).Sum(field => field.Width + gap));
             var fieldWidth = Math.Clamp(wanted, 1, available);
             if (x > left && x + fieldWidth > right)
             {
-                PlaceLine(i);
+                PlaceLine(i, positions);
                 top += lineHeight + Px(6);
                 lineStart = i;
                 lineHeight = 0;
@@ -203,20 +205,24 @@ internal static class FluentSettingsLayout
             }
             if (control is Label { AutoSize: true } text)
                 text.MaximumSize = new Size(fieldWidth, 0);
-            control.Bounds = new Rectangle(x, top, fieldWidth, control.Height);
+            positions[i] = (x, fieldWidth);
             lineHeight = Math.Max(lineHeight, control.Height);
             x += fieldWidth + gap;
         }
         if (!stacked && lineStart == 0) top = Math.Max(top, (height - lineHeight) / 2);
-        PlaceLine(fields.Length);
+        PlaceLine(fields.Length, positions);
         height = Math.Max(height, top + lineHeight + Px(10));
-        if (card.Dock == DockStyle.None && card.Size != new Size(width, height)) card.Size = new Size(width, height);
-        if (label is not null && !stacked) label.Height = card.Height;
+        if (card.Dock == DockStyle.None) card.SetBounds(card.Left, rowTop ?? card.Top, width, height);
+        if (label is not null && !stacked) label.Bounds = new Rectangle(labelX, 0, labelWidth, card.Height);
 
-        void PlaceLine(int end)
+        void PlaceLine(int end, ReadOnlySpan<(int X, int Width)> positions)
         {
             for (var i = lineStart; i < end; i++)
-                fields[i].Control.Top = top + Math.Max(0, (lineHeight - fields[i].Control.Height) / 2);
+            {
+                var control = fields[i].Control;
+                var y = top + Math.Max(0, (lineHeight - control.Height) / 2);
+                control.SetBounds(positions[i].X, y, positions[i].Width, control.Height);
+            }
         }
     }
 

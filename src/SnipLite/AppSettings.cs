@@ -173,7 +173,9 @@ internal sealed partial class AppSettings
         }
     }
 
-    internal void SaveTo(string path)
+    internal void SaveTo(string path) => SaveTo(path, importing: false);
+
+    private void SaveTo(string path, bool importing)
     {
         lock (SaveLock)
         {
@@ -190,6 +192,7 @@ internal sealed partial class AppSettings
                 // An unreadable file must abort the write. Only malformed JSON is quarantined.
                 var previous = ReadSettings(path) is null
                     ? path + ".corrupt." + Guid.NewGuid().ToString("N")
+                    : importing ? path + ".before-import.bak"
                     : AutoBackup ? path + ".bak" : null;
                 File.Replace(temporary, path, previous);
             }

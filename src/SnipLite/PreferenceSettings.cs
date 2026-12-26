@@ -123,7 +123,6 @@ internal sealed partial class AppSettings
     public bool ActivateNewPin { get; set; } = true;
     public bool TextToImage { get; set; } = true;
     public bool IgnoreHtml { get; set; }
-    public bool IgnoreFilePaths { get; set; } = true;
     public int TextImageMargin { get; set; } = 15;
     public int TextImageMaxWidth { get; set; } = 900;
     public string TextImageFont { get; set; } = "Microsoft YaHei UI";

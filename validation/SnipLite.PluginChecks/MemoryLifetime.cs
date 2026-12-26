@@ -56,6 +56,11 @@ internal static partial class Program
             restored.Restore(state.Captures, 0);
             Check(restored.Entries.Count == 0, "restoring history respects a reduced limit");
         }
+        var original = string.Concat(Enumerable.Repeat("\t\"目录 📁\"\r\n  ", 512));
+        using var mixed = SessionHistory.Save(new([], [new(png, point), new(png, point, original)], 1, null));
+        var pins = mixed.Read().Pins;
+        Check(pins[0].SourceText == null && pins[1].SourceText == original && ReferenceEquals(pins[0].Png, pins[1].Png),
+            "source text follows its own pin across a worker handoff, even when PNG data is shared");
         using var empty = SessionHistory.Save(new([], [], 1, null));
         Check(empty.Read().Sequence is null, "no prior clipboard access differs from a zero sequence");
     }

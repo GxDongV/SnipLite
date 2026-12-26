@@ -64,6 +64,12 @@ Choose from eight interface languages in Preferences → General → Display lan
 
 If a hotkey is in use, select **Open settings** in the notification or go to **Preferences → Control → Global hotkeys**. Look for the exclamation mark next to the affected keys. Select **Change** to assign a different combination, or close the other app and select **Check again**. Other available hotkeys and the tray menu remain usable.
 
+### Transfer settings between PCs
+
+On the first PC, choose **Preferences → General → Configuration and logs → Export settings**. Copy the JSON file to the other PC, choose **Import settings** and confirm. A complete `settings.json` from an earlier version also works. Settings take effect immediately. **Change location** moves the current settings file.
+
+SnipLite backs up an existing valid settings file alongside the original with the suffix `.before-import.bak`. Startup settings stay local. If a save folder is unavailable, SnipLite keeps the folder on the destination PC. Capture history, plugin packages and translation keys stay on the original PC. Check personal paths before sharing the file.
+
 ### Annotate and share
 
 After selecting a region, draw an arrow, press `N` to number steps or `T` to add text. Use the mosaic tool to obscure details. Press `Ctrl+C` to copy, `Ctrl+S` to save or `Ctrl+T` to pin.
@@ -80,7 +86,9 @@ Click the width × height label beside the selection. Enter `1280` and `720` pix
 
 ### Work with pins
 
-Press `F3` after copying an image or text. Hidden pins are restored first. Scroll to zoom, hold `Ctrl` while scrolling to change opacity, and press `Ctrl+0` to reset the size.
+Press `F3` after copying an image or text. **Copy as path** in File Explorer produces a text pin with the original path. Hidden pins are restored first. Scroll to zoom, hold `Ctrl` while scrolling to change opacity, and press `Ctrl+0` to reset the size.
+
+Right-click a pin and choose **Copy all text** below **Copy image**. The default shortcut is `Shift` + right-click. Text pins copy the original text. For images and edited pins, SnipLite uses OCR on the entire image. If it finds no text, the clipboard stays unchanged.
 
 Drag any edge or corner to resize a pin proportionally. Click the pen to annotate or crop the pin while continuing to use other windows. With no tool selected, drag the image to move it with its toolbar. Drag the handle on the left of the toolbar to move it separately. Click the check mark next to Copy or press `Enter` or `Ctrl+T` to update the original pin in place.
 
