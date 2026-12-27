@@ -548,69 +548,7 @@ internal sealed partial class PreferencesForm : FluentWindow
     private void BuildPin() => SubPages(new[] { "显示", "行为", "转换" }, PinDisplayPage, PinBehaviorPage, PinConversionPage);
     private void BuildOutput() => SubPages(new[] { "文件", "剪贴板" }, OutputFilePage, OutputClipboardPage);
     private void BuildControl() => SubPages(new[] { "全局快捷键", "鼠标" }, HotkeysPage, MousePage);
-    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-    internal Func<Task<(string Tag, Version Version)>> CheckRelease { get; init; } = ReleaseUpdates.CheckAsync;
 
-    private void BuildUpdate()
-    {
-        Row("当前版本", MakeStatic(AppInfo.Version));
-        Row("发布版本", MakeWebLink(AppInfo.ReleasesUrl));
-        var status = MakeStatic("");
-        status.Name = "updateStatus";
-        var check = new FluentButton();
-        var download = new FluentButton();
-        string Local(string text) => UiText.T(text, _s.DisplayLanguage);
-        StyleButton(check, Local("检查更新"));
-        StyleButton(download, Local("下载安装包"));
-        download.Enabled = false;
-        Row("检查更新", check, download);
-        Row("更新状态", status);
-
-        (string Tag, Version Version)? release = null;
-        check.Click += async (_, _) =>
-        {
-            check.Enabled = download.Enabled = false;
-            status.Text = Local("正在检查更新…");
-            try
-            {
-                var latest = await CheckRelease();
-                if (status.IsDisposed) return;
-                release = latest;
-                var current = Version.Parse(AppInfo.Version.Split('-')[0]);
-                download.Enabled = latest.Version > current ||
-                    latest.Version == current && AppInfo.Version.Contains('-');
-                status.Text = download.Enabled ? $"{Local("发现新版本")} {latest.Tag}" : Local("已是最新版本");
-            }
-            catch (Exception ex)
-            {
-                AppLog.Write("检查更新失败", ex);
-                if (!status.IsDisposed) status.Text = Local("检查更新失败，请重试");
-            }
-            finally { if (!check.IsDisposed) check.Enabled = true; }
-        };
-
-        download.Click += async (_, _) =>
-        {
-            if (release is not { } latest) return;
-            var file = $"SnipLite-{latest.Tag[1..]}-win-x64-setup.exe";
-            using var dialog = new SaveFileDialog { FileName = file, Filter = "Windows installer|*.exe", AddExtension = true };
-            if (dialog.ShowDialog(this) != DialogResult.OK) return;
-
-            check.Enabled = download.Enabled = false;
-            status.Text = Local("正在下载安装包…");
-            try
-            {
-                await ReleaseUpdates.DownloadAsync(latest.Tag, file, dialog.FileName);
-                if (!status.IsDisposed) status.Text = Local("已保存安装包，请退出 SnipLite 后运行安装程序");
-            }
-            catch (Exception ex)
-            {
-                AppLog.Write("下载更新失败", ex);
-                if (!status.IsDisposed) status.Text = Local("下载失败，请重试");
-            }
-            finally { if (!check.IsDisposed) check.Enabled = download.Enabled = true; }
-        };
-    }
     private void BuildAbout()
     {
         Row("程序", MakeStatic("SnipLite " + AppInfo.Version + " · GxDongV"));

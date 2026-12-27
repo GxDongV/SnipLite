@@ -33,6 +33,8 @@ internal sealed partial class CaptureForm : Form
     private readonly Rectangle _virtual;
     private readonly Rectangle _initialSizeViewport;
     private readonly Bitmap _screenshot;
+    private readonly StartMenuSnapshot? _startMenu;
+    private bool _dismissingStartMenu;
     private readonly SnipCompletion _snipCompletion;
     private readonly bool _ocrCapture;
     private readonly bool _translationCapture;
@@ -183,7 +185,15 @@ internal sealed partial class CaptureForm : Form
         _magnifierZoom = settings.MagnifierZoom;
         _preset = preset;
         SelectionRatio = selectionRatio;
-        if (pinSource == null && (settings.DetectWindows || settings.DetectElements)) _targets = new DesktopTargets();
+        if (pinSource == null)
+        {
+            // Plugin pickers return coordinates for a later live capture.
+            // Dismissing the launcher would change the content they receive.
+            if (!_pluginRegionOnly)
+                _startMenu = StartMenuSnapshot.TryCreate(settings.DetectWindows && preset == null,
+                    settings.DetectElements && preset == null);
+            if (settings.DetectWindows || settings.DetectElements) _targets = new DesktopTargets(_startMenu);
+        }
         if (pinSource == null && settings.DetectElements)
         {
             var automation = _automation = new NativeUiAutomation();
@@ -267,6 +277,7 @@ internal sealed partial class CaptureForm : Form
             _keyboardHook = new CaptureKeyboardHook(Handle, _settings);
 
         Activate();
+        if (_startMenu != null) _ = ActivateOverStartMenuAsync(_startMenu);
         _cursor = CursorToLocal();
         if (_pinSource == null && _settings.ShowCrosshair) _crosshair = new CaptureCrosshair(this, _virtual, _settings.Accent);
         UpdateCursor();
@@ -286,6 +297,50 @@ internal sealed partial class CaptureForm : Form
         QueueMagnifierFrame();
         Invalidate();
         base.OnShown(e);
+    }
+
+    private async Task ActivateOverStartMenuAsync(StartMenuSnapshot menu)
+    {
+        bool CanActivate() => !_finished && !IsDisposed && Visible && !IsPickingRegion && !_cancelOnRightRelease
+            && (!_hasSelection || _preset != null) && !_sizeEditorOpen && !_colorPickerOpen && !_saveDialogOpen;
+
+        await Task.Yield();
+        await menu.PrepareAsync();
+        if (!CanActivate()) return;
+        UpdateTarget();
+        if (menu.StillForeground && CanActivate())
+        {
+            _dismissingStartMenu = true;
+            try
+            {
+                if (!Win32.SetForegroundWindow(Handle) && menu.StillForeground && CanActivate())
+                {
+                    // SC_TASKLIST toggles Start. Send it to our own window only
+                    // while the launcher captured above is still visible and active.
+                    const int wmSysCommand = 0x0112, scTaskList = 0xF130;
+                    var command = Message.Create(Handle, wmSysCommand, scTaskList, 0);
+                    DefWndProc(ref command);
+                }
+                // Explorer can temporarily activate the previous SnipLite
+                // window. Finish the handoff once, outside the shell callback.
+                for (var attempt = 0; attempt < 4; attempt++)
+                {
+                    await Task.Delay(40);
+                    if (!CanActivate()) return;
+                    var foreground = Win32.GetForegroundWindow();
+                    if (foreground == Handle) break;
+                    if (menu.StillForeground) continue;
+                    if (!ContainsFocus && Control.FromHandle(foreground) is not Form) break;
+                    if (Win32.SetForegroundWindow(Handle)) break;
+                }
+            }
+            finally
+            {
+                _dismissingStartMenu = false;
+                if (CanActivate() && !ContainsFocus) CheckDeactivation();
+            }
+        }
+        if (CanActivate()) UpdateCursor();
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
@@ -1884,7 +1939,7 @@ internal sealed partial class CaptureForm : Form
         if (!known.IsEmpty) _targetCandidates.Add(known);
         var cached = Rectangle.Empty;
         var complete = false;
-        if (_automation is not null)
+        if (_automation is not null && native.Window != 0)
             cached = _automation.CachedBounds(native.Window, screen, _targetCandidates, out complete);
         _hoverHitResolved = complete;
         if (!cached.IsEmpty && (known.IsEmpty || TargetArea(cached) < TargetArea(known))) known = cached;
@@ -2389,6 +2444,10 @@ internal sealed partial class CaptureForm : Form
     {
         _crosshair?.Hide();
         base.OnDeactivate(e);
+        if (!_dismissingStartMenu) CheckDeactivation();
+    }
+    private void CheckDeactivation()
+    {
         if (_pinSource != null || _dockedCommandActive || !_settings.ExitCaptureOnDeactivate || _finished || _sizeEditorOpen || _colorPickerOpen || _saveDialogOpen) return;
         BeginInvoke(() =>
         {

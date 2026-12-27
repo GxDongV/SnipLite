@@ -176,6 +176,62 @@ internal sealed class NativeUiAutomation : IDisposable
         }
     }
 
+    // Transient shell surfaces disappear on activation. Read geometry in a
+    // single provider request and never keep the live UIA elements on the form.
+    internal static Rectangle[] SnapshotElements(nint handle, Rectangle window, bool detectElements)
+    {
+        if (!Slots.Wait(0)) return [];
+        UIA.IUIAutomation2? automation = null;
+        UIA.IUIAutomationElement? root = null;
+        UIA.IUIAutomationCacheRequest? request = null;
+        UIA.IUIAutomationCondition? filter = null;
+        UIA.IUIAutomationElementArray? children = null;
+        try
+        {
+            automation = (UIA.IUIAutomation2)new UIA.CUIAutomation8();
+            automation.ConnectionTimeout = QueryBudgetMs;
+            automation.TransactionTimeout = QueryBudgetMs;
+            root = automation.ElementFromHandle(handle);
+            if (root == null) return [];
+            request = automation.CreateCacheRequest();
+            request.AutomationElementMode = UIA.AutomationElementMode.AutomationElementMode_None;
+            request.AddProperty(BoundsProperty);
+            request.AddProperty(OffscreenProperty);
+            filter = automation.ControlViewCondition;
+            var scope = detectElements ? UIA.TreeScope.TreeScope_Descendants : UIA.TreeScope.TreeScope_Children;
+            children = root.FindAllBuildCache(scope, filter, request);
+            var count = Math.Min(children?.Length ?? 0, NodeLimit);
+            var areas = new HashSet<Rectangle>();
+            for (var i = 0; i < count; i++)
+            {
+                var child = children!.GetElement(i);
+                try
+                {
+                    if (child.CachedIsOffscreen != 0) continue;
+                    var edges = child.CachedBoundingRectangle;
+                    var bounds = Rectangle.FromLTRB(edges.left, edges.top, edges.right, edges.bottom);
+                    if (bounds.Width >= 4 && bounds.Height >= 4 && window.Contains(bounds) && bounds != window)
+                        areas.Add(bounds);
+                }
+                finally { Release(child); }
+            }
+            return areas.OrderBy(area => (long)area.Width * area.Height).ToArray();
+        }
+        catch (Exception ex) when (ex is COMException or InvalidCastException or ArgumentException)
+        {
+            return [];
+        }
+        finally
+        {
+            Release(children);
+            Release(filter);
+            Release(request);
+            Release(root);
+            Release(automation);
+            Slots.Release();
+        }
+    }
+
     private static void Release(object? value)
     {
         if (value is not null && Marshal.IsComObject(value)) Marshal.ReleaseComObject(value);

@@ -1,4 +1,6 @@
 {
+  "ui.downloadProgress": "Progreso de descarga",
+  "ui.verifyingInstaller": "Verificando el paquete de instalación…",
   "hotkeys.timeout": "Se agotó el tiempo de conexión con el proceso. Vuelve a intentarlo.",
   "hotkeys.exit": "El proceso se cerró al iniciarse. Consulta el registro.",
   "hotkeys.status": "Estado de los atajos",

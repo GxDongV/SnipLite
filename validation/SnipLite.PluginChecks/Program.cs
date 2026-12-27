@@ -347,6 +347,12 @@ internal static partial class Program
                 Console.WriteLine($"PASS: {_checks} rounded surface checks.");
                 return 0;
             }
+            if (args.Contains("--start-menu-capture"))
+            {
+                StartMenuCapture();
+                Console.WriteLine($"PASS: {_checks} Start menu capture checks.");
+                return 0;
+            }
             if (args.Contains("--magnifier-motion"))
             {
                 MagnifierScreenEdges();

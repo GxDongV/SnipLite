@@ -140,6 +140,8 @@ internal static partial class Program
                 result.SetResult(("v0.1.0", new Version(0, 1, 0)));
                 Settle();
                 Check(status.Text == "已是最新版本" && status.Left >= caption.Right, "result in value column");
+                var progress = prefs.Controls.Find("updateProgress", true).Single();
+                Check(!progress.Visible, "no progress for current version");
                 Fits("latest");
                 Shot(prefs, "update-" + mode);
                 var normal = prefs.Size;
@@ -149,6 +151,8 @@ internal static partial class Program
                 result.SetResult(("v99.0.0 preview build 1234 for Windows x64", new Version(99,0,0)));
                 Settle();
                 Fits("narrow");
+                Check(progress.Visible && progress.Text == "0%" && progress.Parent!.ClientRectangle.Contains(progress.Bounds),
+                    "new release shows an empty progress bar even at minimum width");
                 prefs.Size = normal;
                 Application.DoEvents();
                 Fits("wide");
@@ -158,6 +162,12 @@ internal static partial class Program
                 Settle();
                 Check(status.Text == "检查更新失败，请重试" && check.Enabled, "failure is visible and retry enabled");
                 Fits("failed");
+                Check(!progress.Visible, "a failed recheck clears previous progress");
+                result = new();
+                check.PerformClick();
+                result.SetResult(("v99.0.0", new Version(99, 0, 0)));
+                Settle();
+                CheckInstallerProgress(prefs, () => Shot(prefs, "download-" + mode));
                 prefs.SelectTab(0);
                 Settle();
                 Shot(prefs, "preferences-" + mode);

@@ -1,4 +1,6 @@
 {
+  "ui.downloadProgress": "Download progress",
+  "ui.verifyingInstaller": "Verifying installation package…",
   "hotkeys.timeout": "The feature process timed out. Please try again.",
   "hotkeys.exit": "The feature process exited during startup. Check the log.",
   "hotkeys.status": "Hotkey status",

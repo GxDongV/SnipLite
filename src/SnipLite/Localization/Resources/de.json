@@ -1,4 +1,6 @@
 {
+  "ui.downloadProgress": "Downloadfortschritt",
+  "ui.verifyingInstaller": "Installationspaket wird überprüft…",
   "hotkeys.timeout": "Zeitüberschreitung beim Verbinden mit dem Prozess. Bitte erneut versuchen.",
   "hotkeys.exit": "Der Prozess wurde beim Start beendet. Bitte das Protokoll prüfen.",
   "hotkeys.status": "Tastenkürzelstatus",

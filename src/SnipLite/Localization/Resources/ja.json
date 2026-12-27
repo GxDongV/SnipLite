@@ -1,4 +1,6 @@
 {
+  "ui.downloadProgress": "ダウンロードの進行状況",
+  "ui.verifyingInstaller": "インストールパッケージを検証しています…",
   "hotkeys.timeout": "機能プロセスとの接続がタイムアウトしました。再試行してください。",
   "hotkeys.exit": "起動中に機能プロセスが終了しました。ログを確認してください。",
   "hotkeys.status": "ホットキーの状態",

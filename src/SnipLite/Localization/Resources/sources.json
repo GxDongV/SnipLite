@@ -1,4 +1,6 @@
 {
+  "下载进度": "ui.downloadProgress",
+  "正在校验安装包…": "ui.verifyingInstaller",
   "功能进程连接超时，请重试。": "hotkeys.timeout",
   "功能进程在启动时退出，请查看日志。": "hotkeys.exit",
   "快捷键状态": "hotkeys.status",

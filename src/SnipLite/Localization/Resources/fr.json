@@ -1,4 +1,6 @@
 {
+  "ui.downloadProgress": "Progression du téléchargement",
+  "ui.verifyingInstaller": "Vérification du programme d’installation…",
   "hotkeys.timeout": "La connexion au processus a expiré. Réessayez.",
   "hotkeys.exit": "Le processus a quitté au démarrage. Consultez le journal.",
   "hotkeys.status": "État des raccourcis",

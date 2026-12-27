@@ -1,4 +1,6 @@
 {
+  "ui.downloadProgress": "下載進度",
+  "ui.verifyingInstaller": "正在驗證安裝套件…",
   "hotkeys.timeout": "功能處理程序連線逾時，請再試一次。",
   "hotkeys.exit": "功能處理程序在啟動時結束，請查看記錄。",
   "hotkeys.status": "快速鍵狀態",

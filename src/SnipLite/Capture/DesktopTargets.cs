@@ -15,8 +15,10 @@ internal sealed class DesktopTargets
 
     private readonly List<(IntPtr Handle, Rectangle Bounds)> _windows = new();
     private readonly ConcurrentDictionary<IntPtr, Dictionary<IntPtr, ChildCandidate[]>> _preparedChildren = new();
-    public DesktopTargets()
+    private readonly StartMenuSnapshot? _startMenu;
+    public DesktopTargets(StartMenuSnapshot? startMenu = null)
     {
+        _startMenu = startMenu;
         EnumWindows((handle, _) =>
         {
             if (!IsWindowVisible(handle) || IsIconic(handle)) return true;
@@ -71,6 +73,22 @@ internal sealed class DesktopTargets
 
     public NativeHit NativeAt(Point point, bool elements, ISet<Rectangle>? candidates = null)
     {
+        if (_startMenu is { } menu && menu.Bounds.Contains(point))
+        {
+            var best = menu.Bounds;
+            if (elements)
+            {
+                candidates?.Add(menu.Bounds);
+                foreach (var area in menu.Elements)
+                {
+                    if (!area.Contains(point)) continue;
+                    candidates?.Add(area);
+                    if (best == menu.Bounds) best = area;
+                }
+            }
+            // A frozen hit has no live HWND to query after the shell closes.
+            return new NativeHit(0, 0, menu.Bounds, best);
+        }
         var window = _windows.FirstOrDefault(window => window.Bounds.Contains(point));
         if (window.Handle == IntPtr.Zero) return default;
         if (!elements) return new NativeHit(window.Handle, window.Handle, window.Bounds, window.Bounds);
