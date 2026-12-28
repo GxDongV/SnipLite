@@ -30,6 +30,7 @@ internal sealed class PluginHostServices(AppSettings settings, Action<PluginImag
     private const long MaxRegionPixels = 16_000_000;
     private readonly List<Form> _screenshotOverlays = [];
     public string Language => Localization.LanguageService.CurrentLanguage;
+    public bool ShowShortcutHints => settings.Hints.Plugin;
     internal Rectangle? PendingSelection { get; set; }
     private readonly HashSet<PluginImagePreview> _results = [];
     internal bool ShowingResult => _results.Count != 0;
@@ -79,6 +80,16 @@ internal sealed class PluginHostServices(AppSettings settings, Action<PluginImag
     private PluginManager? _manager;
     internal IReadOnlyList<(string Id, string Title, Image? Icon)> ImageButtons { get; private set; } = [];
     internal event Action? ImageButtonsChanged;
+    internal event Action? ShortcutHintsChanged;
+    private (bool Toolbar, bool Recognition) _previewHints = (settings.Hints.Toolbar, settings.Hints.Recognition);
+
+    internal void RefreshShortcutHints()
+    {
+        var next = (settings.Hints.Toolbar, settings.Hints.Recognition);
+        if (next == _previewHints) return;
+        _previewHints = next;
+        ShortcutHintsChanged?.Invoke();
+    }
 
     internal void RefreshImageButtons(PluginManager manager)
     {
@@ -99,7 +110,10 @@ internal sealed class PluginHostServices(AppSettings settings, Action<PluginImag
     {
         using var image = new PluginImage(result.Image, result.Bounds);
         if (result.Action == CaptureAction.QuickSave)
-            Services.SaveCaptureFile(image.Image, settings, settings.QuickSaveDirectory);
+        {
+            var path = Services.SaveCaptureFile(image.Image, settings, settings.QuickSaveDirectory);
+            Toast.Show(ToastKind.QuickSave, UiText.T("已保存：") + Path.GetFileName(path));
+        }
         else publish(image, result.Action == CaptureAction.Pin);
     }
 

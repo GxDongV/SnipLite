@@ -48,8 +48,7 @@ internal sealed class CropToolbar : Panel
         Controls.AddRange([_mode, _widthFrame, _separator, _heightFrame, _swap, _reset, _size, _cancel, _apply]);
         _tips.SetToolTip(_swap, _swap.AccessibleName);
         _tips.SetToolTip(_reset, _reset.AccessibleName);
-        _tips.SetToolTip(_apply, $"{_apply.Text} (Enter)");
-        _tips.SetToolTip(_cancel, $"{_cancel.Text} (Esc)");
+        UpdateShortcutHints(true);
         _apply.Click += (_, _) => Apply?.Invoke();
         _cancel.Click += (_, _) => Cancel?.Invoke();
         _reset.Click += (_, _) =>
@@ -74,6 +73,12 @@ internal sealed class CropToolbar : Panel
         _apply.FlatAppearance.MouseOverBackColor = theme.AccentHover;
         _apply.FlatAppearance.MouseDownBackColor = theme.AccentPressed;
         _size.ForeColor = _valid ? theme.Text : theme.ErrorText;
+    }
+
+    internal void UpdateShortcutHints(bool enabled)
+    {
+        _tips.SetToolTip(_apply, enabled ? $"{_apply.Text} (Enter)" : _apply.Text);
+        _tips.SetToolTip(_cancel, enabled ? $"{_cancel.Text} (Esc)" : _cancel.Text);
     }
 
     internal void Begin(Rectangle bounds)

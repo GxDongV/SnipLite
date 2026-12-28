@@ -71,6 +71,8 @@ internal sealed class TrayMenu(AppSettings settings, PluginManager plugins, Acti
         Action<string> run, bool through, Size work)
     {
         int Px(int value) => (int)Math.Round(value * menu.DeviceDpi / 96f);
+        string Shortcut(TrayCommand command) => settings.Hints.Tray && command.Key != Keys.None
+            ? HotkeyDefinitions.Format(command.Key) : "";
         var commands = TrayCommand.All(settings, plugins)
             .Where(c => c.Visible(settings) && (c.Id != "mouse" || through)).ToArray();
         var groups = commands.ToLookup(c => c.Group);
@@ -89,7 +91,7 @@ internal sealed class TrayMenu(AppSettings settings, PluginManager plugins, Acti
         }
         Entry Make(TrayCommand c, bool compact = false)
         {
-            var item = new Entry(c, compact);
+            var item = new Entry(c, compact) { ShortcutKeyDisplayString = Shortcut(c) };
             item.Click += (_, _) => run(c.Id);
             return item;
         }
@@ -172,8 +174,6 @@ internal sealed class TrayMenu(AppSettings settings, PluginManager plugins, Acti
         menu.Size = new Size(width + 2 * pad, total + 2 * pad);
     }
 
-    private static string Shortcut(TrayCommand command) => command.Key == Keys.None ? "" : HotkeyDefinitions.Format(command.Key);
-
     private sealed class Entry : SnipMenu.MenuItem
     {
         private readonly TrayCommand _command;
@@ -190,7 +190,6 @@ internal sealed class TrayMenu(AppSettings settings, PluginManager plugins, Acti
             AutoSize = false;
             Margin = Padding.Empty;
             Padding = Padding.Empty;
-            ShortcutKeyDisplayString = Shortcut(command);
             if (compact) ToolTipText = Text;
         }
 

@@ -71,7 +71,7 @@ internal sealed class ResidentContext : ApplicationContext
     {
         LanguageService.Configure(_settings.DisplayLanguage);
         AppLog.Level = _settings.LogLevel;
-        Toast.Notifications = _settings.ShowToast;
+        Toast.Configure(_settings);
         _icon.Update(TrayIcons.Create(_settings), TrayContext.TrayTip(_settings));
     }
 
@@ -86,6 +86,7 @@ internal sealed class ResidentContext : ApplicationContext
     private void ReportHotkeys()
     {
         _link?.Send(new("errors", Sequence: _keyRevision, Errors: new(_hotkeys.Errors)));
+        if (!Toast.Allows(ToastKind.HotkeyConflict)) return;
         if (_notice is { IsDisposed: true }) _notice = null;
         var lines = new List<string>();
         var notify = false;
@@ -98,7 +99,7 @@ internal sealed class ResidentContext : ApplicationContext
             var reason = error == GlobalHotkeys.Occupied ? UiText.T("已被占用，请更换快捷键") : error;
             lines.Add($"{name}  {HotkeyDefinitions.Format(binding)} · {reason}");
         }
-        if (lines.Count == 0 || !Toast.Notifications) _notice?.Close();
+        if (lines.Count == 0) _notice?.Close();
         else if (notify || _notice != null)
             _notice = Toast.HotkeyWarning(string.Join(Environment.NewLine, lines), () => Dispatch("hotkeySettings"));
     }

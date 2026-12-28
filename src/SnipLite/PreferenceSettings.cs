@@ -39,7 +39,16 @@ internal sealed partial class AppSettings
     public bool ColorHex { get; set; }
     public bool ColorHideHash { get; set; }
     public bool ColorUppercase { get; set; } = true;
+    // Keep the original per-surface keys so older profiles retain their choices.
+    public bool ShowShortcutHints { get; set; } = true;
+    public bool CaptureShortcutHints { get; set; } = true;
     public bool MagnifierHints { get; set; } = true;
+    public bool ToolbarShortcutHints { get; set; } = true;
+    public bool PinMenuShortcuts { get; set; } = true;
+    public bool TrayShortcutHints { get; set; } = true;
+    public bool RecognitionShortcutHints { get; set; } = true;
+    public bool PluginShortcutHints { get; set; } = true;
+    internal ShortcutHints Hints => new(this);
     public bool AutoMagnifier { get; set; } = true;
     public int CaptureBorderWidth { get; set; } = 1;
     public int CaptureMaskColor { get; set; } = Color.Black.ToArgb();
@@ -49,7 +58,6 @@ internal sealed partial class AppSettings
     public bool MagnifierMask { get; set; } = true;
     public bool MagnifierBorder { get; set; } = true;
     public bool MagnifierAnchors { get; set; }
-    public bool CaptureShortcutHints { get; set; } = true;
     public bool KeepSelectionAspectRatio { get; set; }
     public bool DetectWindows { get; set; } = true;
     public bool DetectElements { get; set; } = true;
@@ -107,7 +115,6 @@ internal sealed partial class AppSettings
 
     public bool PinShadow { get; set; } = true;
     public int PinShadowColor { get; set; } = Color.Black.ToArgb();
-    public bool PinMenuShortcuts { get; set; } = true;
     public int PinMaxSize { get; set; } = 12000;
     public int ThumbnailWidth { get; set; } = 75;
     public int ThumbnailHeight { get; set; } = 75;
@@ -132,7 +139,6 @@ internal sealed partial class AppSettings
     public bool RememberImageExtension { get; set; } = true;
     public string LastImageExtension { get; set; } = ".png";
     public string QuickSaveDirectory { get; set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "SnipLite");
-    public bool QuickSaveToast { get; set; } = true;
     public bool CaptureBitmapClipboard { get; set; } = true;
     public bool PinBitmapClipboard { get; set; }
     public bool CopyImageAsFile { get; set; }

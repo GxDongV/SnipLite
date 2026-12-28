@@ -50,7 +50,7 @@ internal static partial class Program
             // Exercise the catalog row without starting a network request.
             typeof(PreferencesForm).GetField("_catalog", CaptureMembers)!.SetValue(form, Array.Empty<CatalogPlugin>());
             LoadPreferences(form);
-            int[] pages = [3, 2, 3, 3, 2, 2, 1, 1, 2, 2];
+            int[] pages = [2, 6, 3, 3, 2, 2, 1, 1, 2, 2];
             for (var tab = 0; tab < pages.Length; tab++)
             for (var page = 0; page < pages[tab]; page++)
             {

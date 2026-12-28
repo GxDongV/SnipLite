@@ -81,7 +81,10 @@ internal class ScrollCaptureForm : ScrollCaptureOverlay
         _automatic.TabIndex = 0; _pause.TabIndex = 1; _undo.TabIndex = 2;
         _trimAbove.TabIndex = 3; _trimBelow.TabIndex = 4; _finish.TabIndex = 5; _cancel.TabIndex = 6;
         _tips.SetToolTip(_undo, T("Undo last strip", "撤销上一段", "復原上一段"));
-        _tips.SetToolTip(_cancel, T("Cancel capture (Esc)", "取消截图（Esc）", "取消截圖（Esc）"));
+        // Standalone updates also run on hosts whose v1 SDK predates this property.
+        var showHints = typeof(IPluginHost).GetProperty(nameof(IPluginHost.ShowShortcutHints))?.GetValue(host) is not false;
+        _tips.SetToolTip(_cancel, showHints ? T("Cancel capture (Esc)", "取消截图（Esc）", "取消截圖（Esc）")
+            : T("Cancel capture", "取消截图", "取消截圖"));
         _card.Controls.AddRange(new Control[] { _automatic, _pause, _undo, _trimAbove, _trimBelow, _finish, _cancel, _status });
         Controls.Add(_card);
         SizeForDpi();

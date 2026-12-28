@@ -172,13 +172,14 @@ internal sealed class FluentToggle : CheckBox
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
         AccessibleRole = AccessibleRole.CheckButton;
     }
-    internal static void DrawSwitch(Graphics g, Rectangle bounds, float s, bool active)
+    internal static void DrawSwitch(Graphics g, Rectangle bounds, float s, bool active, bool enabled = true)
     {
         var p = AppTheme.Current;
         var track = new RectangleF(bounds.Right - 39 * s, bounds.Top + (bounds.Height - 20 * s) / 2, 36 * s, 20 * s);
+        var edge = !enabled ? p.Disabled : active ? p.Accent : p.Muted;
         FluentDrawing.Surface(g, RectangleF.Inflate(track, .5f, .5f), 10 * s,
-            active ? p.Accent : p.Field, active ? p.Accent : p.Muted);
-        using var knob = new SolidBrush(active ? p.OnAccent : p.Muted);
+            active ? edge : p.Field, edge);
+        using var knob = new SolidBrush(active ? enabled ? p.OnAccent : p.Card : edge);
         g.FillEllipse(knob, track.X + (active ? 20 : 4) * s, track.Y + 4 * s, 12 * s, 12 * s);
     }
 
@@ -187,7 +188,7 @@ internal sealed class FluentToggle : CheckBox
     {
         var p = AppTheme.Current; var s = DeviceDpi / 96f; var g = e.Graphics;
         g.Clear(Parent?.BackColor ?? p.Card); g.SmoothingMode = SmoothingMode.AntiAlias;
-        DrawSwitch(g, ClientRectangle, s, Checked);
+        DrawSwitch(g, ClientRectangle, s, Checked, Enabled);
         TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, Math.Max(0, Width - (int)(51 * s)), Height),
             Enabled ? p.Text : p.Disabled, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, -2, -2), p.Text, p.Card);

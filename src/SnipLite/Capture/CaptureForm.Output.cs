@@ -85,7 +85,7 @@ internal sealed partial class CaptureForm
         }
         catch (Exception ex)
         {
-            Toast.Show(UiText.T("保存失败：") + ex.Message);
+            Toast.Error(UiText.T("保存失败：") + ex.Message);
         }
     }
 

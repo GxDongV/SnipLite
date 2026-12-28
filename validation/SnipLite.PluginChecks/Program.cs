@@ -67,6 +67,18 @@ internal static partial class Program
                 Console.WriteLine($"PASS: {_checks} image editor and manual finish checks.");
                 return 0;
             }
+            if (args.Contains("--notifications"))
+            {
+                NotificationChecks(args.Contains("--render"));
+                Console.WriteLine($"PASS: {_checks} notification and menu checks.");
+                return 0;
+            }
+            if (args.Contains("--shortcut-hints"))
+            {
+                CheckShortcutHints(args.Contains("--render"));
+                Console.WriteLine($"PASS: {_checks} shortcut hint checks.");
+                return 0;
+            }
             if (args.Contains("--settings-transfer"))
             {
                 SettingsTransfer();
@@ -349,8 +361,22 @@ internal static partial class Program
             }
             if (args.Contains("--start-menu-capture"))
             {
-                StartMenuCapture();
+                ShellPanelCapture(ShellPanelKind.Start);
                 Console.WriteLine($"PASS: {_checks} Start menu capture checks.");
+                return 0;
+            }
+            if (args is ["--shell-panel-capture", var panel])
+            {
+                var key = panel == "tray" ? Keys.None : Enum.Parse<Keys>(panel);
+                ShellPanelCapture(key switch
+                {
+                    Keys.A => ShellPanelKind.QuickSettings,
+                    Keys.N => ShellPanelKind.Notifications,
+                    Keys.S => ShellPanelKind.Search,
+                    Keys.None => ShellPanelKind.TrayOverflow,
+                    _ => throw new ArgumentException("Expected A, N, S or tray")
+                }, key);
+                Console.WriteLine($"PASS: {_checks} shell panel ({panel}) capture checks.");
                 return 0;
             }
             if (args.Contains("--magnifier-motion"))
@@ -365,6 +391,7 @@ internal static partial class Program
             }
             if (args.Contains("--capture-badge"))
             {
+                CaptureShortcutHint();
                 CaptureHoverPaintDamage();
                 CaptureHoverSizeBadge();
                 Console.WriteLine($"PASS: {_checks} hover badge checks.");
@@ -372,6 +399,7 @@ internal static partial class Program
             }
             if (args.Contains("--smart-selection"))
             {
+                ShellPanelGeometry();
                 CaptureAutomationCachesSiblingBounds();
                 Console.WriteLine($"PASS: {_checks} smart selection checks.");
                 return 0;
@@ -379,6 +407,7 @@ internal static partial class Program
             if (args.Contains("--ui-motion"))
             {
                 CaptureFrameDeadlines();
+                CaptureShortcutHint();
                 CaptureHoverPaintDamage();
                 CaptureHoverSizeBadge();
                 MagnifierScreenEdges();
@@ -954,6 +983,88 @@ internal static partial class Program
         Check(Deadline(100, 16, 104) == 116, "a normal frame uses the next display period");
         Check(Deadline(100, 8, 130) == 132, "a late high-refresh frame skips expired deadlines");
         Check(Deadline(100, 8, 124) == 132, "the next requested deadline is strictly in the future");
+    }
+
+    private static void CaptureShortcutHint()
+    {
+        foreach (var scale in new[] { 1f, 1.25f, 1.5f, 2f })
+        {
+            var screen = new Rectangle(1920, 270, (int)(1600 * scale), (int)(900 * scale));
+            Rectangle Place(Point pointer, Rectangle previous = default) =>
+                CaptureForm.ShortcutHintBounds(screen, scale, pointer, previous);
+            var left = Place(screen.Location);
+            var near = new Point(left.Left + 5, left.Top - (int)(16 * scale));
+            var right = Place(near);
+            Check(screen.Contains(left) && screen.Contains(right) && right.Bottom == left.Bottom
+                && right.Right == screen.Right - (left.Left - screen.Left) && right.Left > left.Right,
+                $"initial pointer near hint moves it to the opposite corner at {scale}");
+            var edge = new Point(near.X, left.Top - (int)(30 * scale));
+            Check(Place(edge, left) == left && Place(edge, right) == right, "small boundary movements do not toggle sides");
+            Check(Place(right.Location, right) == left && Place(new Point(screen.Left - 1, left.Top), left) == left,
+                "moving away or onto another display restores the hint");
+            var narrow = new Rectangle(0, 0, (int)(800 * scale), (int)(600 * scale));
+            var point = new Point(narrow.Width / 2, narrow.Bottom - (int)(25 * scale));
+            var alternate = CaptureForm.ShortcutHintBounds(narrow, scale, point, default);
+            Check(narrow.Contains(alternate) && !alternate.Contains(point) && alternate.Bottom < point.Y,
+                "overlapping bottom corners still leave the pointer visible");
+        }
+
+        var monitor = Screen.FromPoint(Cursor.Position).Bounds;
+        var screenArea = new Rectangle(monitor.Location, new Size(monitor.Width, Math.Min(monitor.Height, 540)));
+        var settings = new AppSettings { AutoMagnifier = false, ShowCrosshair = false, DetectWindows = false,
+            DetectElements = false, CaptureShortcutHints = true, MaskOpacity = 0 };
+        using var capture = new CaptureForm(screenArea, CaptureMode.Snip, settings);
+        capture.ClientSize = screenArea.Size;
+        _ = capture.Handle;
+        var move = typeof(CaptureForm).GetMethod("MovePointer", CaptureMembers)!;
+        var paint = typeof(CaptureForm).GetMethod("OnPaint", CaptureMembers)!;
+        Rectangle Hint() => (Rectangle)typeof(CaptureForm).GetField("_shortcutHintBounds", CaptureMembers)!.GetValue(capture)!;
+        var frozen = (Bitmap)typeof(CaptureForm).GetField("_screenshot", CaptureMembers)!.GetValue(capture)!;
+        using (var background = Graphics.FromImage(frozen)) background.Clear(Color.Magenta);
+        using var image = new Bitmap(screenArea.Width, screenArea.Height);
+        using var graphics = Graphics.FromImage(image);
+        void Paint(Rectangle clip)
+        {
+            graphics.SetClip(clip);
+            using var args = new PaintEventArgs(graphics, clip);
+            paint.Invoke(capture, [args]);
+        }
+        var away = new Point(screenArea.Width / 2, screenArea.Height / 2);
+        move.Invoke(capture, [away]);
+        var home = Hint();
+        Paint(capture.ClientRectangle);
+        var sample = new Point(home.Left + 12, home.Top + home.Height / 2);
+        Check(image.GetPixel(sample.X, sample.Y).ToArgb() != Color.Magenta.ToArgb(), "hint is painted before selection");
+        var damage = new List<Rectangle>();
+        capture.Invalidated += (_, e) => damage.Add(e.InvalidRect);
+        move.Invoke(capture, [sample]);
+        var moved = Hint();
+        Check(!moved.IsEmpty && !moved.Contains(sample) && damage.Any(r => r.Contains(home))
+            && damage.Any(r => r.Contains(moved)) && !damage.Contains(capture.ClientRectangle),
+            "moving the hint invalidates both locations without a full overlay repaint");
+        foreach (var clip in damage.ToArray()) Paint(clip);
+        Check(image.GetPixel(sample.X, sample.Y).ToArgb() == Color.Magenta.ToArgb(), "the original screenshot is restored");
+        damage.Clear();
+        move.Invoke(capture, [new Point(sample.X + 1, sample.Y)]);
+        Check(Hint() == moved && damage.Count == 0, "no repeated hint invalidation while hovering");
+        move.Invoke(capture, [away]);
+        Check(Hint() == home, "moving away restores the original hint");
+        settings.CaptureShortcutHints = false;
+        move.Invoke(capture, [sample]);
+        Check(Hint().IsEmpty, "disabled shortcut hints remain hidden");
+        string MagnifierInfo() => ((CaptureForm.MagnifierFrame)typeof(CaptureForm)
+            .GetMethod("MagnifierLayout", CaptureMembers)!.Invoke(capture, [away])!).Info;
+        var full = MagnifierInfo();
+        Check(full.Contains("Shift"), "hiding the corner bar leaves magnifier shortcuts intact");
+        settings.CaptureShortcutHints = true;
+        settings.ShowShortcutHints = false;
+        capture.RefreshInterfaceHints();
+        Check(Hint().IsEmpty && MagnifierInfo() == string.Join('\n', full.Split('\n').Take(2)),
+            "master hides both hints but preserves position and color");
+        settings.ShowShortcutHints = true;
+        settings.MagnifierHints = false;
+        capture.RefreshInterfaceHints();
+        Check(!Hint().IsEmpty && !MagnifierInfo().Contains("Shift"), "only the magnifier hint stays off");
     }
 
     private static void CaptureHoverPaintDamage()
@@ -3664,6 +3775,9 @@ internal static partial class Program
         settings.RegisteredMouseThroughHotkey = settings.MouseThroughHotkey;
         Check(pin.MouseThroughHint().Contains(HotkeyDefinitions.Format(settings.MouseThroughHotkey)) &&
             pin.MouseThroughHint().Contains(trayHint), "registered shortcut and tray recovery are both shown");
+        settings.PinMenuShortcuts = false;
+        Check(pin.MouseThroughHint() == trayHint && settings.HotkeysEnabled, "hidden key keeps mouse recovery instructions");
+        settings.PinMenuShortcuts = true;
         settings.HotkeysEnabled = false;
         Check(pin.MouseThroughHint() == trayHint, "disabled shortcuts are omitted");
         settings.HotkeysEnabled = true;
@@ -3674,17 +3788,17 @@ internal static partial class Program
             "existing pins use the newly registered shortcut");
         Check(!System.Text.Json.JsonSerializer.Serialize(settings).Contains(nameof(settings.RegisteredMouseThroughHotkey)),
             "registration state is never persisted");
-        var notifications = Toast.Notifications;
+        var notifications = Toast.Preferences;
         try
         {
-            Toast.Notifications = false;
+            Toast.Configure(new AppSettings { ShowToast = false });
             foreach (var target in new[] { pin, secondPin })
                 pinType.GetMethod("ToggleMouseThrough", CaptureMembers)!.Invoke(target, null);
             Check(PinForm.HasMouseThrough, "the tray offers recovery for click-through pins");
             PinForm.RestoreMouseInput();
             Check(!PinForm.HasMouseThrough, "one tray action restores mouse input on all pins");
         }
-        finally { Toast.Notifications = notifications; }
+        finally { Toast.Configure(notifications); }
 
         using var input = new PluginImage(new Bitmap(200, 100));
         input.Image.SetPixel(0, 10, Color.Red);
@@ -5173,10 +5287,10 @@ internal static partial class Program
 
         var settings = Field<AppSettings>("_settings");
         var folder = Directory.CreateTempSubdirectory("SnipLite-output-");
-        var notifications = Toast.Notifications;
+        var notifications = Toast.Preferences;
         try
         {
-            Toast.Notifications = false;
+            Toast.Configure(new AppSettings { ShowToast = false });
             settings.SoundOnSave = false;
             settings.CloseCaptureAfterSave = false; // Keep editing after Ctrl+Shift+S to exercise retry via Enter.
             settings.AutoSave = true;
@@ -5207,7 +5321,7 @@ internal static partial class Program
         }
         finally
         {
-            Toast.Notifications = notifications;
+            Toast.Configure(notifications);
             folder.Delete(recursive: true);
         }
     }
@@ -5451,11 +5565,11 @@ internal static partial class Program
                 Check(restartedPlugin.Commands.Count == (official.Enabled ? 1 : 0), "plugin switch persists across restart");
             }
             manager.SetEnabled(official, true); Application.DoEvents();
-            form.SelectSubPage(0, 1);
+            form.SelectSubPage(1, 1);
             Check(Descendants(form).OfType<FluentToggle>().Count() == AnnotationBar.BuiltInButtons.Length + manager.Commands.Count, "individual built-in and enabled plugin toolbar switches");
-            foreach (var tab in new[] { 0, PreferencesForm.PluginsTab })
+            foreach (var tab in new[] { 1, PreferencesForm.PluginsTab })
             {
-                form.SelectSubPage(tab, tab == 0 ? 1 : 0);
+                form.SelectSubPage(tab, tab == 1 ? 1 : 0);
                 var controls = Descendants(form).ToArray(); var scale = form.DeviceDpi / 96f;
                 foreach (var size in new[] { new Size((int)(760 * scale), (int)(520 * scale)), new Size((int)(1160 * scale), (int)(800 * scale)) })
                 {
@@ -5466,7 +5580,7 @@ internal static partial class Program
                     Check(!tabs.Any(a => tabs.Any(b => a != b && a.Bounds.IntersectsWith(b.Bounds))), "plugin navigation does not overlap");
                     var scroller = form.Controls.OfType<Panel>().Single(panel => panel.AutoScroll);
                     Check(!scroller.HorizontalScroll.Visible, $"the preferences page reflows without horizontal scrolling ({tab}, {language.Code}, {scroller.ClientSize}, {scroller.DisplayRectangle}; {string.Join(", ", scroller.Controls.Cast<Control>().OrderByDescending(control => control.Right).Take(3).Select(control => $"{control.GetType().Name} {control.Bounds} {control.Text}"))})");
-                    if (tab == 0 && language.Code == "zh-CN")
+                    if (tab == 1 && language.Code == "zh-CN")
                     {
                         var preview = controls.OfType<ToolbarLayoutPreview>().Single();
                         var toolbar = (AnnotationBar)typeof(ToolbarLayoutPreview).GetField("_bar", flags)!.GetValue(preview)!;
@@ -5497,7 +5611,7 @@ internal static partial class Program
                     using var image = new Bitmap(form.Width, form.Height);
                     form.DrawToBitmap(image, new Rectangle(Point.Empty, form.Size));
                     image.Save(Path.Combine(directory, $"preferences-{tab}.png"));
-                    if (tab == 0)
+                    if (tab == 1)
                     {
                         var preview = Descendants(form).OfType<ToolbarLayoutPreview>().Single();
                         var annotationBar = (AnnotationBar)typeof(ToolbarLayoutPreview).GetField("_bar", flags)!.GetValue(preview)!;

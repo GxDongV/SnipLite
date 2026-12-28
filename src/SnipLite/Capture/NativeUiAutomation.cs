@@ -178,7 +178,7 @@ internal sealed class NativeUiAutomation : IDisposable
 
     // Transient shell surfaces disappear on activation. Read geometry in a
     // single provider request and never keep the live UIA elements on the form.
-    internal static Rectangle[] SnapshotElements(nint handle, Rectangle window, bool detectElements)
+    internal static Rectangle[] SnapshotElements(nint handle, Rectangle window)
     {
         if (!Slots.Wait(0)) return [];
         UIA.IUIAutomation2? automation = null;
@@ -198,8 +198,7 @@ internal sealed class NativeUiAutomation : IDisposable
             request.AddProperty(BoundsProperty);
             request.AddProperty(OffscreenProperty);
             filter = automation.ControlViewCondition;
-            var scope = detectElements ? UIA.TreeScope.TreeScope_Descendants : UIA.TreeScope.TreeScope_Children;
-            children = root.FindAllBuildCache(scope, filter, request);
+            children = root.FindAllBuildCache(UIA.TreeScope.TreeScope_Descendants, filter, request);
             var count = Math.Min(children?.Length ?? 0, NodeLimit);
             var areas = new HashSet<Rectangle>();
             for (var i = 0; i < count; i++)
@@ -226,6 +225,33 @@ internal sealed class NativeUiAutomation : IDisposable
             Release(children);
             Release(filter);
             Release(request);
+            Release(root);
+            Release(automation);
+            Slots.Release();
+        }
+    }
+
+    // Never send keystrokes or WM_CLOSE to the window under the pointer.
+    internal static void DismissPanel(ShellPanelSnapshot panel, CancellationToken token)
+    {
+        if (token.IsCancellationRequested || !panel.CanDismiss) return;
+        Slots.Wait(token);
+        UIA.IUIAutomation2? automation = null;
+        UIA.IUIAutomationElement? root = null;
+        UIA.IUIAutomationWindowPattern? pattern = null;
+        try
+        {
+            automation = (UIA.IUIAutomation2)new UIA.CUIAutomation8();
+            automation.ConnectionTimeout = automation.TransactionTimeout = QueryBudgetMs;
+            root = automation.ElementFromHandle(panel.Window);
+            const int windowPattern = 10009;
+            pattern = root?.GetCurrentPattern(windowPattern) as UIA.IUIAutomationWindowPattern;
+            if (!token.IsCancellationRequested && panel.CanDismiss) pattern?.Close();
+        }
+        catch (Exception ex) when (ex is COMException or InvalidCastException or ArgumentException) { }
+        finally
+        {
+            Release(pattern);
             Release(root);
             Release(automation);
             Slots.Release();

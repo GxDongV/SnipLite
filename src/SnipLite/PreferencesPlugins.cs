@@ -5,7 +5,7 @@ namespace SnipLite;
 internal sealed partial class PreferencesForm
 {
     private const int ToolbarPreviewH = 104;
-    private bool IsLayoutPage => _selected == 0 && _subPages[0] == 1;
+    private bool IsLayoutPage => _selected == InterfaceTab && _subPages[InterfaceTab] == 1;
 
     private void LayoutPage()
     {
@@ -35,7 +35,7 @@ internal sealed partial class PreferencesForm
         HintText("按左右方向键选择按钮，按 Ctrl+方向键移动按钮。");
         Value(nameof(_s.HiddenToolbarButtons));
         foreach (var (id, label) in AnnotationBar.BuiltInButtons)
-            ToolbarSwitch(preview, id, label);
+            ToolbarSwitch(preview, id, _s.Hints.Toolbar ? label : AnnotationBar.PlainToolLabel(id) ?? label);
         Section("插件功能按钮", () => { });
         if (buttons.Length == 0) HintText("启用插件后，可在这里控制插件按钮的显示。");
         foreach (var (id, label, icon) in buttons)
@@ -73,7 +73,7 @@ internal sealed partial class PreferencesForm
     private void PluginsPage()
     {
         if (_plugins is not { } plugins) { HintText("插件管理不可用。"); return; }
-        HintText("导入或下载插件包后手动启用。插件开关控制功能，常规 → 布局控制工具栏按钮。");
+        HintText("导入或下载插件包后手动启用。可在「界面 → 工具栏」设置按钮是否显示。");
         var import = new FluentButton(); StyleButton(import, "导入插件…");
         import.Click += (_, _) =>
         {

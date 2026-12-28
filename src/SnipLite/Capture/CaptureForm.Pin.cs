@@ -47,13 +47,22 @@ internal sealed partial class CaptureForm
         ZoomImageViewport.DrawVisible(graphics, _pinSource!, preview, preview);
 
         var menu = SnipMenu.Create(_settings.CreateInterfaceFont());
-        menu.Items.Add(SnipMenu.Item(UiText.T("更新原贴图（Ctrl+T）"), () => TryPinSelection(), iconId: "pin"));
+        var update = SnipMenu.Item(UiText.T("更新原贴图"), () => TryPinSelection(), iconId: "pin");
+        menu.Items.Add(update);
         menu.Items.Add(SnipMenu.Item(UiText.T("另贴一张"), () =>
         {
             CommitText();
             FinishSelection(Crop, CaptureAction.Pin, exit: false, createNewPin: true);
         }, iconId: "pin"));
-        menu.Items.Add(SnipMenu.Item(UiText.T("取消"), Cancel, "Esc", iconId: "close"));
+        var cancel = SnipMenu.Item(UiText.T("取消"), Cancel, iconId: "close");
+        menu.Items.Add(cancel);
+        void ApplyMenuHints()
+        {
+            update.Text = UiText.T(_settings.Hints.Pin ? "更新原贴图（Ctrl+T）" : "更新原贴图");
+            cancel.ShortcutKeyDisplayString = _settings.Hints.Pin ? "Esc" : "";
+        }
+        ApplyMenuHints();
+        menu.Opening += (_, _) => ApplyMenuHints();
         ContextMenuStrip = menu;
     }
 

@@ -40,8 +40,17 @@ internal sealed partial class AppSettings
     /// <summary>Theme colour for the annotation bar: active band, border, selection ring.</summary>
     public int AccentArgb { get; set; } = AnnotationBar.DefaultAccent.ToArgb();
 
-    /// <summary>Show the small result toast after a capture (Snipaste "显示通知").</summary>
+    /// <summary>Master switch for transient notifications, independent of key hints.</summary>
     public bool ShowToast { get; set; } = true;
+    public bool CopyToast { get; set; } = true;
+    public bool ColorToast { get; set; } = true;
+    public bool SaveAsToast { get; set; } = true;
+    public bool QuickSaveToast { get; set; } = true;
+    public bool PinToast { get; set; } = true;
+    public bool RecognitionToast { get; set; } = true;
+    public bool ConfigurationToast { get; set; } = true;
+    public bool ErrorToast { get; set; } = true;
+    public bool HotkeyConflictToast { get; set; } = true;
 
     /// <summary>Mirror of the HKCU Run entry; applied by <see cref="Startup"/>.</summary>
     public bool StartWithWindows { get; set; }

@@ -123,7 +123,7 @@ internal sealed class TrayContext : ApplicationContext
                 if (message.Value == "none") break;
                 if (TrayCommand.ClickActions(_settings, _plugins).Any(action => action.Id == message.Value))
                     RunCommand(message.Value!);
-                else Toast.Show(UiText.T("托盘操作不可用，请在首选项中重新选择。"));
+                else Toast.Error(UiText.T("托盘操作不可用，请在首选项中重新选择。"));
                 break;
             case "menu":
                 EnsureHistory();
@@ -302,7 +302,7 @@ internal sealed class TrayContext : ApplicationContext
     private void ApplySettings(bool notifyCore)
     {
         Localization.LanguageService.Configure(_settings.DisplayLanguage);
-        Toast.Notifications = _settings.ShowToast; AppLog.Level = _settings.LogLevel;
+        Toast.Configure(_settings); AppLog.Level = _settings.LogLevel;
         if (notifyCore) _link.Send(new("settings"));
         // Build only on opening, using the latest settings, language and plugin commands.
         if (_menu is { } oldMenu)
@@ -313,7 +313,8 @@ internal sealed class TrayContext : ApplicationContext
         _history.Trim(_settings.HistoryImageLimit);
         PinForm.TrimHistory(_settings.PinHistoryLimit);
         _pluginHost.RefreshImageButtons(_plugins);
-        PinForm.ApplySettingsToAll(); _overlay?.Invalidate(); ApplyHotkeys();
+        _pluginHost.RefreshShortcutHints();
+        PinForm.ApplySettingsToAll(); _overlay?.RefreshInterfaceHints(); ApplyHotkeys();
     }
 
     private void SetHotkeyEditing(bool editing)
@@ -341,6 +342,7 @@ internal sealed class TrayContext : ApplicationContext
 
     internal static string TrayTip(AppSettings settings)
     {
+        if (!settings.Hints.Tray) return $"SnipLite {AppInfo.Version}";
         // Use the resource ID directly so the resident process can skip the source catalog.
         var tip = string.Format(Localization.LanguageService.Get("ui.3c19968ace8a"), AppInfo.Version,
             HotkeyDefinitions.Format(settings.CaptureHotkey), HotkeyDefinitions.Format(settings.PinHotkey));
@@ -469,7 +471,8 @@ internal sealed class TrayContext : ApplicationContext
             }
             else RecordCapture(result.Image, result.Bounds, encoded);
             _prefs?.RefreshCaptureHistory();
-            if (copied || result.Action == CaptureAction.QuickSave && _settings.QuickSaveToast) Toast.Show(message);
+            if (copied) Toast.Show(ToastKind.Copy, message);
+            else if (result.Action == CaptureAction.QuickSave) Toast.Show(ToastKind.QuickSave, message);
             return true;
         }
         finally { if (ownsImage) result.Image.Dispose(); }
@@ -506,7 +509,7 @@ internal sealed class TrayContext : ApplicationContext
             }
             if (PinForm.RestoreLast(_settings, _pluginHost)) return;
             if (PinForm.ActivateExisting()) return;
-            Toast.Show(UiText.T("剪贴板中没有可贴出的内容，也没有可恢复的贴图"));
+            Toast.Show(ToastKind.Pin, UiText.T("剪贴板中没有可贴出的内容，也没有可恢复的贴图"));
         }
         catch (Exception ex) { AppLog.Write("贴图失败", ex); Toast.Error(UiText.T("贴图失败：") + ex.Message); }
     }

@@ -60,7 +60,7 @@ internal sealed partial class CaptureForm
         if (ocr) _bar.TextMarker.Cancel();
         _bar.OcrCopyVisible = false;
         _bar.ResultCopied = false;
-        _bar.SetStatus(() => ocr ? UiText.T("正在识别文字…  Esc 返回标注") : UiText.T("正在识别二维码 / 条码…  Esc 取消"));
+        _bar.SetStatus(() => _settings.Hints.Recognizing(ocr));
         UpdateCursor();
         Invalidate();
         try
@@ -74,9 +74,7 @@ internal sealed partial class CaptureForm
                 _recognitionBusy = false;
                 _ocrDocument = document.MapTo(image.Size, crop.Size);
                 _bar.OcrCopyVisible = document.Characters.Count > 0;
-                _bar.SetStatus(() => document.Characters.Count == 0
-                    ? UiText.T("未识别到文字，按 Esc 返回后调整选区")
-                    : UiText.T("拖动选字 · Ctrl+A 全选 · Ctrl+C 复制 · Esc 返回编辑"));
+                _bar.SetStatus(() => _settings.Hints.TextSelection(_bar.OcrCopyVisible));
                 if (_bar.OcrCopyVisible && CompleteOcr(_ocrCompletion, document.Text,
                     () => CopyOcrText(allIfUnselected: true))) Cancel();
             }
@@ -168,7 +166,7 @@ internal sealed partial class CaptureForm
         var text = copyAll ? _ocrDocument?.Text ?? "" : _ocrDocument?.GetText(_ocrAnchor, _ocrEnd) ?? "";
         if (text.Length == 0)
         {
-            _bar.SetStatus(() => UiText.T("请先拖动选择文字，或按 Ctrl+A 全选"));
+            _bar.SetStatus(() => UiText.T(_settings.Hints.Recognition ? "请先拖动选择文字，或按 Ctrl+A 全选" : "拖动选字"));
         }
         else
         {
@@ -178,8 +176,7 @@ internal sealed partial class CaptureForm
                 _bar.ResultCopied = true;
                 var fullRange = copyAll || Math.Min(_ocrAnchor, _ocrEnd) == 0
                     && Math.Max(_ocrAnchor, _ocrEnd) == _ocrDocument!.Characters.Count - 1;
-                _bar.SetStatus(() => fullRange ? UiText.T("已复制全部文字 · Esc 返回标注")
-                    : UiText.T("已复制选中文字，可继续划词 · Esc 返回标注"));
+                _bar.SetStatus(() => _settings.Hints.TextCopied(fullRange));
             }
             catch { _bar.SetStatus(() => UiText.T("复制失败，请重试")); }
         }

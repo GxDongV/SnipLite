@@ -64,6 +64,10 @@ Choose from eight interface languages in Preferences → General → Display lan
 
 If a hotkey is in use, select **Open settings** in the notification or go to **Preferences → Control → Global hotkeys**. Look for the exclamation mark next to the affected keys. Select **Change** to assign a different combination, or close the other app and select **Check again**. Other available hotkeys and the tray menu remain usable.
 
+Go to **Preferences → Appearance → Shortcut hints** to hide all shortcut hints or just the capture hint bar or magnifier instructions. Turning hints back on restores your previous choices. Shortcuts and notifications have separate settings.
+
+Under **Preferences → Appearance → Notifications**, turn off all pop-ups or mute individual categories. For example, you can hide successful copy and save messages while keeping errors and hotkey warnings. Your choices are remembered when notifications are off. Conflicts remain visible under **Control → Global hotkeys**.
+
 ### Transfer settings between PCs
 
 On the first PC, choose **Preferences → General → Configuration and logs → Export settings**. Copy the JSON file to the other PC, choose **Import settings** and confirm. A complete `settings.json` from an earlier version also works. Settings take effect immediately. **Change location** moves the current settings file.
@@ -92,7 +96,7 @@ Right-click a pin and choose **Copy all text** below **Copy image**. The default
 
 Drag any edge or corner to resize a pin proportionally. Click the pen to annotate or crop the pin while continuing to use other windows. With no tool selected, drag the image to move it with its toolbar. Drag the handle on the left of the toolbar to move it separately. Click the check mark next to Copy or press `Enter` or `Ctrl+T` to update the original pin in place.
 
-Under Preferences → General → Layout → Use in other tools, choose which image processing and export commands appear in both the pin editor and the image viewer. These switches are off by default and independent of the F1 toolbar. Scrolling capture stays on the capture toolbar.
+Under Preferences → Appearance → Toolbar → Use in other tools, choose which image processing and export commands appear in both the pin editor and the image viewer. These switches are off by default and independent of the F1 toolbar. Scrolling capture stays on the capture toolbar.
 
 ### Find a previous capture
 

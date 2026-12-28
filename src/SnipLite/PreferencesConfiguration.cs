@@ -25,7 +25,7 @@ internal sealed partial class PreferencesForm
             if (!importing)
             {
                 await _s.ExportConfigurationAsync(dialog.FileName, AppSettings.FilePath, lifetime.Token);
-                if (!lifetime.IsCancellationRequested) Toast.Show(UiText.T("已导出"));
+                if (!lifetime.IsCancellationRequested) Toast.Show(ToastKind.Configuration, UiText.T("已导出"));
                 return;
             }
 
@@ -35,7 +35,7 @@ internal sealed partial class PreferencesForm
                 dialog.Title, MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
                 != DialogResult.OK || lifetime.IsCancellationRequested) return;
             ApplyImportedSettings(incoming, AppSettings.FilePath);
-            Toast.Show(UiText.T("配置已导入"));
+            Toast.Show(ToastKind.Configuration, UiText.T("配置已导入"));
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception ex)

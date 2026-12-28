@@ -109,6 +109,7 @@ internal sealed partial class PluginImagePreview : FluentWindow
             }
         }
         BuildCommands();
+        UpdateShortcutHints();
 
         _cropScroll.Tick += (_, _) => ScrollCrop();
         _cropPanel.Changed += _viewport.Invalidate;
@@ -159,12 +160,18 @@ internal sealed partial class PluginImagePreview : FluentWindow
                         item.Dispose();
                     }
                     BuildCommands();
+                    UpdateShortcutHints();
                     RefreshEditor();
                 }
                 finally { _tools.ResumeLayout(); }
             }
             desktop.ImageButtonsChanged += RefreshCommands;
-            Disposed += (_, _) => desktop.ImageButtonsChanged -= RefreshCommands;
+            desktop.ShortcutHintsChanged += UpdateShortcutHints;
+            Disposed += (_, _) =>
+            {
+                desktop.ImageButtonsChanged -= RefreshCommands;
+                desktop.ShortcutHintsChanged -= UpdateShortcutHints;
+            };
         }
     }
 
@@ -315,6 +322,37 @@ internal sealed partial class PluginImagePreview : FluentWindow
         UpdateDocument();
     }
 
+    private void UpdateShortcutHints()
+    {
+        var hints = _settings.Hints;
+        foreach (var button in _tools.Items.OfType<PreviewButton>())
+        {
+            var label = button.Name switch
+            {
+                "copy" => "复制", "save" => "另存为…", "actual" => "原始大小",
+                _ => AnnotationBar.PlainToolLabel(button.Name)
+            };
+            if (label != null) button.Text = button.ToolTipText = hints.Toolbar ? button.AccessibleName : UiText.T(label);
+        }
+        _cropPanel.UpdateShortcutHints(hints.Toolbar);
+        _toolbar.ShowRecognitionHints = hints.Recognition;
+        _toolbar.ShowToolbarHints = hints.Toolbar;
+        _translation?.Panel.UpdateShortcutHints(hints.Recognition);
+        UpdateRecognitionTips();
+        _toolbar.RefreshBar();
+    }
+
+    private void UpdateRecognitionTips()
+    {
+        var keys = _settings.Hints.Toolbar;
+        var translation = _tools.Items["translate"]!;
+        translation.AccessibleName = UiText.T(Bar.TranslationMode ? "关闭截图翻译（Esc）" : "图片翻译");
+        translation.ToolTipText = Bar.TranslationMode && !keys ? UiText.T("关闭截图翻译") : translation.AccessibleName;
+        var ocr = _tools.Items["ocr"]!;
+        ocr.AccessibleName = AnnotationBar.Hint("ocr", Bar.OcrMode);
+        ocr.ToolTipText = keys ? ocr.AccessibleName : AnnotationBar.Hint("ocr", Bar.OcrMode, false);
+    }
+
     private void RefreshEditor()
     {
         Bar.CanUndo = _undo.Count > 0;
@@ -324,10 +362,7 @@ internal sealed partial class PluginImagePreview : FluentWindow
         _tools.Items["redo"]!.Enabled = Bar.CanRedo;
         foreach (var button in _tools.Items.OfType<PreviewButton>())
             button.Checked = button.Name == "crop" ? _cropPanel.Visible : Bar.ItemSelected(button.Name!);
-        var translation = _tools.Items["translate"]!;
-        translation.AccessibleName = translation.ToolTipText = UiText.T(Bar.TranslationMode ? "关闭截图翻译（Esc）" : "图片翻译");
-        var ocr = _tools.Items["ocr"]!;
-        ocr.AccessibleName = ocr.ToolTipText = AnnotationBar.Hint("ocr", Bar.OcrMode);
+        UpdateRecognitionTips();
         _toolbar.RefreshBar();
         _viewport.Invalidate();
     }

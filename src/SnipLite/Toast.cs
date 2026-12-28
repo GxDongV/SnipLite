@@ -2,6 +2,8 @@ using System.Drawing.Drawing2D;
 
 namespace SnipLite;
 
+internal enum ToastKind { Copy, Color, SaveAs, QuickSave, Pin, Recognition, Configuration, Error, HotkeyConflict }
+
 /// <summary>Small non-activating status card anchored to the active screen.</summary>
 internal sealed class Toast : Form
 {
@@ -11,11 +13,33 @@ internal sealed class Toast : Form
     private readonly bool _error;
     private readonly Action? _openSettings;
 
-    public static bool Notifications { get; set; } = true;
+    private readonly ToastKind _kind;
+    internal static AppSettings? Preferences { get; private set; }
 
-    private Toast(string text, int milliseconds, bool error, Action? openSettings = null)
+    internal static void Configure(AppSettings? settings)
     {
-        _error = error;
+        Preferences = settings;
+        if (_current is { } current && !Allows(current._kind)) current.Close();
+    }
+
+    internal static bool Allows(ToastKind kind) => Preferences is not { } s || s.ShowToast && (kind switch
+    {
+        ToastKind.Copy => s.CopyToast,
+        ToastKind.Color => s.ColorToast,
+        ToastKind.SaveAs => s.SaveAsToast,
+        ToastKind.QuickSave => s.QuickSaveToast,
+        ToastKind.Pin => s.PinToast,
+        ToastKind.Recognition => s.RecognitionToast,
+        ToastKind.Configuration => s.ConfigurationToast,
+        ToastKind.Error => s.ErrorToast,
+        ToastKind.HotkeyConflict => s.HotkeyConflictToast,
+        _ => false
+    });
+
+    private Toast(ToastKind kind, string text, int milliseconds, Action? openSettings = null)
+    {
+        _kind = kind;
+        _error = kind is ToastKind.Error or ToastKind.HotkeyConflict;
         _openSettings = openSettings;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
@@ -166,33 +190,23 @@ internal sealed class Toast : Form
         base.OnFormClosed(e);
     }
 
-    public static void Show(string text, int milliseconds = 2200)
+    public static void Show(ToastKind kind, string text)
     {
-        if (!Notifications) return;
-        ShowCore(text, milliseconds, error: false);
+        if (!Allows(kind)) return;
+        _current?.Close();
+        _current = new Toast(kind, text, kind == ToastKind.Error ? 4000 : 2200);
+        _current.Show();
     }
 
-    public static void Error(string text)
-    {
-        if (!Notifications) return;
-        ShowCore(text, 4000, error: true);
-    }
+    public static void Error(string text) => Show(ToastKind.Error, text);
 
     internal static Toast? HotkeyWarning(string text, Action openSettings)
     {
-        if (!Notifications) return null;
+        if (!Allows(ToastKind.HotkeyConflict)) return null;
         if (_current is { _openSettings: not null } current && current._label.Text == text) return current;
         _current?.Close();
-        _current = new Toast(text, 12000, true, openSettings);
+        _current = new Toast(ToastKind.HotkeyConflict, text, 12000, openSettings);
         _current.Show();
         return _current;
-    }
-
-    private static void ShowCore(string text, int milliseconds, bool error)
-    {
-        _current?.Close();
-        var toast = new Toast(text, milliseconds, error);
-        _current = toast;
-        toast.Show();
     }
 }

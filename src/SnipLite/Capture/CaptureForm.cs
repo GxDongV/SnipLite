@@ -33,8 +33,9 @@ internal sealed partial class CaptureForm : Form
     private readonly Rectangle _virtual;
     private readonly Rectangle _initialSizeViewport;
     private readonly Bitmap _screenshot;
-    private readonly StartMenuSnapshot? _startMenu;
-    private bool _dismissingStartMenu;
+    private readonly ShellPanelSnapshot? _shellPanel;
+    private bool _activatingOverPanel;
+    private CancellationTokenSource? _panelDismissal;
     private readonly SnipCompletion _snipCompletion;
     private readonly bool _ocrCapture;
     private readonly bool _translationCapture;
@@ -147,6 +148,7 @@ internal sealed partial class CaptureForm : Form
     private float _optionsProgress = 1;
     private readonly ToolTip _toolTip = new() { InitialDelay = 400, ReshowDelay = 100 };
     private string _hoverHint = "";
+    private Rectangle _shortcutHintBounds;
     private MagnifierFrame? _magnifierFrame;
     private Point? _magnifierPresentedPoint;
     private bool _magnifierFramePending;
@@ -188,11 +190,11 @@ internal sealed partial class CaptureForm : Form
         if (pinSource == null)
         {
             // Plugin pickers return coordinates for a later live capture.
-            // Dismissing the launcher would change the content they receive.
+            // Dismissing a shell panel would change the content they receive.
             if (!_pluginRegionOnly)
-                _startMenu = StartMenuSnapshot.TryCreate(settings.DetectWindows && preset == null,
+                _shellPanel = ShellPanelSnapshot.TryCreate(settings.DetectWindows && preset == null,
                     settings.DetectElements && preset == null);
-            if (settings.DetectWindows || settings.DetectElements) _targets = new DesktopTargets(_startMenu);
+            if (settings.DetectWindows || settings.DetectElements) _targets = new DesktopTargets(_shellPanel);
         }
         if (pinSource == null && settings.DetectElements)
         {
@@ -242,11 +244,13 @@ internal sealed partial class CaptureForm : Form
         base.Dispose(disposing);
     }
 
-    private void RefreshInterfaceLanguage()
+    internal void RefreshInterfaceHints()
     {
-        if (IsDisposed) return;
-        _hoverHint = "";
+        if (IsDisposed || _finished) return;
         _toolTip.Hide(this);
+        UpdateShortcutHint();
+        UpdateHint();
+        QueueMagnifierFrame();
         Invalidate();
     }
 
@@ -258,7 +262,7 @@ internal sealed partial class CaptureForm : Form
 
     protected override void OnShown(EventArgs e)
     {
-        Localization.LanguageService.Changed += RefreshInterfaceLanguage;
+        Localization.LanguageService.Changed += RefreshInterfaceHints;
 
         Win32.SetWindowPos(Handle, Win32.HWND_TOPMOST,
             _virtual.X, _virtual.Y, _virtual.Width, _virtual.Height,
@@ -277,7 +281,7 @@ internal sealed partial class CaptureForm : Form
             _keyboardHook = new CaptureKeyboardHook(Handle, _settings);
 
         Activate();
-        if (_startMenu != null) _ = ActivateOverStartMenuAsync(_startMenu);
+        if (_shellPanel != null) _ = ActivateOverPanelAsync(_shellPanel);
         _cursor = CursorToLocal();
         if (_pinSource == null && _settings.ShowCrosshair) _crosshair = new CaptureCrosshair(this, _virtual, _settings.Accent);
         UpdateCursor();
@@ -299,44 +303,46 @@ internal sealed partial class CaptureForm : Form
         base.OnShown(e);
     }
 
-    private async Task ActivateOverStartMenuAsync(StartMenuSnapshot menu)
+    private async Task ActivateOverPanelAsync(ShellPanelSnapshot panel)
     {
         bool CanActivate() => !_finished && !IsDisposed && Visible && !IsPickingRegion && !_cancelOnRightRelease
             && (!_hasSelection || _preset != null) && !_sizeEditorOpen && !_colorPickerOpen && !_saveDialogOpen;
 
         await Task.Yield();
-        await menu.PrepareAsync();
+        await panel.PrepareAsync();
         if (!CanActivate()) return;
         UpdateTarget();
-        if (menu.StillForeground && CanActivate())
+        if (panel.StillForeground && CanActivate())
         {
-            _dismissingStartMenu = true;
+            _activatingOverPanel = true;
             try
             {
-                if (!Win32.SetForegroundWindow(Handle) && menu.StillForeground && CanActivate())
-                {
-                    // SC_TASKLIST toggles Start. Send it to our own window only
-                    // while the launcher captured above is still visible and active.
-                    const int wmSysCommand = 0x0112, scTaskList = 0xF130;
-                    var command = Message.Create(Handle, wmSysCommand, scTaskList, 0);
-                    DefWndProc(ref command);
-                }
-                // Explorer can temporarily activate the previous SnipLite
-                // window. Finish the handoff once, outside the shell callback.
-                for (var attempt = 0; attempt < 4; attempt++)
+                using var timeout = _panelDismissal = new CancellationTokenSource(200);
+                try { await panel.ActivateAsync(Handle, timeout.Token); }
+                catch (OperationCanceledException) when (timeout.IsCancellationRequested) { }
+                finally { _panelDismissal = null; }
+                // Windows may briefly report our HWND midway through closing a
+                // flyout, then reactivate its previous owner on the next frame.
+                var stable = 0;
+                for (var attempt = 0; attempt < 10; attempt++)
                 {
                     await Task.Delay(40);
                     if (!CanActivate()) return;
                     var foreground = Win32.GetForegroundWindow();
-                    if (foreground == Handle) break;
-                    if (menu.StillForeground) continue;
+                    if (foreground == Handle)
+                    {
+                        if (++stable == 2) break;
+                        continue;
+                    }
+                    stable = 0;
+                    if (foreground == 0 || panel.StillForeground) continue;
                     if (!ContainsFocus && Control.FromHandle(foreground) is not Form) break;
                     if (Win32.SetForegroundWindow(Handle)) break;
                 }
             }
             finally
             {
-                _dismissingStartMenu = false;
+                _activatingOverPanel = false;
                 if (CanActivate() && !ContainsFocus) CheckDeactivation();
             }
         }
@@ -353,8 +359,9 @@ internal sealed partial class CaptureForm : Form
     {
         if (_resourcesReleased) return;
         _resourcesReleased = true;
+        _panelDismissal?.Cancel();
         _finished = true;
-        Localization.LanguageService.Changed -= RefreshInterfaceLanguage;
+        Localization.LanguageService.Changed -= RefreshInterfaceHints;
         _recognitionVersion++;
         CancelRecognition();
         _bar.TextMarker.Clear();
@@ -584,15 +591,12 @@ internal sealed partial class CaptureForm : Form
             }
             if (!opening.IsEmpty)
                 DrawRegionOutline(g, opening);
-            if (_settings.CaptureShortcutHints)
+            if (!_shortcutHintBounds.IsEmpty && dirty.IntersectsWith(_shortcutHintBounds))
             {
-                var box = new Rectangle((int)(20 * Ui), _virtual.Height - (int)(42 * Ui), (int)(600 * Ui), (int)(28 * Ui));
-                if (dirty.IntersectsWith(box))
-                {
-                    var hint = UiText.T("拖动框选 / 单击窗口 · 右键取消 · Alt 放大镜");
-                    FluentDrawing.Surface(g, box, 6 * Ui, AppTheme.Current.Card);
-                    TextRenderer.DrawText(g, hint, Font, box, AppTheme.Current.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-                }
+                var hint = UiText.T("拖动框选 / 单击窗口 · 右键取消 · Alt 放大镜");
+                FluentDrawing.Surface(g, _shortcutHintBounds, 6 * Ui, AppTheme.Current.Card);
+                TextRenderer.DrawText(g, hint, Font, _shortcutHintBounds, AppTheme.Current.Text,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
             }
         }
 
@@ -843,6 +847,7 @@ internal sealed partial class CaptureForm : Form
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
+        _panelDismissal?.Cancel();
         _bar.NumberEditor?.Finish();
         FocusToolbarItem(null);
         if (e.Button == MouseButtons.Right)
@@ -1279,6 +1284,7 @@ internal sealed partial class CaptureForm : Form
                 return;
             }
         }
+        UpdateShortcutHint();
         UpdateCrosshair();
         QueueMagnifierFrame();
         Invalidate();
@@ -1370,6 +1376,7 @@ internal sealed partial class CaptureForm : Form
         _hasSelection = !_selection.IsEmpty;
         ResetHoverPreview();
         Capture = false;
+        UpdateShortcutHint();
         UpdateCrosshair();
         QueueMagnifierFrame();
         Invalidate();
@@ -1439,7 +1446,7 @@ internal sealed partial class CaptureForm : Form
         if (_ime is null && keyData != Keys.None && HotkeyDefinitions.WithWindowsKey(keyData) == _settings.CopyCoordinatesHotkey)
         {
             _cursor = CursorToLocal();
-            try { Clipboard.SetText(CoordinateText()); Toast.Show(UiText.T("坐标已复制")); }
+            try { Clipboard.SetText(CoordinateText()); Toast.Show(ToastKind.Color, UiText.T("坐标已复制")); }
             catch (Exception ex) { Toast.Error(UiText.T("复制失败：") + ex.Message); }
             return true;
         }
@@ -1587,7 +1594,7 @@ internal sealed partial class CaptureForm : Form
                 point -= (Size)_pinFrame.Location;
             }
             var color = _screenshot.GetPixel(point.X, point.Y);
-            try { Clipboard.SetText(ColorValue(color)); Toast.Show(UiText.T("颜色已复制：") + ColorValue(color)); }
+            try { Clipboard.SetText(ColorValue(color)); Toast.Show(ToastKind.Color, UiText.T("颜色已复制：") + ColorValue(color)); }
             catch { Toast.Error(UiText.T("复制颜色失败，请重试")); }
             return true;
         }
@@ -2444,7 +2451,7 @@ internal sealed partial class CaptureForm : Form
     {
         _crosshair?.Hide();
         base.OnDeactivate(e);
-        if (!_dismissingStartMenu) CheckDeactivation();
+        if (!_activatingOverPanel) CheckDeactivation();
     }
     private void CheckDeactivation()
     {
@@ -2493,21 +2500,23 @@ internal sealed partial class CaptureForm : Form
 
     private void UpdateHint()
     {
-        var hint = AnnotationBar.Hint(ToolbarHitTest(_cursor), _ocrMode);
+        var item = ToolbarHitTest(_cursor);
+        var keys = _settings.Hints.Toolbar;
+        var hint = AnnotationBar.Hint(item, _ocrMode, keys);
         if (OverToolbarHandle(_cursor)) hint = UiText.T("拖动截图工具栏");
         if (SelectionSizeHit(_cursor)) hint = UiText.T("自定义截屏区域");
-        var plugin = PluginButtons.FirstOrDefault(p => p.Id == ToolbarHitTest(_cursor));
+        var plugin = PluginButtons.FirstOrDefault(p => p.Id == item);
         if (plugin.Id is not null) hint = plugin.Title;
-        if (ToolbarHitTest(_cursor) == "pin")
+        if (keys && item == "pin")
         {
             var binding = HotkeyDefinitions.Format(_settings.PinHotkey);
             hint = _settings.PinHotkey is Keys.None or (Keys.Control | Keys.T) ? UiText.T("贴图（Ctrl+T）") : Localization.LanguageService.Format("贴图（{0} / Ctrl+T）", binding);
         }
-        if (_pinSource != null && ToolbarHitTest(_cursor) == "pin") hint = UiText.T("更新原贴图（Ctrl+T）");
-        if (ToolbarHitTest(_cursor) is { } action && _bar.EnterActionLabel(action) is { } enterLabel)
-            hint = $"{enterLabel} · Enter";
-        if (TranslationVisible && ToolbarHitTest(_cursor) == "translate") hint = UiText.T("关闭截图翻译（Esc）");
-        if (_barVisible && _qrText is not null && _bar.MessageBounds.Contains(_cursor) && ToolbarHitTest(_cursor) != "resultcopy") hint = _qrText;
+        if (_pinSource != null && item == "pin") hint = UiText.T(keys ? "更新原贴图（Ctrl+T）" : "更新原贴图");
+        if (item != null && _bar.EnterActionLabel(item) is { } enterLabel)
+            hint = keys ? $"{enterLabel} · Enter" : enterLabel;
+        if (TranslationVisible && item == "translate") hint = UiText.T(keys ? "关闭截图翻译（Esc）" : "关闭截图翻译");
+        if (_barVisible && _qrText is not null && _bar.MessageBounds.Contains(_cursor) && item != "resultcopy") hint = _qrText;
         if (_hoverHint == hint) return;
         _hoverHint = hint;
         _toolTip.SetToolTip(this, hint);
@@ -2613,7 +2622,38 @@ internal sealed partial class CaptureForm : Form
         Invalidate(Rectangle.Intersect(region, new Rectangle(Point.Empty, _virtual.Size)));
     }
 
-    /// <summary>Before a selection exists only the two crosshair lines move.</summary>
+    internal static Rectangle ShortcutHintBounds(Rectangle screen, float scale, Point pointer, Rectangle previous)
+    {
+        int Px(int value) => (int)Math.Round(value * scale);
+        var margin = Px(20);
+        var width = Math.Min(Px(600), screen.Width - 2 * margin);
+        if (width <= 0 || screen.Height < Px(42)) return Rectangle.Empty;
+        var left = new Rectangle(screen.Left + margin, screen.Bottom - Px(42), width, Px(28));
+
+        // Always test the home position. A wider return zone prevents flicker at the edge.
+        var gap = Px(previous.IsEmpty || previous == left ? 24 : 40);
+        if (!screen.Contains(pointer) || !Rectangle.Inflate(left, gap, gap).Contains(pointer)) return left;
+
+        var right = new Rectangle(screen.Right - margin - width, left.Y, width, left.Height);
+        // On narrow displays the two bottom positions can overlap under the pointer.
+        var clearance = Px(!previous.IsEmpty && previous.Y != left.Y ? 40 : 24);
+        if (Rectangle.Inflate(right, clearance, clearance).Contains(pointer))
+            right.Y = screen.Top + Px(14);
+        return right;
+    }
+
+    private void UpdateShortcutHint()
+    {
+        var old = _shortcutHintBounds;
+        var next = _settings.Hints.Capture && _pinSource == null && !HasVisibleSelection
+            ? ShortcutHintBounds(_initialSizeViewport, Ui, _cursor, old)
+            : Rectangle.Empty;
+        if (old == next) return;
+        _shortcutHintBounds = next;
+        if (!old.IsEmpty) Invalidate(BadgePaintBounds(old));
+        if (!next.IsEmpty) Invalidate(BadgePaintBounds(next));
+    }
+
     private void RepaintCrosshair(Point previous)
     {
         if (!_settings.ShowCrosshair || _crosshair is not null) return;
@@ -2638,6 +2678,7 @@ internal sealed partial class CaptureForm : Form
 
     private void UpdateCursor()
     {
+        UpdateShortcutHint();
         UpdateCrosshair();
         if (_toolbarDrag is not null || OverToolbarHandle(_cursor)) { Cursor = Cursors.SizeAll; return; }
         if (SelectionSizeHit(_cursor)) { Cursor = Cursors.Hand; return; }
@@ -2717,7 +2758,7 @@ internal sealed partial class CaptureForm : Form
 
         var sample = _screenshot.GetPixel(point.X, point.Y);
         var info = $"{CoordinateText(point)}\n{ColorValue(sample)}";
-        if (_settings.MagnifierHints)
+        if (_settings.Hints.Magnifier)
         {
             info += UiText.T("\nC 复制颜色 · Shift 切换 RGB / HEX");
             if (_settings.CopyCoordinatesHotkey != Keys.None)

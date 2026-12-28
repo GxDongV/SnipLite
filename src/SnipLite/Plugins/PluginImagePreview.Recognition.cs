@@ -17,6 +17,7 @@ internal sealed partial class PluginImagePreview
             _translation = new ImageTranslation(_settings, DeviceDpi / 96f, Bar.Typography,
                 _viewport.Invalidate, TranslateImageAsync, _translationProvider);
             _translation.Panel.DockInPreview(() => EditCommand("close"));
+            _translation.Panel.UpdateShortcutHints(_settings.Hints.Recognition);
             _translation.Panel.ComparisonArea = () => Rectangle.Intersect(_viewport.Bounds,
                 new Rectangle(_viewport.Left + _viewport.ImageBounds.Left, _viewport.Top + _viewport.ImageBounds.Top,
                     _viewport.ImageBounds.Width, _viewport.ImageBounds.Height));
@@ -85,7 +86,7 @@ internal sealed partial class PluginImagePreview
         using var cancellation = new CancellationTokenSource();
         _recognition = cancellation;
         Bar.OcrMode = ocr;
-        Bar.Status = UiText.T(ocr ? "正在识别文字…  Esc 返回标注" : "正在识别二维码 / 条码…  Esc 取消");
+        Bar.SetStatus(() => _settings.Hints.Recognizing(ocr));
         RefreshEditor();
         try
         {
@@ -96,7 +97,7 @@ internal sealed partial class PluginImagePreview
                 if (IsDisposed || cancellation.IsCancellationRequested) return;
                 _document = document;
                 Bar.OcrCopyVisible = document.Characters.Count > 0;
-                Bar.Status = UiText.T(Bar.OcrCopyVisible ? "拖动选字 · Ctrl+A 全选 · Ctrl+C 复制 · Esc 返回编辑" : "未识别到文字，按 Esc 返回后调整选区");
+                Bar.SetStatus(() => _settings.Hints.TextSelection(Bar.OcrCopyVisible));
             }
             else
             {

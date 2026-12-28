@@ -161,6 +161,16 @@ internal static partial class Program
             split.DropDownItems["custom"]!.PerformClick();
             Check(last == "custom", "secondary command dispatch");
         }
+        s.TrayShortcutHints = false;
+        using (var menu = Show("no-hints"))
+        {
+            var rows = menu.Items.OfType<ToolStripMenuItem>();
+            Check(rows.Concat(rows.SelectMany(r => r.DropDownItems.OfType<ToolStripMenuItem>()))
+                .All(i => string.IsNullOrEmpty(i.ShortcutKeyDisplayString)), "no key labels on tray commands or submenus");
+            Check(TrayContext.TrayTip(s) == $"SnipLite {AppInfo.Version}" && s.Hints.Pin && s.CaptureHotkey == Keys.F1,
+                "tray hover keeps name and version without changing bindings or pin preferences");
+        }
+        s.TrayShortcutHints = true;
         s.TrayMenuVisibility = new() { ["example/test"] = true, ["capture"] = false, ["translate"] = true,
             ["help"] = false, ["exit"] = false, ["restart"] = false, ["plugins"] = false };
         using (AppTheme.Override(true))
@@ -207,7 +217,7 @@ internal static partial class Program
         s.InterfaceFontSize = AppSettings.DefaultInterfaceFontSize;
         using var form = new PreferencesForm(s, 0, plugins);
         form.Show();
-        form.SelectSubPage(0, 2);
+        form.SelectSubPage(1, 2);
         Application.DoEvents();
         var switches = Descendants(form).OfType<FluentToggle>().ToArray();
         Check(!switches.Any(t => t.Text == UiText.T("退出")), "Exit cannot be hidden in preferences");

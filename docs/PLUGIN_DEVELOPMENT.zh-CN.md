@@ -63,7 +63,7 @@ example.watermark.snipplugin
 | `IImageProcessor` | `context.RegisterImageProcessor(processor)` | 从命令入口选图后执行，也可处理预览中的图像。 |
 | `IOutputProvider` | `context.RegisterOutputProvider(provider)` | 从命令入口选图后导出，也可导出预览中的图像。 |
 
-用户可在「首选项 → 常规 → 布局 → 在其他功能中使用」按命令开启 `IImageProcessor` 和 `IOutputProvider`。开关默认关闭，同时控制贴图编辑和图片查看器，独立于 F1 按钮显隐。点击后，宿主将当前裁剪区域和标注合成为原始分辨率的输入图像，直接调用处理器或导出提供器。处理结果在新窗口预览，当前编辑保持打开。`ICaptureProvider`、普通命令和截图会话命令不在这两个工具栏中显示。
+用户可在「首选项 → 界面 → 工具栏 → 在其他功能中使用」按命令开启 `IImageProcessor` 和 `IOutputProvider`。开关默认关闭，同时控制贴图编辑和图片查看器，独立于 F1 按钮显隐。点击后，宿主将当前裁剪区域和标注合成为原始分辨率的输入图像，直接调用处理器或导出提供器。处理结果在新窗口预览，当前编辑保持打开。`ICaptureProvider`、普通命令和截图会话命令不在这两个工具栏中显示。
 
 通过快捷键或菜单启动插件时，`Host.SelectRegionAsync` 和 `Host.SelectImageAsync` 复用 F1 选区界面，遵循用户的智能选取、放大镜和快捷提示设置。单击或拖动松开即确认，宿主跳过标注和自动复制。交互选区至少为 64 × 80 像素，最多 1600 万像素。右键或 Esc 取消后返回 `null`，取消令牌仍按异步接口约定抛出取消异常。
 
@@ -74,6 +74,8 @@ example.watermark.snipplugin
 ### 设置界面与预览
 
 通过 `context.Host` 检查[公共 SDK](../src/SnipLite.Plugin.Abstractions/PluginContracts.cs) 中的可选接口。根据宿主支持的能力创建控件，保留旧版宿主可用的入口。
+
+插件创建界面时可读取 `context.Host.ShowShortcutHints`。该值同时考虑「界面 → 快捷键提示」总开关和「插件」分项。关闭时仍显示操作名称、进度和结果，保留实际快捷键。兼容较早的 v1 宿主时，可参照长截图插件，检查 `typeof(IPluginHost).GetProperty(nameof(IPluginHost.ShowShortcutHints))` 是否存在，缺少时默认显示。
 
 | 接口 | 用途 |
 | --- | --- |

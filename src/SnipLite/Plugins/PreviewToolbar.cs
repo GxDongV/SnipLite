@@ -6,6 +6,8 @@ internal sealed class PreviewToolbar : Control
     internal AnnotationBar Bar { get; } = new() { DockedOptions = true };
     internal event Action<string>? Command;
     private readonly ToolTip _hint = new();
+    internal bool ShowRecognitionHints = true;
+    internal bool ShowToolbarHints = true;
 
     public PreviewToolbar()
     {
@@ -54,9 +56,9 @@ internal sealed class PreviewToolbar : Control
         Cursor = item switch { null => Cursors.Default, "stepstart" => Cursors.IBeam, _ => Cursors.Hand };
         var hint = item switch
         {
-            "close" => UiText.T("Esc 关闭"),
+            "close" => UiText.T(ShowRecognitionHints ? "Esc 关闭" : "关闭"),
             null => Bar.DisplayStatus,
-            _ => AnnotationBar.Hint(item, Bar.OcrMode)
+            _ => AnnotationBar.Hint(item, Bar.OcrMode, ShowToolbarHints)
         };
         if (item == Bar.HoveredItem && _hint.GetToolTip(this) == hint) return;
         Bar.HoveredItem = item;

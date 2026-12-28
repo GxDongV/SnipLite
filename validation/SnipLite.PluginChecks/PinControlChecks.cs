@@ -69,10 +69,10 @@ internal static partial class Program
         Check(menu[menu.IndexOf(copyAll) - 1].Text == UiText.T("复制图像"), "copy all text follows copy image");
         string? written = null;
         pin.WriteClipboardText = value => written = value;
-        var notifications = Toast.Notifications;
+        var notifications = Toast.Preferences;
         try
         {
-            Toast.Notifications = false;
+            Toast.Configure(new AppSettings { ShowToast = false });
             copyAll.PerformClick();
             Check(written == original && ocr.GetValue(pin) == null, "copy the restored original without OCR");
             written = null;
@@ -81,7 +81,7 @@ internal static partial class Program
                 .Invoke(pin, [PointerGesture.RightClick]));
             Check(written == original, "the copy gesture prefers the original over cached OCR");
         }
-        finally { Toast.Notifications = notifications; }
+        finally { Toast.Configure(notifications); }
         using (var g = Graphics.FromImage(pin.Image)) g.Clear(Color.SteelBlue);
         pin.Show();
         Application.DoEvents();
@@ -288,7 +288,7 @@ internal static partial class Program
             "editing discards previous OCR and original text from history");
         try
         {
-            Toast.Notifications = false;
+            Toast.Configure(new AppSettings { ShowToast = false });
             ocr.SetValue(pin, recognized);
             copyAll.PerformClick();
             Check(written == recognized.Text, "copy after editing uses the current image's OCR");
@@ -297,7 +297,7 @@ internal static partial class Program
             copyAll.PerformClick();
             Check(written == null, "empty OCR leaves clipboard unchanged");
         }
-        finally { Toast.Notifications = notifications; }
+        finally { Toast.Configure(notifications); }
         var edited = pin.Image;
         Edit();
         editor = Editor();

@@ -62,11 +62,11 @@ internal sealed record TrayCommand(string Id, string Title, string Icon, TrayGro
 
 internal sealed partial class PreferencesForm
 {
-    private bool IsTrayMenuPage => _selected == 0 && _subPages[0] == 2;
+    private bool IsTrayMenuPage => _selected == InterfaceTab && _subPages[InterfaceTab] == 2;
 
     private void TrayMenuPage()
     {
-        _captions = true;
+        Section("托盘菜单", () => { });
         _sectionProperties.Add(nameof(_s.TrayMenuVisibility));
         _sectionProperties.Add(nameof(_s.EnhancedTrayMenu));
         HintText("仅控制托盘右键菜单的显示，不影响快捷键和插件。首选项和退出始终显示。");

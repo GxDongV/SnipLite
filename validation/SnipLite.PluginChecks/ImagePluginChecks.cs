@@ -23,7 +23,7 @@ internal static partial class Program
         using (var prefs = new PreferencesForm(settings, plugins: manager))
         {
             prefs.Show();
-            prefs.SelectSubPage(0, 1);
+            prefs.SelectSubPage(1, 1);
             Application.DoEvents();
             var controls = Descendants(prefs).ToArray();
             var heading = controls.OfType<Label>().Single(c => c.Text == UiText.T("在其他功能中使用"));

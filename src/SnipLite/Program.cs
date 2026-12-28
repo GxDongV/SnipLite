@@ -80,7 +80,7 @@ internal static class Program
 
         try
         {
-            Toast.Show(message ?? UiText.T("SnipLite 出错，详情见 %TEMP%\\SnipLite\\error.log"), 4000);
+            Toast.Error(message ?? UiText.T("SnipLite 出错，详情见 %TEMP%\\SnipLite\\error.log"));
         }
         catch
         {

@@ -18,7 +18,7 @@ internal sealed partial class PreferencesForm
     private void SubPages(string[] names, params Action[] pages)
     {
         var selected = Math.Clamp(_subPages[_selected], 0, pages.Length - 1);
-        var tabs = IsLayoutPage ? _layoutHeader : _page;
+        var tabs = _selected == InterfaceTab ? _layoutHeader : _page;
         var x = _labelX;
         for (var i = 0; i < names.Length; i++)
         {
@@ -30,9 +30,39 @@ internal sealed partial class PreferencesForm
             button.Click += (_, _) => { _subPages[_selected] = index; ShowTab(_selected); };
             tabs.Controls.Add(button); x += button.Width + Px(4);
         }
-        _y += Px(SubPageTabsH);
+        if (tabs == _page) _y += Px(SubPageTabsH);
         _captions = false;
         pages[selected]();
+    }
+
+    // Keep tabs above long settings lists. Reuse measured widths when wrapping.
+    private int LayoutInterfaceHeader()
+    {
+        var pad = Px(PagePad);
+        var right = pad + ContentWidth();
+        var x = pad;
+        var y = pad;
+        var bottom = y;
+        foreach (Control child in _layoutHeader.Controls)
+        {
+            if (child is FluentButton)
+            {
+                if (x > pad && x + child.Width > right)
+                {
+                    x = pad;
+                    y = bottom + Px(4);
+                }
+                child.Location = new Point(x, y);
+                x = child.Right + Px(4);
+            }
+            else
+            {
+                // The toolbar title and preview follow the last row of tabs.
+                child.Top = bottom + (child is Label ? pad : 0);
+            }
+            bottom = child.Bottom;
+        }
+        return bottom + pad;
     }
     private object Value(string name) { _sectionProperties.Add(name); return typeof(AppSettings).GetProperty(name)!.GetValue(_s)!; }
     private void Set(string name, object value)
@@ -40,7 +70,8 @@ internal sealed partial class PreferencesForm
         Change(() => typeof(AppSettings).GetProperty(name)!.SetValue(_s, value));
         if (name == nameof(_s.DisplayLanguage)) RefreshLanguage();
     }
-    private void Flag(string label, string name) => Check(label, (bool)Value(name), value => Set(name, value));
+    private FluentToggle Flag(string label, string name, string? icon = null) =>
+        Check(label, (bool)Value(name), value => Set(name, value), icon);
     private void Number(string label, string name, int min, int max, string suffix = "")
         => Row(label, MakeNumber(min, max, Convert.ToInt32(Value(name)), 140, value => Set(name, value)), MakeStatic(suffix));
     private void Choice(string label, string name, string[] labels, object[] values)
@@ -161,7 +192,6 @@ internal sealed partial class PreferencesForm
             else if (!IsDisposed) ShowTab(_selected);
         });
         HintText("开启后，确认 Windows 授权即可立即重启 SnipLite。");
-        Flag("自动备份配置文件", nameof(_s.AutoBackup));
         Flag("保持快速响应", nameof(_s.KeepResponsive));
         Check("在图片的「打开方式」中显示 SnipLite", _openWith.Enabled, enabled =>
         {
@@ -170,9 +200,11 @@ internal sealed partial class PreferencesForm
             ShowTab(_selected);
         }, iconId: "image");
         HintText("仅为当前用户添加 PNG 和 JPEG 图片入口，保留默认看图程序。移动便携版后请重新开启。");
-        Section("配置与日志", () => { });
-        Choice("日志级别", nameof(_s.LogLevel), new[] { "关闭", "仅错误", "普通", "调试" }, new object[] { "Off", "Error", "Normal", "Debug" });
-        AddButton(_controlX, "打开日志文件", () => OpenFile(AppLog.FilePath));
+    }
+
+    private void ConfigurationPage()
+    {
+        Flag("自动备份配置文件", nameof(_s.AutoBackup));
         var path = MakeText(AppSettings.FilePath, FillWidth()); path.ReadOnly = true;
         Row("配置文件", path);
         var import = new FluentButton(); StyleButton(import, "导入配置");
@@ -192,6 +224,8 @@ internal sealed partial class PreferencesForm
             catch (Exception ex) { Toast.Error(UiText.T("配置位置修改失败：") + ex.Message); }
         };
         Row("", openFolder, open, change);
+        Choice("日志级别", nameof(_s.LogLevel), new[] { "关闭", "仅错误", "普通", "调试" }, new object[] { "Off", "Error", "Normal", "Debug" });
+        AddButton(_controlX, "打开日志文件", () => OpenFile(AppLog.FilePath));
     }
 
     private bool? ConfigureMicrosoftTranslator(bool requireKey = false)
@@ -289,6 +323,10 @@ internal sealed partial class PreferencesForm
         HintText("界面与图标跟随 Windows 浅色 / 深色模式，切换后即时生效。");
         FontRow("界面字体", nameof(_s.InterfaceFont), nameof(_s.InterfaceFontSize));
         ColorRow("主题颜色", nameof(_s.AccentArgb));
+    }
+    private void TrayPage()
+    {
+        _captions = true;
         Choice("托盘图标", nameof(_s.TrayIconStyle), new[] { "自动", "彩色", "自定义" }, new object[] { "Auto", "Color", "Custom" });
         Value(nameof(_s.CustomTrayIcon));
         AddButton(_controlX, "选择图标文件…", () =>
@@ -303,16 +341,58 @@ internal sealed partial class PreferencesForm
             catch (Exception ex) { Toast.Error("图标无法读取：" + ex.Message); }
         });
         HintText("自定义图标仅在本机读取，不会复制或上传。");
+        TrayMenuPage();
     }
     private void MagnifierPage()
     {
         Choice("颜色值", nameof(_s.ColorHex), new[] { "RGB", "HEX" }, new object[] { false, true });
         Flag("隐藏 HEX 颜色值开头的 #", nameof(_s.ColorHideHash)); Flag("Hex 颜色值大写", nameof(_s.ColorUppercase));
-        Flag("显示操作提示", nameof(_s.MagnifierHints));
         Flag("选区前自动显示放大镜", nameof(_s.AutoMagnifier));
         Flag("显示单像素准心", nameof(_s.ShowMagnifierReticle));
         Number("放大镜倍数", nameof(_s.MagnifierZoom), 2, 16, "倍");
         HintText("截屏时按住 Alt 显示放大镜，滚轮调整倍数。");
+        Flag("放大镜中显示遮罩", nameof(_s.MagnifierMask));
+        Flag("放大镜中显示边框", nameof(_s.MagnifierBorder));
+        Flag("放大镜中显示锚点", nameof(_s.MagnifierAnchors));
+    }
+    private void ShortcutHintsPage()
+    {
+        var master = Flag("显示快捷键提示", nameof(_s.ShowShortcutHints));
+        HintText("关闭后保留下方选择，快捷键仍可使用。");
+        BindOptions(master,
+            Flag("截屏提示条", nameof(_s.CaptureShortcutHints), "capture"),
+            Flag("放大镜", nameof(_s.MagnifierHints), "magnifier"),
+            Flag("标注与查看器工具栏", nameof(_s.ToolbarShortcutHints), "pen"),
+            Flag("贴图菜单与鼠标穿透", nameof(_s.PinMenuShortcuts), "pin"),
+            Flag("托盘图标与菜单", nameof(_s.TrayShortcutHints), "tray"),
+            Flag("识别与翻译", nameof(_s.RecognitionShortcutHints), "ocr"),
+            Flag("插件", nameof(_s.PluginShortcutHints), "plugin"));
+    }
+
+    private void NotificationPage()
+    {
+        var master = Flag("显示操作通知", nameof(_s.ShowToast));
+        HintText("控制屏幕右下角的弹出通知。关闭后保留下方选择。");
+        BindOptions(master,
+            Flag("截屏与复制", nameof(_s.CopyToast), "copy"),
+            Flag("复制颜色与坐标", nameof(_s.ColorToast), "magnifier"),
+            Flag("另存为成功", nameof(_s.SaveAsToast), "save"),
+            Flag("快速保存成功", nameof(_s.QuickSaveToast), "folder-fast"),
+            Flag("贴图操作", nameof(_s.PinToast), "pin"),
+            Flag("文字与二维码识别", nameof(_s.RecognitionToast), "ocr"),
+            Flag("配置导入与导出", nameof(_s.ConfigurationToast), "document"),
+            Flag("操作失败", nameof(_s.ErrorToast), "toast-error"),
+            Flag("快捷键冲突", nameof(_s.HotkeyConflictToast), "keyboard-off"));
+    }
+
+    private static void BindOptions(FluentToggle master, params FluentToggle[] items)
+    {
+        void UpdateItems()
+        {
+            foreach (var item in items) item.Enabled = master.Checked;
+        }
+        master.CheckedChanged += (_, _) => UpdateItems();
+        UpdateItems();
     }
     private void CaptureDisplayPage()
     {
@@ -320,9 +400,7 @@ internal sealed partial class PreferencesForm
         ColorRow("遮罩颜色", nameof(_s.CaptureMaskColor));
         Number("遮罩不透明度", nameof(_s.MaskOpacity), 0, 200, "/ 255");
         Flag("显示锚点", nameof(_s.CaptureAnchors)); ColorRow("锚点描边颜色", nameof(_s.CaptureAnchorColor));
-        Flag("放大镜中显示遮罩", nameof(_s.MagnifierMask)); Flag("放大镜中显示边框", nameof(_s.MagnifierBorder));
-        Flag("放大镜中显示锚点", nameof(_s.MagnifierAnchors));
-        Flag("显示全屏十字线", nameof(_s.ShowCrosshair)); Flag("显示快捷键提示", nameof(_s.CaptureShortcutHints));
+        Flag("显示全屏十字线", nameof(_s.ShowCrosshair));
     }
     private void CaptureBehaviorPage()
     {
@@ -386,7 +464,6 @@ internal sealed partial class PreferencesForm
     private void PinDisplayPage()
     {
         Flag("窗口阴影", nameof(_s.PinShadow)); ColorRow("阴影颜色", nameof(_s.PinShadowColor));
-        Flag("在右键菜单显示助记键", nameof(_s.PinMenuShortcuts));
         Number("默认不透明度", nameof(_s.PinOpacityPercent), 10, 100, "%");
         Number("最大窗口尺寸", nameof(_s.PinMaxSize), 100, 20000, "像素");
         Number("快速缩略图宽度", nameof(_s.ThumbnailWidth), 20, 1000, "像素");
@@ -439,8 +516,7 @@ internal sealed partial class PreferencesForm
         pattern.TextChanged += (_, _) => { Set(nameof(_s.FileNamePattern), pattern.Text); preview.Text = Services.ImageFileName(_s, ".png"); };
         Row("文件名", pattern); Row("预览", preview);
         Flag("记住上一次使用的图片扩展名", nameof(_s.RememberImageExtension));
-        Flag("显示操作通知", nameof(_s.ShowToast));
-        Flag("快速保存时显示通知", nameof(_s.QuickSaveToast)); FolderRow("快速保存路径", nameof(_s.QuickSaveDirectory));
+        FolderRow("快速保存路径", nameof(_s.QuickSaveDirectory));
         AutoSaveSettings();
         HintText("命名支持 $yyyy$ $MM$ $dd$ $HH$ $mm$ $ss$ 和 $yyyy-MM-dd_HH-mm-ss$。");
     }

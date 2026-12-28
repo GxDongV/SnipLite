@@ -613,18 +613,33 @@ internal sealed class AnnotationBar
         if (id == "strength") MosaicBlock = (int)Math.Round(2 + fraction * 38);
     }
 
-    public static string Hint(string? id, bool ocrMode) => id switch
+    internal static string? PlainToolLabel(string? id) => id switch
+    {
+        "rect" => "矩形", "ellipse" => "椭圆", "arrow" => "箭头", "step" => "步骤",
+        "pen" => "铅笔", "marker" => "马克笔", "mosaic" => "马赛克", "text" => "文字",
+        "eraser" => "橡皮擦，仅擦除标注", "undo" => "撤销", "redo" => "重做",
+        _ => null
+    };
+
+    public static string Hint(string? id, bool ocrMode, bool showShortcuts = true)
+    {
+        if (!showShortcuts && PlainToolLabel(id) is { } label) return UiText.T(label);
+        return CommandHint(id, ocrMode, showShortcuts);
+    }
+
+    private static string CommandHint(string? id, bool ocrMode, bool showShortcuts) => id switch
     {
         "undo" => UiText.T("撤销（Ctrl+Z）"),
         "redo" => UiText.T("重做（Ctrl+Y）"),
         "fill" => UiText.T("实心 / 空心"),
-        "ocr" => ocrMode ? UiText.T("退出文字选择（Esc）") : UiText.T("识别文字（OCR）"),
+        "ocr" => ocrMode ? UiText.T(showShortcuts ? "退出文字选择（Esc）" : "退出文字选择") : UiText.T("识别文字（OCR）"),
         "qr" => UiText.T("识别二维码 / 条码"),
         "translate" => UiText.T("截图翻译（默认英语 → 中文）"),
         "finish" => UiText.T("完成编辑，更新原贴图"),
-        "copy" => ocrMode ? UiText.T("复制截图") : UiText.T("复制截图（Ctrl+C）"),
-        "close" => ocrMode ? UiText.T("取消截图") : UiText.T("取消截图（Esc）"),
-        "pin" => UiText.T("贴图（Ctrl+T）"), "save" => UiText.T("另存为（Ctrl+S）"),
+        "copy" => UiText.T(ocrMode || !showShortcuts ? "复制截图" : "复制截图（Ctrl+C）"),
+        "close" => UiText.T(ocrMode || !showShortcuts ? "取消截图" : "取消截图（Esc）"),
+        "pin" => UiText.T(showShortcuts ? "贴图（Ctrl+T）" : "贴图"),
+        "save" => UiText.T(showShortcuts ? "另存为（Ctrl+S）" : "另存为…"),
         "step" => UiText.T("步骤（N）"), "stepstyle" => UiText.T("外形与填充"), "stepsequence" => UiText.T("序号样式"), "stepsize" => UiText.T("步骤大小"), "stepstart" => UiText.T("序号（滚动调整）"),
         "rect" => UiText.T("矩形（R）"), "ellipse" => UiText.T("椭圆（E）"), "arrow" => UiText.T("箭头（A）"),
         "pen" => UiText.T("铅笔（P）"), "marker" => UiText.T("马克笔（H）"), "text" => UiText.T("文字（T）"),

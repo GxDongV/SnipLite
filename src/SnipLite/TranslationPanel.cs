@@ -7,12 +7,19 @@ internal sealed class TranslationPanel : UserControl
 {
     private Color Surface => Dock == DockStyle.Top ? AppTheme.Current.Window : AppTheme.Current.Card;
     private FluentToolbarButton? _close;
+    private bool _showShortcutHints = true;
+
+    internal void UpdateShortcutHints(bool enabled)
+    {
+        _showShortcutHints = enabled;
+        if (_close is not null) _tips.SetToolTip(_close, UiText.T(enabled ? "Esc 关闭" : "关闭"));
+    }
 
     internal void DockInPreview(Action close)
     {
         Dock = DockStyle.Top;
         _close = MakeIconButton("Esc 关闭", close, "close");
-        _tips.SetToolTip(_close, UiText.T("Esc 关闭"));
+        UpdateShortcutHints(_showShortcutHints);
         ApplyTheme();
         PerformLayout();
     }
@@ -124,7 +131,7 @@ internal sealed class TranslationPanel : UserControl
         _tips.SetToolTip(_compare, UiText.T("对照"));
         UpdateLanguages();
         UpdateProviderLabel();
-        if (_close is not null) _tips.SetToolTip(_close, UiText.T("Esc 关闭"));
+        UpdateShortcutHints(_showShortcutHints);
         _tips.SetToolTip(_swap, UiText.T("交换源语言和目标语言"));
         _tips.SetToolTip(_retry, UiText.T("重新翻译"));
         if (_statusText is not null) SetStatus(_statusText);

@@ -20,6 +20,8 @@ internal static partial class Program
             {
                 DisplayLanguage = "en-US", CaptureHotkey = Keys.Control | Keys.F8, PinHotkey = Keys.F10,
                 ShowCrosshair = false, StartWithWindows = true, StartAsAdministrator = true,
+                ShowShortcutHints = false, MagnifierHints = false, TrayShortcutHints = false,
+                ShowToast = false, QuickSaveToast = false, PinToast = false, HotkeyConflictToast = false,
                 AutoBackup = false, SaveDirectory = folder.FullName, QuickSaveDirectory = Path.Combine(folder.FullName, "missing"),
                 HiddenToolbarButtons = ["capture"], InterfaceFontSize = 12
             };
@@ -65,10 +67,18 @@ internal static partial class Program
                 catch (JsonException) { }
             }
             var incoming = Read(export);
+            File.WriteAllText(invalid, """{"CaptureHotkey":112,"PinHotkey":114,"CaptureShortcutHints":false,"MagnifierHints":false,"PinMenuShortcuts":false,"QuickSaveToast":false}""");
+            var legacy = Read(invalid);
+            Check(legacy.ShowToast && !legacy.QuickSaveToast && legacy.SaveAsToast && legacy.HotkeyConflictToast,
+                "old quick-save choice leaves other notification defaults intact");
+            Check(legacy.ShowShortcutHints && !legacy.Hints.Capture && !legacy.Hints.Magnifier && !legacy.Hints.Pin
+                && legacy.Hints.Toolbar && legacy.Hints.Tray && legacy.Hints.Recognition && legacy.Hints.Plugin,
+                "legacy profiles keep independent hint choices and default new options to on");
             Check(local.CaptureHotkey == Keys.F1 && File.ReadAllText(active) == old && File.ReadAllText(export) == json,
                 "preparing or cancelling an import changes neither profile");
             using var form = new PreferencesForm(local);
             LoadPreferences(form);
+            form.SelectSubPage(0, 1);
             var applied = 0;
             form.Applied += () =>
             {
@@ -88,6 +98,8 @@ internal static partial class Program
                 "write failure keeps live settings and disk intact");
             form.ApplyImportedSettings(incoming, active);
             Application.DoEvents();
+            Check(!local.ShowShortcutHints && local.CaptureShortcutHints && !local.MagnifierHints && !local.TrayShortcutHints
+                && !AppSettings.LoadFrom(active).Hints.Toolbar, "import preserves master and per-surface choices");
             Check(applied == 1 && LanguageService.CurrentLanguage == "en-US" &&
                 Descendants(form).OfType<FluentButton>().Any(b => b.Text == "Export settings"),
                 "one application refreshes the settings language and controls");
@@ -100,6 +112,8 @@ internal static partial class Program
             local.JpegQuality = 81;
             local.SaveTo(active);
             var reloaded = AppSettings.LoadFrom(active);
+            Check(!reloaded.ShowToast && !reloaded.QuickSaveToast && !reloaded.PinToast && !reloaded.HotkeyConflictToast
+                && reloaded.SaveAsToast && reloaded.ErrorToast, "notification choices survive export, import and restart");
             Check(reloaded.JpegQuality == 81 && reloaded.CaptureHotkey == original.CaptureHotkey &&
                 reloaded.DisplayLanguage == original.DisplayLanguage && reloaded.PinHotkey == original.PinHotkey,
                 "a later save and restart retain imported settings");

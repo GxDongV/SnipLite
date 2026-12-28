@@ -151,7 +151,7 @@ internal static partial class Services
         if (new ImageSaveFilter(dialog).ShowDialog(owner) != DialogResult.OK) return false;
         SaveSelectedImage(image, dialog.FileName, dialog.FilterIndex, settings);
         if (playSound && settings.SoundOnSave) _ = PlaySoundAsync(settings.CaptureSound);
-        Toast.Show(UiText.T("已保存：") + Path.GetFileName(dialog.FileName));
+        Toast.Show(ToastKind.SaveAs, UiText.T("已保存：") + Path.GetFileName(dialog.FileName));
         return true;
     }
 

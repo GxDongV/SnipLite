@@ -36,12 +36,14 @@ internal sealed partial class PreferencesForm : FluentWindow
     internal const int PluginsTab = 8;
     internal const int HistoryTab = 9;
     internal const int ControlTab = 5;
+    internal const int InterfaceTab = 1;
     private static readonly int[] NavigationOrder = { 0, 1, 2, HistoryTab, 3, 4, 5, PluginsTab, 6, 7 };
     private readonly FluentSettingsLayout.NavigationButton[] _navigation = new FluentSettingsLayout.NavigationButton[TabIcons.Length];
     private readonly Dictionary<(int Page, int Subpage), (Point Scroll, int[] Focus)> _pagePositions = new();
     private (int Page, int Subpage)? _shownPage;
 
     private readonly AppSettings _s;
+    private readonly Action _saveSettings;
     private readonly ImageOpenWith _openWith;
     private Font? _interfaceFont;
     private Font? _sectionFont;
@@ -79,9 +81,11 @@ internal sealed partial class PreferencesForm : FluentWindow
     /// <summary>Raised after an option changed, so the tray can re-apply hotkeys etc.</summary>
     public event Action? Applied;
 
-    public PreferencesForm(AppSettings settings, int startTab = 0, Plugins.PluginManager? plugins = null, ImageOpenWith? openWith = null, CaptureHistory? history = null)
+    public PreferencesForm(AppSettings settings, int startTab = 0, Plugins.PluginManager? plugins = null, ImageOpenWith? openWith = null,
+        CaptureHistory? history = null, Action? saveSettings = null)
     {
         _s = settings;
+        _saveSettings = saveSettings ?? settings.Save;
         _history = history ?? new CaptureHistory();
         _openWith = openWith ?? ImageOpenWith.Current;
         _plugins = plugins;
@@ -163,9 +167,16 @@ internal sealed partial class PreferencesForm : FluentWindow
     private void ApplyInterfaceFont()
     {
         var previous = _interfaceFont;
+        var next = InterfaceTypography.FromSettings(_s).CreateSettingsFont();
+        // WinForms keeps the existing Font object when the values compare equal.
+        if (next.Equals(previous))
+        {
+            next.Dispose();
+            return;
+        }
         var section = _sectionFont;
         var hint = _hintFont;
-        Font = _interfaceFont = InterfaceTypography.FromSettings(_s).CreateSettingsFont();
+        Font = _interfaceFont = next;
         _sectionFont = new Font(Font, Font.FontFamily.IsStyleAvailable(FontStyle.Bold) ? FontStyle.Bold : FontStyle.Regular);
         _hintFont = new Font(Font.FontFamily, Math.Max(7, Font.SizeInPoints - 1.5f));
         _headingFont?.Dispose();
@@ -222,10 +233,10 @@ internal sealed partial class PreferencesForm : FluentWindow
             _navigation[index].Bounds = new Rectangle(Px(10), y, Px(SidebarW - 20), Math.Max(1, navStep - Px(4)));
         }
         var page = PageRect();
-        _layoutHeader.Visible = IsLayoutPage;
-        if (IsLayoutPage)
+        _layoutHeader.Visible = _selected == InterfaceTab;
+        if (_selected == InterfaceTab)
         {
-            var height = Px(PagePad) * 2 + Px(SubPageTabsH) + Px(CaptionH) + Px(ToolbarPreviewH);
+            var height = LayoutInterfaceHeader();
             _layoutHeader.Bounds = new Rectangle(page.X, page.Y, page.Width, height);
             page.Y += height;
             page.Height -= height;
@@ -477,7 +488,7 @@ internal sealed partial class PreferencesForm : FluentWindow
             ReflowPage();
             if (hasPosition) _page.AutoScrollPosition = state.Scroll;
             _page.BringToFront();
-            if (IsLayoutPage) _layoutHeader.BringToFront();
+            if (_selected == InterfaceTab) _layoutHeader.BringToFront();
         }
         finally
         {
@@ -520,7 +531,7 @@ internal sealed partial class PreferencesForm : FluentWindow
         switch (index)
         {
             case 0: BuildGeneral(); break;
-            case 1: BuildInterface(); break;
+            case InterfaceTab: BuildInterface(); break;
             case 2: BuildCapture(); break;
             case 3: BuildPin(); break;
             case 4: BuildOutput(); break;
@@ -535,15 +546,17 @@ internal sealed partial class PreferencesForm : FluentWindow
         _layoutHeader.ResumeLayout();
         UiText.Apply(_page, _s.DisplayLanguage);
         AppTheme.Apply(_page);
-        if (IsLayoutPage)
+        if (_selected == InterfaceTab)
         {
             UiText.Apply(_layoutHeader, _s.DisplayLanguage);
             AppTheme.Apply(_layoutHeader);
+            PlaceChrome();
         }
     }
 
-    private void BuildGeneral() => SubPages(new[] { "常规", "布局", "托盘菜单" }, () => { _captions = true; GeneralPage(); }, LayoutPage, TrayMenuPage);
-    private void BuildInterface() => SubPages(new[] { "常规", "放大镜" }, InterfacePage, MagnifierPage);
+    private void BuildGeneral() => SubPages(["常规", "配置与日志"], () => { _captions = true; GeneralPage(); }, ConfigurationPage);
+    private void BuildInterface() => SubPages(["外观", "工具栏", "托盘", "放大镜", "快捷键提示", "操作通知"],
+        InterfacePage, LayoutPage, TrayPage, MagnifierPage, ShortcutHintsPage, NotificationPage);
     private void BuildCapture() => SubPages(new[] { "显示", "行为", "按键" }, CaptureDisplayPage, CaptureBehaviorPage, CaptureKeysPage);
     private void BuildPin() => SubPages(new[] { "显示", "行为", "转换" }, PinDisplayPage, PinBehaviorPage, PinConversionPage);
     private void BuildOutput() => SubPages(new[] { "文件", "剪贴板" }, OutputFilePage, OutputClipboardPage);
@@ -631,7 +644,7 @@ internal sealed partial class PreferencesForm : FluentWindow
     private void Persist()
     {
         Localization.LanguageService.Configure(_s.DisplayLanguage);
-        _s.Save();
+        _saveSettings();
         Applied?.Invoke();
     }
 
@@ -691,8 +704,7 @@ internal sealed partial class PreferencesForm : FluentWindow
             var property = typeof(AppSettings).GetProperty(name)!;
             property.SetValue(_s, property.GetValue(defaults));
         }
-        ApplyInterfaceFont();
-        Toast.Notifications = _s.ShowToast;
+        if (_sectionProperties.Contains(nameof(_s.InterfaceFont))) ApplyInterfaceFont();
         Persist();
         ShowTab(_selected);
     }
@@ -767,7 +779,7 @@ internal sealed partial class PreferencesForm : FluentWindow
         AddSettingRow(label, null, null, true, [fill, .. trailing]);
     }
 
-    private void Check(string text, bool value, Action<bool> onChange, string? iconId = null, Image? pluginIcon = null)
+    private FluentToggle Check(string text, bool value, Action<bool> onChange, string? iconId = null, Image? pluginIcon = null)
     {
         var card = NewSettingRow(Px(CheckH));
         AddRowIcon(card, text, iconId, pluginIcon);
@@ -786,6 +798,7 @@ internal sealed partial class PreferencesForm : FluentWindow
         card.Controls.Add(box);
         box.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         _y += Px(CheckH + 6);
+        return box;
     }
 
     private void AddLabel(string text, int x, int y, int width)

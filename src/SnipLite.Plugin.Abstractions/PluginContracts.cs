@@ -100,6 +100,8 @@ public interface IPluginContext
 public interface IPluginHost
 {
     string Language { get; }
+    /// <summary>Whether plugin UI should include shortcut hints. Does not affect input.</summary>
+    bool ShowShortcutHints => true;
     Task<Rectangle?> SelectRegionAsync(CancellationToken cancellationToken);
     Task<PluginImage?> SelectImageAsync(CancellationToken cancellationToken);
     /// <summary>Returns an owned bitmap. Must be called on the UI thread.</summary>

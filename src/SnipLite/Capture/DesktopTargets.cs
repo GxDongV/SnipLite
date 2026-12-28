@@ -15,12 +15,13 @@ internal sealed class DesktopTargets
 
     private readonly List<(IntPtr Handle, Rectangle Bounds)> _windows = new();
     private readonly ConcurrentDictionary<IntPtr, Dictionary<IntPtr, ChildCandidate[]>> _preparedChildren = new();
-    private readonly StartMenuSnapshot? _startMenu;
-    public DesktopTargets(StartMenuSnapshot? startMenu = null)
+    private readonly ShellPanelSnapshot? _shellPanel;
+    public DesktopTargets(ShellPanelSnapshot? panel = null)
     {
-        _startMenu = startMenu;
+        _shellPanel = panel;
         EnumWindows((handle, _) =>
         {
+            if (handle == panel?.Window) return true;
             if (!IsWindowVisible(handle) || IsIconic(handle)) return true;
             // Floating overlays (including CEF overlays used by desktop tools)
             // can cover the entire monitor while allowing mouse input through.
@@ -73,21 +74,21 @@ internal sealed class DesktopTargets
 
     public NativeHit NativeAt(Point point, bool elements, ISet<Rectangle>? candidates = null)
     {
-        if (_startMenu is { } menu && menu.Bounds.Contains(point))
+        if (_shellPanel is { } shell && shell.PanelAt(point) is { } panel)
         {
-            var best = menu.Bounds;
+            var best = panel;
             if (elements)
             {
-                candidates?.Add(menu.Bounds);
-                foreach (var area in menu.Elements)
+                candidates?.Add(panel);
+                foreach (var area in shell.Elements)
                 {
                     if (!area.Contains(point)) continue;
                     candidates?.Add(area);
-                    if (best == menu.Bounds) best = area;
+                    if (best == panel) best = area;
                 }
             }
             // A frozen hit has no live HWND to query after the shell closes.
-            return new NativeHit(0, 0, menu.Bounds, best);
+            return new NativeHit(0, 0, panel, best);
         }
         var window = _windows.FirstOrDefault(window => window.Bounds.Contains(point));
         if (window.Handle == IntPtr.Zero) return default;

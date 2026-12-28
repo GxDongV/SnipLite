@@ -21,10 +21,12 @@ internal sealed class RecognitionResultForm : Form
     private readonly Font _interfaceFont;
     private readonly Font _titleFont;
     private bool? _copySucceeded;
+    private readonly AppSettings? _settings;
 
     public RecognitionResultForm(string result, AppSettings? settings = null)
     {
         _result = result;
+        _settings = settings;
         Text = UiText.T("识别结果");
         Font = _interfaceFont = InterfaceTypography.FromSettings(settings).CreateFont();
         _titleFont = new Font(Font.FontFamily, Font.Size * 1.45f, FontStyle.Bold);
@@ -66,7 +68,7 @@ internal sealed class RecognitionResultForm : Form
         _copy = ActionButton(UiText.T("复制内容"), true);
         _copy.TabIndex = 0;
         _copy.Click += (_, _) => CopyResult();
-        _status = new Label { Text = UiText.T("Esc 关闭"), ForeColor = Muted, TextAlign = ContentAlignment.MiddleLeft };
+        _status = new Label { ForeColor = Muted, TextAlign = ContentAlignment.MiddleLeft };
 
         Controls.AddRange(new Control[] { _header, _card, _status, _close, _copy });
         AcceptButton = _copy;
@@ -189,7 +191,7 @@ internal sealed class RecognitionResultForm : Form
         {
             true => (UiText.T("已复制到剪贴板"), palette.SuccessText),
             false => (UiText.T("复制失败，请重试"), palette.ErrorText),
-            null => (UiText.T("Esc 关闭"), palette.Muted)
+            null => (_settings?.Hints.Recognition == false ? "" : UiText.T("Esc 关闭"), palette.Muted)
         };
     }
 

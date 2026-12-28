@@ -126,6 +126,7 @@ internal sealed partial class PinForm : Form
         foreach (var pin in Open.ToArray())
         {
             pin.ApplyTextPreferences();
+            pin._editor?.RefreshInterfaceHints();
             pin.Text = UiText.T("SnipLite 贴图");
             var previousFont = pin._interfaceFont;
             pin.Font = pin._interfaceFont = pin._settings.CreateInterfaceFont();
@@ -151,14 +152,14 @@ internal sealed partial class PinForm : Form
             if (pin._pinGroup == _group) { pin.Show(); if (pin._settings.FlashOnGroupSwitch) pin.Flash(3); }
             else pin.Hide();
         }
-        Toast.Show(Localization.LanguageService.Format("贴图分组 {0}", _group));
+        Toast.Show(ToastKind.Pin, Localization.LanguageService.Format("贴图分组 {0}", _group));
     }
     public static void ToggleMouseThroughActive()
     {
         var pin = Open.LastOrDefault(pin => pin.ContainsFocus)
             ?? Open.LastOrDefault(pin => pin.Visible && pin._mouseThrough)
             ?? Open.LastOrDefault(pin => pin.Visible);
-        if (pin is null) { Toast.Show(UiText.T("当前没有贴图")); return; }
+        if (pin is null) { Toast.Show(ToastKind.Pin, UiText.T("当前没有贴图")); return; }
         pin.ToggleMouseThrough();
     }
     public static bool RestoreHidden()
@@ -633,7 +634,7 @@ internal sealed partial class PinForm : Form
     internal static void RestoreMouseInput()
     {
         foreach (var pin in Open.Where(pin => pin._mouseThrough).ToArray()) pin.SetMouseThrough(false);
-        Toast.Show(UiText.T("贴图鼠标穿透已关闭"));
+        Toast.Show(ToastKind.Pin, UiText.T("贴图鼠标穿透已关闭"));
     }
     private void SetMouseThrough(bool enabled)
     {
@@ -644,19 +645,19 @@ internal sealed partial class PinForm : Form
     private void ToggleMouseThrough()
     {
         SetMouseThrough(!_mouseThrough);
-        Toast.Show(_mouseThrough ? MouseThroughHint() : UiText.T("贴图鼠标穿透已关闭"));
+        Toast.Show(ToastKind.Pin, _mouseThrough ? MouseThroughHint() : UiText.T("贴图鼠标穿透已关闭"));
     }
     internal string MouseThroughHint()
     {
         var hint = UiText.T("已开启鼠标穿透，可在托盘菜单恢复鼠标操作。");
         var binding = _settings.RegisteredMouseThroughHotkey;
-        if (!_settings.HotkeysEnabled || binding == Keys.None || binding != _settings.MouseThroughHotkey)
+        if (!_settings.Hints.Pin || !_settings.HotkeysEnabled || binding == Keys.None || binding != _settings.MouseThroughHotkey)
             return hint;
         return $"{hint}\n{UiText.T("鼠标穿透开关")} · {HotkeyDefinitions.Format(binding)}";
     }
     private void Copy()
     {
-        try { Services.CopyImage(_image, _settings.PinBitmapClipboard, _settings); Toast.Show(UiText.T("图像已复制")); }
+        try { Services.CopyImage(_image, _settings.PinBitmapClipboard, _settings); Toast.Show(ToastKind.Pin, UiText.T("图像已复制")); }
         catch (Exception ex) { Toast.Error(UiText.T("复制失败：") + ex.Message); }
     }
     private void SaveAs()
@@ -708,8 +709,8 @@ internal sealed partial class PinForm : Form
 
     private void CopyText(string text)
     {
-        if (string.IsNullOrWhiteSpace(text)) { Toast.Show(UiText.T("没有识别到文字")); return; }
-        try { WriteClipboardText(text); Toast.Show(UiText.T("文字已复制")); }
+        if (string.IsNullOrWhiteSpace(text)) { Toast.Show(ToastKind.Recognition, UiText.T("没有识别到文字")); return; }
+        try { WriteClipboardText(text); Toast.Show(ToastKind.Recognition, UiText.T("文字已复制")); }
         catch { Toast.Error(UiText.T("复制失败，请重试")); }
     }
 
@@ -779,13 +780,13 @@ internal sealed partial class PinForm : Form
         using var snapshot = _image.Clone(new Rectangle(Point.Empty, _image.Size), System.Drawing.Imaging.PixelFormat.Format32bppArgb);
         var text = await Task.Run(() => Services.DecodeQr(snapshot));
         if (IsDisposed) return;
-        if (string.IsNullOrEmpty(text)) { Toast.Show(UiText.T("没有检测到二维码 / 条码")); return; }
+        if (string.IsNullOrEmpty(text)) { Toast.Show(ToastKind.Recognition, UiText.T("没有检测到二维码 / 条码")); return; }
         using var dialog = new RecognitionResultForm(text, _settings); dialog.ShowDialog(this);
     }
     private ContextMenuStrip BuildMenu()
     {
         var menu = SnipMenu.Create(_settings.CreateInterfaceFont());
-        ToolStripMenuItem Item(string text, Action action, string key = "") => SnipMenu.Item(text, action, _settings.PinMenuShortcuts ? key : "");
+        ToolStripMenuItem Item(string text, Action action, string key = "") => SnipMenu.Item(text, action, _settings.Hints.Pin ? key : "");
         if (_previewHost != null) menu.Items.Add(SnipMenu.Item(UiText.T("标注贴图"), EditPin, iconId: "pen"));
         menu.Items.Add(Item("复制图像", Copy, "Ctrl+C"));
         menu.Items.Add(Item("复制全部文字", CopyAllText));
